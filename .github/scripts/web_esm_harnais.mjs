@@ -33427,6 +33427,285 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   if (echecs.length !== echecsAvant183) console.log(`(183) EN ÉCHEC — ${echecs.length - echecsAvant183} écart(s), dits ci-dessus`);
   else console.log("(183) OK — `P10.20-b` (console) : sous LANG='en', la conséquence de la bascule d'une politique d'index (propre, héritée en jours, héritée NON ÉTABLIE), la cause de la rétention globale non lue et la cause du cinq cent trois des instantanés (deux panneaux, la ligne d'état des charges, la phrase d'un avis et la fenêtre d'un instantané) sont lues en anglais, à l'octet, les causes relues dans l'arbre du démon ; sous le français, la phrase d'avant à l'octet ; une cause inconnue, chacune des trois ouvertures coupée avant sa fin de mot ou servie sous un autre statut restent citées entières, une cause qui porte un détail est citée à côté de sa face, une cause balisée reste du texte. Ce qu'il NE tient PAS : la route (témoins Rust), les phrases voisines du panneau encore françaises, la mise en page.");
 }
+// ---------------------------------------------------------------------------------------------
+// (184) `P11.25-f` (console) — UNE VISIBILITÉ NON LUE NE SE PEINT PAS COMME UNE VISIBILITÉ COMMUNE, L'ÉDITION NE LA
+// FABRIQUE PAS, ET LA COMPLÉTION D'UNE VUE PART PAR TRANCHES SOUS LA BORNE DU DÉMON.
+// CE QUI ÉTAIT FAUX (base 47b55368) : la tuile d'un tableau et la ligne de requête d'un panneau ne marquaient que
+// `private` — une visibilité vide (servie à l'administrateur pour une colonne illisible), absente ou inconnue se
+// peignait exactement comme une visibilité commune ; le formulaire d'un panneau ouvrait son sélecteur sur
+// `p.visibility || 'shared'`, et le refus « visibilité non lue » l'y remettait (deux sites) : l'enregistrement
+// renvoyait `shared`, ou `''` que `panel_update` écrit `shared`. La complétion envoyait tous les identifiants en UNE
+// demande, que le démon refuse au-delà de sa borne.
+// JUGÉ par les VRAIS points d'entrée (`renderDashboard`, `loadPanelsInto` puis le `onsubmit` du formulaire du panneau,
+// `creerUneVue`) et un faux `fetch`. La valeur commune, la règle d'écriture de `panel_update` (champ absent = colonne
+// inchangée ; toute valeur autre que `private` écrite `shared`), la cause « visibilité non lue » et la borne des
+// rattachements sont RELUES dans l'arbre du démon, jamais recopiées : si l'une n'y est plus, ce témoin REFUSE DE
+// CONCLURE. Adresses : aucune. CE QU'IL NE TIENT PAS : le démon lui-même (aucune route jouée), la mise en page et un
+// navigateur réel (le simulacre garde la valeur posée sur un `<select>` même sans option correspondante).
+// ---------------------------------------------------------------------------------------------
+{
+  const echecsAvant184 = echecs.length;
+  const url184 = (f) => pathToFileURL(path.join(WEB, f)).href;
+  const m = await import(url184("dashboards.js"));
+  const mEn = await import(adresseSousLaLangue("dashboards.js"));
+  const { S: S184 } = await import(url184("state.js"));
+  const srcTdb184 = readFileSync(path.join(RACINE, "daemon", "src", "handlers", "dashboards.rs"), "utf8");
+  const srcPan184 = readFileSync(path.join(RACINE, "daemon", "src", "handlers", "panneau_resolu.rs"), "utf8");
+  const cause184 = (src, nom) => { const r = src.match(new RegExp(`const ${nom}: &str =\\s*"([\\s\\S]*?)";`)); return r ? r[1].replace(/\\\r?\n\s*/g, "") : ""; };
+  const instrument184 = (vrai, quoi) => exiger(vrai, `(184-instrument) ${quoi} : ce témoin REFUSE DE CONCLURE`);
+  // La valeur que le démon sert pour une visibilité commune, lue au site de la liste (`dash_list`) et à celui des
+  // panneaux (`dash_get`) ; elle doit être la même aux deux, et la portée de lecture la nomme aussi.
+  const communeListe184 = (srcTdb184.match(/let vis = texte_servi_d_une_colonne_de_droit\(r\.get_ref\(3\)\?, "(\w+)"\);/) || [])[1];
+  const communePanneau184 = (srcTdb184.match(/COALESCE\(p\.visibility,'(\w+)'\)/) || [])[1];
+  const communeVoit184 = (srcPan184.match(/matches!\(self, Self::Proprietaire\) \|\| visibility == "(\w+)"/) || [])[1];
+  const COMMUNE184 = communeListe184;
+  instrument184(!!COMMUNE184 && COMMUNE184 === communePanneau184 && COMMUNE184 === communeVoit184,
+    `la valeur commune servie n'est plus lisible, ou diffère d'un site à l'autre (liste ${communeListe184}, panneaux ${communePanneau184}, portée ${communeVoit184})`);
+  instrument184(/if let Some\(v\) = b\.get\("visibility"\)\.and_then\(\|v\| v\.as_str\(\)\) \{\s*let vv = if v == "private" \{ "private" \} else \{ "shared" \};/.test(srcTdb184),
+    "la règle d'écriture de la visibilité dans `panel_update` (champ absent = inchangé, autre que `private` = `shared`) ne se lit plus dans dashboards.rs");
+  const VIS_NON_LUE184 = cause184(srcPan184, "CAUSE_VISIBILITE_NON_LUE");
+  instrument184(VIS_NON_LUE184.includes("VISIBILITÉ COURANTE NON LUE"), "`CAUSE_VISIBILITE_NON_LUE` n'est plus lisible dans panneau_resolu.rs");
+  const LIMITE184 = Number((srcTdb184.match(/const LIMITE_DE_PAGE_DES_TABLEAUX_DE_BORD: i64 = (\d+);/) || [])[1]);
+  instrument184(Number.isInteger(LIMITE184) && LIMITE184 > 1 && /fn trop_de_rattachements\(n: usize\) -> bool \{\s*n as i64 > LIMITE_DE_PAGE_DES_TABLEAUX_DE_BORD\s*\}/.test(srcTdb184)
+    && /if trop_de_rattachements\(demandes\.len\(\)\) \{/.test(srcTdb184),
+    `la borne des rattachements par demande n'est plus lisible dans dashboards.rs (limite ${LIMITE184})`);
+  const DEJA184 = cause184(srcTdb184, "CAUSE_VUE_DEJA_EXISTANTE");
+  instrument184(DEJA184.length > 20, "`CAUSE_VUE_DEJA_EXISTANTE` n'est plus lisible dans dashboards.rs");
+  const tic184 = () => new Promise((r) => setTimeout(r, 0));
+  const laisser184 = async (n = 40) => { for (let i = 0; i < n; i++) await tic184(); };
+  const cueillir184 = (el, pred, acc = []) => { if (el && pred(el)) acc.push(el); ((el && el.children) || []).forEach((c) => cueillir184(c, pred, acc)); return acc; };
+  const nu184 = (el) => String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  const aClasse184 = (e, c) => !!(e && e.classList && e.classList.contains(c));
+  const vue184 = document.querySelector("#dashview"), sel184 = document.querySelector("#view");
+  instrument184(!!vue184 && !!sel184, "#dashview ou #view absent du balisage chargé");
+  const puits184 = () => (vue184 && vue184.parentNode ? (vue184.parentNode.children || []).find((n) => n.getAttribute && n.getAttribute("data-puits-du-refus-d-un-geste") === "tableaux_de_bord") || null : null);
+  const viderPuits184 = () => { const p = puits184(); if (p) { p.hidden = true; p.replaceChildren(); } };
+  const avisNoeuds184 = () => document.querySelectorAll(".toast");
+  const avisDepuis184 = (avant) => avisNoeuds184().filter((t) => !avant.has(t)).map((t) => nu184(t));
+  const fenetre184 = () => document.body.children.filter((c) => aClasse184(c, "modal-ov") && !aClasse184(c, "out")).at(-1) || null;
+  const formulaire184 = () => { const ov = fenetre184(); return ov ? cueillir184(ov, (e) => e.tagName === "FORM")[0] || null : null; };
+  const fermer184 = () => document.body.children.filter((c) => aClasse184(c, "modal-ov")).forEach((c) => c.remove());
+  // Répond à la fenêtre ouverte comme le témoin 177 : chaque champ prend la valeur demandée, sinon celle posée par le code.
+  const repondre184 = async (valeurs = {}) => {
+    await laisser184();
+    const form = formulaire184(); if (!form) return null;
+    const vus = {};
+    for (const c of cueillir184(form, (e) => typeof e.getAttribute === "function" && e.getAttribute("data-n") !== null)) {
+      const n = c.getAttribute("data-n");
+      if (c.tagName === "INPUT" && c.getAttribute("type") === "checkbox") { vus[n] = true; c.checked = n in valeurs ? !!valeurs[n] : c.getAttribute("checked") !== null; }
+      else { vus[n] = true; c.value = n in valeurs ? valeurs[n] : (c.getAttribute("value") ?? c.value ?? ""); }
+    }
+    await Promise.resolve(form.onsubmit({ preventDefault() {} }));
+    await laisser184();
+    return { vus };
+  };
+  const appels184 = [];
+  let servi184 = {}, fileDesRattachements184 = [];
+  const fetchOrigine184 = globalThis.fetch, minuterieOrigine184 = globalThis.setTimeout;
+  const etatOrigine184 = { auth: S184.AUTH, admin: S184.isAdmin, vues: S184.viewList, liste: S184.dashList }, valeurOrigine184 = sel184 ? sel184.value : "";
+  const reponse184 = (r) => { const statut = r.statut || 200, texte = statut === 204 ? "" : JSON.stringify(r.corps ?? {}); return { ok: statut >= 200 && statut < 300, status: statut, headers: { get: () => null }, text: async () => texte, json: async () => r.corps }; };
+  const ecritures184 = (methode, url) => appels184.filter((a) => a.methode === methode && a.url === url);
+  const TDB184 = (id, extra = {}) => ({ id, name: "C" + id, owner: "analyste1", visibility: "shared", view_id: null, panels: 0, cols: 2, height: 0, collapsed: true, position: id, editable: true, all_views: false, view_ids: [], ...extra });
+  const ABSENTE184 = Symbol("absente");
+  const avecVisibilite184 = (o, v) => { const c = { ...o }; if (v === ABSENTE184) delete c.visibility; else c.visibility = v; return c; };
+  const nomDe184 = (v) => (v === ABSENTE184 ? "absente" : JSON.stringify(v));
+  const ecarts184 = [];
+  try {
+    S184.AUTH = { user: "analyste1", role: "admin", auth_method: "cookie" }; S184.isAdmin = true;
+    globalThis.setTimeout = (fn, ms, ...a) => (ms >= 1000 ? 0 : minuterieOrigine184(fn, ms, ...a));
+    globalThis.fetch = async (u, o = {}) => {
+      const url = String(u), methode = String(o.method || "GET").toUpperCase();
+      let corps = null; try { corps = o.body ? JSON.parse(o.body) : null; } catch { corps = o.body; }
+      appels184.push({ methode, url, corps, brut: o.body });
+      if (methode === "POST" && url === "/api/views/5/dashboards") {
+        const r = fileDesRattachements184.shift() || "ok";
+        return reponse184(r === "ok" ? { corps: { added: (corps && corps.dashboard_ids) || [], already_present: [] } } : r);
+      }
+      return reponse184(servi184[`${methode} ${url}`] || servi184[`${methode} ${url.split("?")[0]}`] || { statut: 200, corps: {} });
+    };
+    const ETATS184 = [
+      ["private", "établie"], [COMMUNE184, "établie"], ["", "non établie"], [ABSENTE184, "non établie"], ["public", "non établie"], [null, "non établie"],
+    ];
+
+    // ══ (184a) LA TUILE D'UN TABLEAU : TROIS ÉTATS PEINTS, DANS LES DEUX LANGUES ══════════════════════════════
+    const META184 = {
+      fr: { private: "0 panneau(x) - prive", commune: "0 panneau(x)", non: "0 panneau(x) - visibilité non établie" },
+      en: { private: "0 panel(s) - private", commune: "0 panel(s)", non: "0 panel(s) - visibility not established" },
+    };
+    for (const [langue, mod] of [["fr", m], ["en", mEn]]) {
+      for (const [v, etat] of ETATS184) {
+        const tuile = mod.renderDashboard(avecVisibilite184(TDB184(184), v));
+        const meta = cueillir184(tuile, (e) => aClasse184(e, "dashmeta") && !(e.getAttribute && e.getAttribute("data-vues-du-tableau") === "1"))[0];
+        const attendu = etat === "établie" ? META184[langue][v === "private" ? "private" : "commune"] : META184[langue].non;
+        const lu = meta ? String(meta.textContent) : null;
+        if (lu !== attendu) ecarts184.push(`${langue}/tuile, visibilité ${nomDe184(v)} : « ${lu} » au lieu de « ${attendu} »`);
+      }
+    }
+
+    // ══ (184b) LA LIGNE DE REQUÊTE D'UN PANNEAU ; (184c) SON FORMULAIRE ET CE QUI PART AU DÉMON ═══════════════
+    const PANNEAU184 = (id, v) => avecVisibilite184({ id, title: "P" + id, query: "search a | stats count", is_soql: true, viz: "table", position: 0, window_s: 0, visibility: "shared", query_private: false, cols: 1, height: 0, drill: "", library_panel_id: null }, v);
+    const ouvrir184 = async (mod, id, v) => {
+      servi184[`GET /api/dashboard/${id}`] = { corps: { id, name: "T" + id, owner: "analyste1", visibility: COMMUNE184, editable: true, panels: [PANNEAU184(id, v)] } };
+      const grille = document.createElement("div");
+      await mod.loadPanelsInto(grille, { id }); await laisser184();
+      const carte = cueillir184(grille, (e) => aClasse184(e, "panel"))[0] || null;
+      const ligne = carte ? cueillir184(carte, (e) => e.tagName === "CODE" && aClasse184(e, "panelq"))[0] : null;
+      const form = carte ? cueillir184(carte, (e) => e.tagName === "FORM")[0] : null;
+      const vis = form ? cueillir184(form, (e) => aClasse184(e, "pe-vis"))[0] : null;
+      return { carte, ligne, form, vis };
+    };
+    // La marque privée est le littéral d'avant, inchangé dans les deux langues (hors de ce témoin : il ne juge que ce qui
+    // la distingue des deux autres états).
+    const TAG184 = { fr: { private: "  [privé]", commune: "", non: "  [visibilité non établie]" }, en: { private: "  [privé]", commune: "", non: "  [visibility not established]" } };
+    let id184 = 1840;
+    for (const [langue, mod] of [["fr", m], ["en", mEn]]) {
+      for (const [v, etat] of ETATS184) {
+        const { ligne } = await ouvrir184(mod, ++id184, v);
+        const attendu = "search a | stats count" + (etat === "établie" ? TAG184[langue][v === "private" ? "private" : "commune"] : TAG184[langue].non);
+        const lu = ligne ? String(ligne.textContent) : null;
+        if (lu !== attendu) ecarts184.push(`${langue}/ligne du panneau, visibilité ${nomDe184(v)} : « ${lu} » au lieu de « ${attendu} »`);
+      }
+    }
+    // Le corps envoyé à l'enregistrement : à l'octet comme avant pour une visibilité établie ; sans `visibility` pour une
+    // visibilité non établie laissée « à choisir » ; avec le choix explicite quand il est fait.
+    const corpsAttendu184 = (id, v) => JSON.stringify(v === undefined
+      ? { title: "P" + id, query: "search a | stats count", viz: "table", is_soql: true, window_s: 0, query_private: false, drill: "" }
+      : { title: "P" + id, query: "search a | stats count", viz: "table", is_soql: true, window_s: 0, visibility: v, query_private: false, drill: "" });
+    const envoyer184 = async (form, id) => { appels184.length = 0; await Promise.resolve(form.onsubmit({ preventDefault() {} })); await laisser184(); return ecritures184("POST", `/api/panels/${id}`).map((a) => a.brut); };
+    for (const [v, etat] of ETATS184) {
+      const id = ++id184;
+      servi184[`POST /api/panels/${id}`] = { statut: 200, corps: {} };
+      const { form, vis } = await ouvrir184(m, id, v);
+      if (!form || !vis) { ecarts184.push(`formulaire du panneau introuvable (visibilité ${nomDe184(v)})`); continue; }
+      const options = cueillir184(vis, (e) => e.tagName === "OPTION").map((o) => [o.getAttribute("value") ?? String(o.value), nu184(o)]);
+      const offerte = vis.value;
+      if (etat === "établie") {
+        if (offerte !== v || options.length !== 2) ecarts184.push(`formulaire, visibilité ${nomDe184(v)} : offerte « ${offerte} », options ${JSON.stringify(options)}`);
+        const corps = await envoyer184(form, id);
+        if (corps.length !== 1 || corps[0] !== corpsAttendu184(id, v)) ecarts184.push(`enregistrement, visibilité ${nomDe184(v)} : ${JSON.stringify(corps)} au lieu de ${corpsAttendu184(id, v)}`);
+      } else {
+        if (offerte !== "" || !options.some(([val, t]) => val === "" && t === "— visibilité non établie : à choisir —")) ecarts184.push(`formulaire, visibilité ${nomDe184(v)} : offerte « ${offerte} », options ${JSON.stringify(options)} — l'option « à choisir » n'est pas choisie`);
+        const corps = await envoyer184(form, id);
+        if (corps.length !== 1 || corps[0] !== corpsAttendu184(id, undefined)) ecarts184.push(`enregistrement, visibilité ${nomDe184(v)} laissée à choisir : ${JSON.stringify(corps)} au lieu de ${corpsAttendu184(id, undefined)} (sans visibility)`);
+        vis.value = "private";
+        const choisi = await envoyer184(form, id);
+        if (choisi.length !== 1 || choisi[0] !== corpsAttendu184(id, "private")) ecarts184.push(`enregistrement, visibilité ${nomDe184(v)} puis « privé » choisi : ${JSON.stringify(choisi)}`);
+      }
+      delete servi184[`POST /api/panels/${id}`];
+    }
+    // Le refus « visibilité non lue » DÉFAIT le geste : le sélecteur revient à la valeur offerte à l'ouverture, et son
+    // changement y revient aussi — « à choisir » pour une visibilité non établie, jamais `shared`.
+    for (const [v, etat] of [["", "non établie"], [ABSENTE184, "non établie"], ["public", "non établie"], ["private", "établie"]]) {
+      const id = ++id184;
+      const { form, vis } = await ouvrir184(m, id, v);
+      if (!form || !vis) { ecarts184.push(`formulaire du panneau introuvable (refus, visibilité ${nomDe184(v)})`); continue; }
+      const attendue = etat === "établie" ? v : "";
+      servi184[`POST /api/panels/${id}`] = { statut: 503, corps: { error: VIS_NON_LUE184 } };
+      vis.value = v === "private" ? COMMUNE184 : "private";
+      await envoyer184(form, id);
+      const apresRefus = vis.value;
+      if (apresRefus !== attendue) ecarts184.push(`refus « visibilité non lue », visibilité ${nomDe184(v)} : le sélecteur revient à « ${apresRefus} » au lieu de « ${attendue} »`);
+      vis.value = v === "private" ? COMMUNE184 : "private";
+      if (typeof vis.onchange === "function") vis.onchange();
+      if (vis.value !== attendue) ecarts184.push(`refus « visibilité non lue », visibilité ${nomDe184(v)} : un changement retenu remet « ${vis.value} » au lieu de « ${attendue} »`);
+      servi184[`POST /api/panels/${id}`] = { statut: 200, corps: {} };
+      const corps = await envoyer184(form, id);
+      const corpsVoulu = corpsAttendu184(id, etat === "établie" ? v : undefined);
+      if (corps.length !== 1 || corps[0] !== corpsVoulu) ecarts184.push(`après le refus, visibilité ${nomDe184(v)} : ${JSON.stringify(corps)} au lieu de ${corpsVoulu}`);
+      delete servi184[`POST /api/panels/${id}`];
+    }
+
+    // ══ (184d) LA COMPLÉTION D'UNE VUE, PAR TRANCHES SOUS LA BORNE RELUE ═════════════════════════════════════
+    {
+      const N = 2 * LIMITE184 + 1;
+      const TOUS = Array.from({ length: N }, (_, i) => TDB184(5000 + i));
+      servi184["GET /api/views"] = { corps: { views: [{ id: 5, name: "Production", owner: "analyste1", visibility: COMMUNE184, dashboards: 0 }], me: "analyste1", role: "admin" } };
+      servi184["GET /api/dashboards"] = { corps: { dashboards: TOUS, total: N } };
+      servi184["POST /api/views"] = { statut: 409, corps: { error: DEJA184, view_id: 5 } };
+      await m.loadViews(); await laisser184();
+      sel184.value = "";
+      const completer = async (n, file) => {
+        fileDesRattachements184 = file.slice(); viderPuits184(); fermer184(); appels184.length = 0;
+        const avant = new Set(avisNoeuds184());
+        const g = m.creerUneVue();
+        await repondre184({ name: "Production" });
+        const coches = Object.fromEntries(TOUS.slice(0, n).map((d) => ["tdb-" + d.id, true]));
+        const offerte = await repondre184(coches);
+        await g; await laisser184();
+        const iEnvois = appels184.map((a, i) => (a.methode === "POST" && a.url === "/api/views/5/dashboards" ? i : -1)).filter((i) => i >= 0);
+        return {
+          offerte: !!offerte, envois: iEnvois.map((i) => appels184[i].brut), dernierEnvoi: iEnvois.at(-1) ?? -1,
+          avis: avisDepuis184(avant).join(" | "), puits: nu184(puits184()),
+        };
+      };
+      const ids = (a, b) => TOUS.slice(a, b).map((d) => d.id);
+      const corps = (a, b) => JSON.stringify({ dashboard_ids: ids(a, b) });
+      // Sous la borne et À la borne : une seule demande, au corps d'avant.
+      for (const n of [LIMITE184 - 1, LIMITE184]) {
+        const r = await completer(n, []);
+        if (!r.offerte || JSON.stringify(r.envois) !== JSON.stringify([corps(0, n)]) || !r.avis.includes("Ajoutés à la vue : « C5000 »") || !r.avis.includes(`« C${5000 + n - 1} »`) || !/Déjà présents : aucun/.test(r.avis))
+          ecarts184.push(`complétion de ${n} tableau(x) (borne ${LIMITE184}) : ${r.envois.length} demande(s) ${JSON.stringify(r.envois.map((e) => JSON.parse(e).dashboard_ids.length))}, avis « ${r.avis.slice(0, 160)} »`);
+      }
+      // Une de plus que la borne : deux demandes, la borne puis le reste ; le bilan dit les deux.
+      {
+        const n = LIMITE184 + 1, r = await completer(n, []);
+        if (JSON.stringify(r.envois) !== JSON.stringify([corps(0, LIMITE184), corps(LIMITE184, n)]) || !r.avis.includes("Ajoutés à la vue : « C5000 »") || !r.avis.includes(`« C${5000 + LIMITE184} »`) || r.puits)
+          ecarts184.push(`complétion de ${n} tableaux (borne ${LIMITE184}) : demandes ${JSON.stringify(r.envois.map((e) => JSON.parse(e).dashboard_ids.length))}, avis « ${r.avis.slice(0, 160)} », puits « ${r.puits.slice(0, 120)} »`);
+      }
+      // La deuxième de trois tranches refusée : la troisième ne part pas, le refus et son identifiant sont peints, puis ce
+      // que la première a rattaché et ce qui ne l'est pas ; l'écran se relit.
+      {
+        const r = await completer(N, ["ok", { statut: 503, corps: { error: "CAUSE-E184-TRANCHE", id: "plume-e184-0" } }]);
+        const relues = appels184.slice(r.dernierEnvoi + 1).filter((a) => a.methode === "GET" && (a.url === "/api/views" || a.url.startsWith("/api/dashboards?"))).length;
+        if (JSON.stringify(r.envois) !== JSON.stringify([corps(0, LIMITE184), corps(LIMITE184, 2 * LIMITE184)])) ecarts184.push(`deuxième tranche refusée : demandes ${JSON.stringify(r.envois.map((e) => JSON.parse(e).dashboard_ids.length))} au lieu de [${LIMITE184}, ${LIMITE184}] (la troisième ne part pas)`);
+        if (!r.puits.includes("CAUSE-E184-TRANCHE") || !r.puits.includes("plume-e184-0") || !r.puits.includes("Complétion INTERROMPUE à la demande 2 sur 3")
+          || !r.puits.includes("Ajoutés à la vue : « C5000 »") || r.puits.includes(`« C${5000 + LIMITE184} »`) || !r.puits.includes(`Les ${LIMITE184 + 1} tableau(x) de bord de cette demande et des suivantes ne sont PAS rattachés.`))
+          ecarts184.push(`deuxième tranche refusée : le puits dit « ${r.puits.slice(0, 400)} »`);
+        if (relues < 2) ecarts184.push(`deuxième tranche refusée : les vues et la liste ne sont pas relues après le refus (${relues} lecture(s))`);
+      }
+      // La première tranche refusée : rien n'a été rattaché, le refus est peint comme avant, sans bilan d'interruption.
+      {
+        const r = await completer(LIMITE184 + 1, [{ statut: 503, corps: { error: "CAUSE-E184-PREMIERE", id: "plume-e184-1" } }]);
+        if (r.envois.length !== 1 || !r.puits.includes("CAUSE-E184-PREMIERE") || r.puits.includes("INTERROMPUE") || r.puits.includes("Ajoutés"))
+          ecarts184.push(`première tranche refusée : ${r.envois.length} demande(s), puits « ${r.puits.slice(0, 300)} »`);
+      }
+      // Un 200 qui ne porte PAS `added` ET `already_present` (corps `{}`, vide : apiSend rend alors null, ou une seule
+      // des deux listes) : la console
+      // ne s'invente pas « aucun » — elle dit que le démon n'a pas dit lesquels. Une seule demande, plusieurs demandes
+      // (la tranche muette en tête ou en queue), et le bilan d'une interruption.
+      {
+        const MUET = "le démon n'a pas dit lesquels ont été ajoutés";
+        const cas = [
+          ["une demande, corps {}", LIMITE184 - 1, [{ statut: 200, corps: {} }], "avis"],
+          ["une demande, corps vide", LIMITE184 - 1, [{ statut: 204 }], "avis"],
+          ["une demande, la seule liste added", LIMITE184 - 1, [{ statut: 200, corps: { added: [] } }], "avis"],
+          ["une demande, la seule liste already_present", LIMITE184 - 1, [{ statut: 200, corps: { already_present: [] } }], "avis"],
+          ["deux demandes, la première muette", LIMITE184 + 1, [{ statut: 200, corps: {} }, "ok"], "avis"],
+          ["deux demandes, la seconde muette", LIMITE184 + 1, ["ok", { statut: 204 }], "avis"],
+          ["interruption après une tranche muette", N, [{ statut: 200, corps: {} }, { statut: 503, corps: { error: "CAUSE-E184-MUET", id: "plume-e184-2" } }], "puits"],
+        ];
+        for (const [nomCas, n, file, ou] of cas) {
+          const r = await completer(n, file);
+          const texte = ou === "avis" ? r.avis : r.puits;
+          if (!texte.includes(MUET) || texte.includes("Ajoutés à la vue") || texte.includes("Déjà présents") || (ou === "puits" && !texte.includes("Complétion INTERROMPUE à la demande 2 sur 3")))
+            ecarts184.push(`complétion, ${nomCas} : ${ou} « ${texte.slice(0, 300)} » au lieu de « ${MUET} »`);
+        }
+      }
+    }
+  } catch (e) {
+    instrument184(false, `exception : ${e && e.stack}`);
+  } finally {
+    globalThis.fetch = fetchOrigine184; globalThis.setTimeout = minuterieOrigine184;
+    S184.AUTH = etatOrigine184.auth; S184.isAdmin = etatOrigine184.admin; S184.viewList = etatOrigine184.vues; S184.dashList = etatOrigine184.liste;
+    S184.panelObserver = null; S184.tileObserver = null; S184.dashTotal = null;
+    if (sel184) sel184.value = valeurOrigine184;
+    if (vue184) vue184.replaceChildren();
+    viderPuits184(); fermer184();
+  }
+  exiger(ecarts184.length === 0, `(184) \`P11.25-f\` (console) — UNE VISIBILITÉ NON ÉTABLIE EST PEINTE OU RENVOYÉE COMME COMMUNE, OU LA COMPLÉTION NE PART PAS PAR TRANCHES SOUS LA BORNE : ${JSON.stringify(ecarts184)}`);
+  if (echecs.length !== echecsAvant184) console.log(`(184) EN ÉCHEC — ${echecs.length - echecsAvant184} écart(s), dits ci-dessus`);
+  else console.log("(184) OK — `P11.25-f` (console) : la tuile d'un tableau et la ligne de requête d'un panneau peignent trois états, dans les deux langues — privée, commune (la valeur relue dans dashboards.rs) et NON ÉTABLIE (vide, absente, nulle ou inconnue) sous son propre libellé ; le formulaire d'un panneau à la visibilité non établie s'ouvre sur « à choisir », l'enregistrement part SANS `visibility` (le démon laisse alors la colonne inchangée, règle relue) et avec le choix quand il est fait ; une visibilité établie part à l'octet comme avant ; le refus « visibilité non lue » et le changement retenu ramènent le sélecteur à la valeur offerte, jamais à `shared` ; la complétion d'une vue part en une demande jusqu'à la borne relue, en tranches au-delà, s'arrête à la première tranche refusée, dit ce qui a été rattaché et ce qui ne l'est pas, et relit l'écran. Ce qu'il NE tient PAS : le démon (aucune route jouée), la mise en page, un navigateur réel.");
+}
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;
 verdictRendu = true;
 if (echecs.length) {

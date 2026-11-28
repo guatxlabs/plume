@@ -494,6 +494,26 @@ function getTileObserver() {
   }, { rootMargin: '400px' });
   return S.tileObserver;
 }
+// `P11.25-f` (console) — UNE VISIBILITÉ NON LUE NE SE PEINT PAS COMME UNE VISIBILITÉ COMMUNE. Trois états, jugés sur la
+// valeur SERVIE et rien d'autre : `private` ; `shared`, la valeur que le démon sert pour un tableau ou un panneau commun
+// (une colonne NULL comprise : `dash_list`, `dash_get` et la liste des panneaux la rendent `shared`,
+// daemon/src/handlers/dashboards.rs) ; et NON ÉTABLIE pour tout le reste — vide (la visibilité illisible que la liste
+// et la lecture servent à l'administrateur), absente, ou une valeur que cette console ne connaît pas. Un état non
+// établi a son propre libellé, jamais celui de « commune », et l'édition d'un panneau ne le remplace pas par `shared`.
+const VISIBILITE_NON_ETABLIE = 'non_etablie';
+function etatDeLaVisibilite(v) { return v === 'private' || v === 'shared' ? v : VISIBILITE_NON_ETABLIE; }
+// La valeur que le sélecteur de visibilité d'un panneau porte à l'ouverture du formulaire : la valeur servie, ou `''`
+// (l'option « à choisir », posée seulement pour une visibilité non établie).
+function valeurDeVisibiliteAOffrir(v) { const e = etatDeLaVisibilite(v); return e === VISIBILITE_NON_ETABLIE ? '' : e; }
+const MARQUE_DE_VISIBILITE_DU_TABLEAU = {
+  private: { fr: ' - prive', en: ' - private' },
+  shared: { fr: '', en: '' },
+  [VISIBILITE_NON_ETABLIE]: { fr: ' - visibilité non établie', en: ' - visibility not established' },
+};
+// La marque privée d'un panneau reste le littéral d'avant (le relevé du lexique la tient sous cette forme) ; seule la
+// marque d'une visibilité non établie est neuve, dans les deux langues.
+const MARQUE_DE_VISIBILITE_NON_ETABLIE_DU_PANNEAU = { fr: '  [visibilité non établie]', en: '  [visibility not established]' };
+const OPTION_DE_VISIBILITE_A_CHOISIR = { fr: '— visibilité non établie : à choisir —', en: '— visibility not established: choose one —' };
 // `opts.paresseux` : la liste des panneaux attend que la tuile approche de l'écran (posé par la liste ; une tuile
 // construite seule la charge tout de suite, comme avant).
 function renderDashboard(d, opts = {}) {
@@ -507,7 +527,7 @@ function renderDashboard(d, opts = {}) {
   const chev = document.createElement('button'); chev.type = 'button'; chev.className = 'chev picon'; chev.title = 'Plier / deplier'; chev.innerHTML = ic(d.collapsed ? 'chevright' : 'chevdown');
   const grip = document.createElement('span'); grip.className = 'grip editonly'; grip.innerHTML = ic('grip'); grip.title = 'Glisser l\'en-tete pour reordonner';
   const h = document.createElement('h3'); h.textContent = d.name;
-  const meta = document.createElement('span'); meta.className = 'dashmeta'; meta.textContent = faceDansLaLangue({ fr: '{n} panneau(x){prive}', en: '{n} panel(s){prive}' }, { n: d.panels, prive: d.visibility === 'private' ? faceDansLaLangue({ fr: ' - prive', en: ' - private' }) : '' });   // `P10.29-c`
+  const meta = document.createElement('span'); meta.className = 'dashmeta'; meta.textContent = faceDansLaLangue({ fr: '{n} panneau(x){prive}', en: '{n} panel(s){prive}' }, { n: d.panels, prive: faceDansLaLangue(MARQUE_DE_VISIBILITE_DU_TABLEAU[etatDeLaVisibilite(d.visibility)]) });   // `P10.29-c`, `P11.25-f`
   const phraseDesVues = phraseDesVuesDuTableau(d);
   const vuesDuTableau = document.createElement('span'); vuesDuTableau.className = 'dashmeta'; vuesDuTableau.dataset.vuesDuTableau = '1';
   vuesDuTableau.textContent = phraseDesVues;
@@ -807,10 +827,12 @@ function avouerLeRefusDuPanneau(ef, p, e) {
   // été lue. Une marque qui resterait posée refuserait au nom d'une panne qui n'a plus lieu.
   if (!nonLue) { vis.removeAttribute('aria-disabled'); vis.onchange = null; vis.onclick = null; return; }
   const motif = motDuRefusDEcriture('partage_non_juge');
-  vis.value = p.visibility || 'shared';      // le geste est DÉFAIT : rien ne reste armé pour le prochain envoi
+  // Le geste est DÉFAIT : rien ne reste armé pour le prochain envoi. La valeur rendue est celle que le formulaire a
+  // offerte à l'ouverture — une visibilité non établie revient à « à choisir », jamais à `shared` (`P11.25-f`).
+  vis.value = valeurDeVisibiliteAOffrir(p.visibility);
   vis.setAttribute('aria-disabled', 'true');
   vis.title = motif;
-  vis.onchange = () => { vis.value = p.visibility || 'shared'; toast(motif, 'bad', 9000); };
+  vis.onchange = () => { vis.value = valeurDeVisibiliteAOffrir(p.visibility); toast(motif, 'bad', 9000); };
   vis.onclick = () => toast(motif, 'bad', 9000);
 }
 // L'AVEU NE SURVIT PAS À LA PANNE QU'IL DÉCRIT, ET LE GESTE RETENU SE ROUVRE. Une écriture qui passe
@@ -970,7 +992,8 @@ async function renderPanel(p, editable = true) {
     });
   }
   card.style.flexBasis = tileBasis(p.cols || 1);
-  const vistag = p.visibility === 'private' ? '  [privé]' : '';
+  const etatVis = etatDeLaVisibilite(p.visibility);
+  const vistag = etatVis === 'private' ? '  [privé]' : etatVis === 'shared' ? '' : faceDansLaLangue(MARQUE_DE_VISIBILITE_NON_ETABLIE_DU_PANNEAU);   // `P11.25-f`
   const qline = document.createElement('code'); qline.className = 'panelq';
   qline.textContent = (p.query || faceDansLaLangue({ fr: '(requête privée)', en: '(private query)' })) + (p.window_s ? faceDansLaLangue({ fr: '  - fenêtre fixe {s}s (épinglé)', en: '  - fixed window {s}s (pinned)' }, { s: p.window_s }) : '') + vistag;   // `P10.29-c`
   qline.title = (p.is_soql ? 'GXQL' : 'SQL') + (p.window_s ? faceDansLaLangue({ fr: " - fenêtre fixe : ignore l'intervalle/refresh global (édite, mets 0 pour resync)", en: ' - fixed window: ignores the global interval/refresh (edit, set 0 to resync)' }) : ''); card.appendChild(qline);
@@ -985,7 +1008,14 @@ async function renderPanel(p, editable = true) {
     + `<div class="rf-hint">Marqueurs au clic : $value (valeur cliquée, mise entre guillemets) ; $from / $to (bornes du bucket). Un clic temporel restreint déjà la fenêtre au bucket.</div>`
     + `<div class="rf-actions"><button type="submit">Enregistrer</button><button type="button" class="pe-cancel">Annuler</button></div>`;
   ef.querySelector('.pe-title').value = p.title; ef.querySelector('.pe-query').value = p.query; poserLesRepresentations(ef.querySelector('.pe-viz'), p.viz); ef.querySelector('.pe-win').value = p.window_s || 0;
-  ef.querySelector('.pe-vis').value = p.visibility || 'shared'; ef.querySelector('.pe-qpriv').checked = !!p.query_private;
+  // `P11.25-f` — une visibilité non établie n'est pas offerte comme « public » : une option « à choisir » la tient, et
+  // tant qu'elle reste choisie le champ ne part pas (voir l'envoi ci-dessous).
+  const selVis = ef.querySelector('.pe-vis');
+  if (etatDeLaVisibilite(p.visibility) === VISIBILITE_NON_ETABLIE) {
+    const aChoisir = document.createElement('option'); aChoisir.value = ''; aChoisir.textContent = faceDansLaLangue(OPTION_DE_VISIBILITE_A_CHOISIR);
+    selVis.insertBefore(aChoisir, selVis.firstChild);
+  }
+  selVis.value = valeurDeVisibiliteAOffrir(p.visibility); ef.querySelector('.pe-qpriv').checked = !!p.query_private;
   ef.querySelector('.pe-drill').value = p.drill || '';
   edit.onclick = () => { ef.hidden = !ef.hidden; };
   ef.querySelector('.pe-cancel').onclick = () => { ef.hidden = true; };
@@ -996,6 +1026,10 @@ async function renderPanel(p, editable = true) {
     // FAILLE B (UI) — éditer un panneau en SQL brut (saisie non-GXQL) est réservé admin (miroir serveur panel_update).
     if (!isSoql && !socIsAdmin()) { toast('SQL brut réservé à l\'administrateur (utilisez GXQL)', 'bad'); return; }
     const upd = { title: ef.querySelector('.pe-title').value.trim() || 'Panneau', query: q, viz: ef.querySelector('.pe-viz').value, is_soql: isSoql, window_s: Number(ef.querySelector('.pe-win').value) || 0, visibility: ef.querySelector('.pe-vis').value, query_private: ef.querySelector('.pe-qpriv').checked, drill: ef.querySelector('.pe-drill').value.trim() };
+    // `P11.25-f` — « à choisir » laissé tel quel : le champ ne part pas. `panel_update` laisse la colonne inchangée
+    // quand `visibility` est absent, et écrit `shared` pour toute valeur autre que `private`, la chaîne vide comprise
+    // (daemon/src/handlers/dashboards.rs) : envoyer `''` fabriquerait une visibilité commune.
+    if (!upd.visibility) delete upd.visibility;
     // Le refus du serveur doit être VU (P7.13-a) : depuis que la porte « SQL brut = admin » juge la
     // définition RÉELLEMENT EXÉCUTÉE, éditer un panneau qui exécute une définition de bibliothèque en
     // SQL brut répond 403 — sans ce catch, l'enregistrement se perdait en rejet non traité.
@@ -1707,7 +1741,7 @@ function refleterLesDroitsDeLaVue() {
 // `P11.25-f` (console) — CRÉER UNE VUE SOUS UN NOM DÉJÀ PRIS COMPLÈTE L'EXISTANTE. Le doublon se juge au démon (409
 // `VUE DÉJÀ EXISTANTE` + `view_id`, sous son verrou d'écriture) et plus dans la console, dont la liste peut être
 // périmée : le refus est peint, puis la console propose les tableaux de bord qui MANQUENT à la vue existante et les y
-// rattache par `POST /api/views/{id}/dashboards` (tout ou rien), en disant `added` et `already_present`.
+// rattache par `POST /api/views/{id}/dashboards` (tout ou rien par demande, en tranches sous la borne du démon), en disant `added` et `already_present`.
 async function creerUneVue() {
   // La MÊME phrase qu'au survol, jamais deux formulations du même refus.
   if (VUES_NON_LUES) { toast("Les vues n'ont PAS été lues : en créer une ici, c'est peut-être en créer une homonyme de celle que cette lecture n'a pas pu rendre, et le filtre ci-contre ne porte sur rien.", 'bad', 9000); return; }
@@ -1737,6 +1771,18 @@ function vueExistanteServie(e) {
   return o && Number.isInteger(o.view_id) ? o.view_id : null;
 }
 function nomDeLaVue(id) { const v = (S.viewList || []).find(x => String(x.id) === String(id)); return v ? v.name : ''; }
+// `P11.25-f` (console) — LA COMPLÉTION PART PAR TRANCHES SOUS LA BORNE DU DÉMON. `POST /api/views/{id}/dashboards`
+// refuse une demande de plus de `LIMITE_DE_PAGE_DES_TABLEAUX_DE_BORD` identifiants (`cause_trop_de_rattachements`,
+// daemon/src/handlers/dashboards.rs : « envoyez la suite dans une autre demande ») ; le harnais confronte cette borne au
+// source. Chaque demande est tout ou rien côté démon : les tranches partent l'une après l'autre, la première refusée
+// arrête la suite, et ce que les précédentes ont rattaché est dit avec ce qui ne l'est pas. Jusqu'à la borne, une seule
+// demande, au corps d'avant.
+const RATTACHEMENTS_PAR_DEMANDE = 100;
+function tranchesDeRattachements(ids) {
+  const tranches = [];
+  for (let i = 0; i < ids.length; i += RATTACHEMENTS_PAR_DEMANDE) tranches.push(ids.slice(i, i + RATTACHEMENTS_PAR_DEMANDE));
+  return tranches;
+}
 // Propose les tableaux de bord qui manquent à la vue `viewId` (lus ENTIERS : `GET /api/dashboards` sans borne), puis
 // les y rattache. Une liste non lue ne se lit pas « rien ne manque » : elle se dit.
 async function completerLaVueExistante(viewId, puits) {
@@ -1762,9 +1808,28 @@ async function completerLaVueExistante(viewId, puits) {
   if (!r) return;
   const choisis = manquants.filter(d => r['tdb-' + d.id] === true).map(d => d.id);
   if (!choisis.length) return;
-  let rep;
-  try { rep = await apiSend('/views/' + viewId + '/dashboards', 'POST', { dashboard_ids: choisis }); }
-  catch (e) { peindreLeRefusEtSesPieces(puits, e); return; }
+  const tranches = tranchesDeRattachements(choisis);
+  const ajoutes = [], deja = [];
+  let detailsServis = true;
+  for (let k = 0; k < tranches.length; k++) {
+    let rep;
+    try { rep = await apiSend('/views/' + viewId + '/dashboards', 'POST', { dashboard_ids: tranches[k] }); }
+    catch (e) {
+      peindreLeRefusEtSesPieces(puits, e);
+      if (k === 0) return;   // rien n'a été rattaché par ce geste
+      const nonRattaches = tranches.slice(k).reduce((n, t) => n + t.length, 0);
+      const bilan = phraseDuResultatDesRattachements(detailsServis ? { added: ajoutes, already_present: deja } : null, tous);
+      if (puits) puits.append(document.createTextNode(' ' + faceDansLaLangue({
+        fr: 'Complétion INTERROMPUE à la demande {k} sur {n} : les précédentes ont été acceptées — {bilan} Les {r} tableau(x) de bord de cette demande et des suivantes ne sont PAS rattachés.',
+        en: 'Completion INTERRUPTED at request {k} of {n}: the earlier ones were accepted — {bilan} The {r} dashboard(s) of this request and the following ones are NOT attached.',
+      }, { k: k + 1, n: tranches.length, bilan, r: nonRattaches })));
+      await loadViews(); loadDashboards();   // les demandes acceptées ont écrit : l'écran se relit
+      return;
+    }
+    if (rep && Array.isArray(rep.added) && Array.isArray(rep.already_present)) { ajoutes.push(...rep.added); deja.push(...rep.already_present); }
+    else detailsServis = false;
+  }
+  const rep = detailsServis ? { added: ajoutes, already_present: deja } : null;
   effacerLeRefusDUnGeste(puits);
   const sel = $('#view'); if (sel) sel.value = String(viewId);
   await loadViews(); if (sel) sel.value = String(viewId);

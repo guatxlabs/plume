@@ -777,7 +777,10 @@ pub(crate) fn rollup_events(conn: &Connection) {
     // ALIGNÉ À L'HEURE, et pas seulement plancher à 3600 : les fronts se déplacent de ce pas, et un pas non
     // aligné poserait une borne de bande AU MILIEU d'un bucket -> le bucket coupé serait agrégé À MOITIÉ tout
     // en étant témoigné entier par la couverture. La contrainte vient du grain de la table, pas d'un goût.
-    let dim_backfill: i64 = (cfg(&dconf, "PLUME_ROLLUP_DIM_BACKFILL", "86400").parse().unwrap_or(86400).max(3600) / 3600) * 3600;
+    // `P11.25-a` — la valeur lue en trois issues (`ReglageDeProfondeur`) ; illisible ou relevée au plancher, c'est dit.
+    let dim_lecture = PROFONDEUR_DES_DIMENSIONS.lire(&cfg(&dconf, REGLAGE_PROFONDEUR_DES_DIMENSIONS, "86400"));
+    let dim_backfill: i64 = (PROFONDEUR_DES_DIMENSIONS.appliquee(&dim_lecture) / 3600) * 3600;
+    dire_la_lecture_de_la_profondeur(&PROFONDEUR_DES_DIMENSIONS, &DERNIERE_LECTURE_DE_LA_PROFONDEUR_DES_DIMENSIONS, &dim_lecture, dim_backfill);
     let dim_topn: i64 = cfg(&dconf, "PLUME_ROLLUP_DIM_TOPN", "50").parse().unwrap_or(50).max(0);
     // spec EFFECTIVE = défauts + env PLUME_ROLLUP_DIMS (cf. dim_rollup_specs). Pour CHAQUE (source,dim)
     // — y compris les dims EXTRAITES (Phase 1) comme k8s-log/level — dim_rollup_insert_sql matérialise
@@ -1309,7 +1312,10 @@ pub(crate) fn materialize_banned_ip(conn: &Connection) {
     let cur = (n / 3600) * 3600;
     let recent = (cur - 3600).max(0); // fenêtre chaude = heure courante + précédente
     let conf = load_config();
-    let backfill: i64 = cfg(&conf, "PLUME_BANNED_IP_BACKFILL", "604800").parse().unwrap_or(604800).max(3600);
+    // `P11.25-a` — la valeur lue en trois issues (`ReglageDeProfondeur`) ; illisible ou relevée au plancher, c'est dit.
+    let lecture_du_backfill = PROFONDEUR_DES_BANS.lire(&cfg(&conf, REGLAGE_PROFONDEUR_DES_BANS, "604800"));
+    let backfill: i64 = PROFONDEUR_DES_BANS.appliquee(&lecture_du_backfill);
+    dire_la_lecture_de_la_profondeur(&PROFONDEUR_DES_BANS, &DERNIERE_LECTURE_DE_LA_PROFONDEUR_DES_BANS, &lecture_du_backfill, backfill);
     let floor = (recent - backfill).max(0);
     // `P10.32-a` — le watermark en TROIS issues. Absent (premier passage) ou NON LU (lecture ratée, valeur non entière), le
     // rattrapage part du plancher `floor` : c'est le plus large que la fenêtre de rattrapage permette, et l'upsert est
@@ -1382,6 +1388,120 @@ pub(crate) fn materialize_banned_ip(conn: &Connection) {
             compter_un_geste_de_fond_non_valide(conn, JOURNAL_DU_PLI, GESTE_PURGE_DES_BANS_EXPIRES, ETAPE_PURGE_REFUSEE, e);
         }
         dire_l_issue_de_la_purge_des_bans(conn, &issue);
+    }
+}
+
+/// `P11.25-a` — UN RÉGLAGE DE PROFONDEUR DE REPRISE D'UN PLIAGE, en secondes : jusqu'où un pliage remonte quand il
+/// repart d'une base neuve ou d'un retard (`PLUME_ROLLUP_DIM_BACKFILL` pour `event_dim_rollup`, `PLUME_BANNED_IP_BACKFILL`
+/// pour `banned_ip`). Lu à chaque passage (rechargement à chaud de la configuration). AVANT :
+/// `.parse().unwrap_or(<défaut>).max(<plancher>)` — une valeur vide, non entière ou hors de l'entier 64 bits retombait
+/// sur le défaut, et une valeur entière sous le plancher (négative comprise) était relevée au plancher, les deux sans un
+/// mot : l'exploitant croyait sa valeur appliquée. L'EFFET RESTE CELUI D'AVANT dans chaque cas, mais seul le cas nominal
+/// (absent, ou entier au moins égal au plancher) reste muet.
+pub(crate) struct ReglageDeProfondeur {
+    pub(crate) nom: &'static str,
+    pub(crate) defaut: i64,
+    pub(crate) plancher: i64,
+}
+
+const REGLAGE_PROFONDEUR_DES_DIMENSIONS: &str = "PLUME_ROLLUP_DIM_BACKFILL";
+const REGLAGE_PROFONDEUR_DES_BANS: &str = "PLUME_BANNED_IP_BACKFILL";
+pub(crate) const PROFONDEUR_DES_DIMENSIONS: ReglageDeProfondeur =
+    ReglageDeProfondeur { nom: REGLAGE_PROFONDEUR_DES_DIMENSIONS, defaut: 86400, plancher: 3600 };
+pub(crate) const PROFONDEUR_DES_BANS: ReglageDeProfondeur =
+    ReglageDeProfondeur { nom: REGLAGE_PROFONDEUR_DES_BANS, defaut: 604800, plancher: 3600 };
+
+/// `P11.25-a` — ce qu'un réglage de profondeur de reprise dit. La cause est un mot d'un vocabulaire fermé, jamais la
+/// valeur ; chaque cause n'appartient qu'à une variante.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LectureDeProfondeur {
+    /// Absent (`cfg` rend le défaut) ou entier au moins égal au plancher : appliqué tel quel par la matérialisation des
+    /// bans ; le pliage par dimension l'aligne ensuite à l'heure inférieure (5400 -> 3600), sans le dire, et sa ligne de
+    /// retour dit la profondeur alignée.
+    Lue(i64),
+    /// Entier sous le plancher (négatif compris) : relevé au plancher, comme avant.
+    Relevee(&'static str),
+    /// Valeur posée mais illisible : le défaut s'applique, comme avant.
+    Illisible(&'static str),
+}
+
+pub(crate) const CAUSE_PROFONDEUR_VIDE: &str = "vide";
+pub(crate) const CAUSE_PROFONDEUR_NON_ENTIERE: &str = "non entière";
+pub(crate) const CAUSE_PROFONDEUR_HORS_BORNE: &str = "hors de l'entier 64 bits";
+pub(crate) const CAUSE_PROFONDEUR_NEGATIVE: &str = "négative";
+pub(crate) const CAUSE_PROFONDEUR_SOUS_LE_PLANCHER: &str = "inférieure au plancher";
+
+impl ReglageDeProfondeur {
+    /// PURE : la lecture de `brut`, la valeur rendue par `cfg` (un réglage absent y vaut le défaut). Pas de rognage :
+    /// une valeur entourée de blancs retombait sur le défaut et y retombe encore (« non entière ») ; des blancs seuls
+    /// sont « vide ».
+    pub(crate) fn lire(&self, brut: &str) -> LectureDeProfondeur {
+        if brut.trim().is_empty() {
+            return LectureDeProfondeur::Illisible(CAUSE_PROFONDEUR_VIDE);
+        }
+        match brut.parse::<i64>() {
+            Ok(v) if v >= self.plancher => LectureDeProfondeur::Lue(v),
+            Ok(v) if v < 0 => LectureDeProfondeur::Relevee(CAUSE_PROFONDEUR_NEGATIVE),
+            Ok(_) => LectureDeProfondeur::Relevee(CAUSE_PROFONDEUR_SOUS_LE_PLANCHER),
+            Err(e) => LectureDeProfondeur::Illisible(match e.kind() {
+                std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow => CAUSE_PROFONDEUR_HORS_BORNE,
+                _ => CAUSE_PROFONDEUR_NON_ENTIERE,
+            }),
+        }
+    }
+
+    /// PURE : la profondeur qui s'applique (avant l'alignement à l'heure que le pliage par dimension ajoute).
+    pub(crate) fn appliquee(&self, lecture: &LectureDeProfondeur) -> i64 {
+        match lecture {
+            LectureDeProfondeur::Lue(v) => *v,
+            LectureDeProfondeur::Relevee(_) => self.plancher,
+            LectureDeProfondeur::Illisible(_) => self.defaut,
+        }
+    }
+
+    /// PURE : la ligne `[rollup]` que la lecture `lecture` (profondeur appliquée `appliquee`) doit écrire après l'état
+    /// `dernier` (`Some(cause)` : la dernière lecture dite était relevée ou illisible pour cette cause), et l'état posé.
+    /// `None` quand rien ne change : une lecture relevée ou illisible s'écrit une fois, pas à chaque passage ; le retour
+    /// à une lecture nominale se dit une fois aussi ; une lecture nominale au premier passage n'écrit rien.
+    pub(crate) fn ligne(&self, dernier: &mut Option<&'static str>, lecture: &LectureDeProfondeur, appliquee: i64) -> Option<String> {
+        let etat = match lecture {
+            LectureDeProfondeur::Lue(_) => None,
+            LectureDeProfondeur::Relevee(cause) | LectureDeProfondeur::Illisible(cause) => Some(*cause),
+        };
+        if etat == *dernier {
+            return None;
+        }
+        *dernier = etat;
+        let nom = self.nom;
+        Some(match lecture {
+            LectureDeProfondeur::Illisible(cause) => format!(
+                "[rollup] WARN {nom} illisible ({cause}) : ni absent, ni un entier — profondeur de reprise par défaut de \
+                 {appliquee} s appliquée tant qu'il l'est"
+            ),
+            LectureDeProfondeur::Relevee(cause) => format!(
+                "[rollup] WARN {nom} relevé au plancher ({cause}) : profondeur de reprise de {appliquee} s appliquée tant \
+                 qu'il l'est"
+            ),
+            LectureDeProfondeur::Lue(_) => format!("[rollup] {nom} relu : profondeur de reprise de {appliquee} s"),
+        })
+    }
+}
+
+/// La dernière lecture relevée ou illisible dite, par réglage et pour tout le processus : le réglage est le même pour
+/// toutes les bases, une lecture par base et par passage ne le redit donc pas. Départ : rien de dit, un redémarrage
+/// redit donc une fois un réglage toujours illisible.
+static DERNIERE_LECTURE_DE_LA_PROFONDEUR_DES_DIMENSIONS: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+static DERNIERE_LECTURE_DE_LA_PROFONDEUR_DES_BANS: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+fn dire_la_lecture_de_la_profondeur(
+    reglage: &ReglageDeProfondeur,
+    etat: &std::sync::Mutex<Option<&'static str>>,
+    lecture: &LectureDeProfondeur,
+    appliquee: i64,
+) {
+    let mut dernier = etat.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(ligne) = reglage.ligne(&mut dernier, lecture, appliquee) {
+        eprintln!("{ligne}");
     }
 }
 

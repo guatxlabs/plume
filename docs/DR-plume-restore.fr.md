@@ -213,6 +213,59 @@ passphrase** (comportement par défaut, byte-pour-byte inchangé). Séquence :
    restaure. **Notez la date de bascule** dans votre propre documentation d'exploitation : les objets
    antérieurs restent en mode passphrase.
 
+## Signature de l'émetteur : qui a produit l'archive
+
+En mode destinataire, la clé publique `age1…` suffit à chiffrer : quiconque la connaît peut fabriquer
+une archive au bon schéma. Une archive porte donc la **signature Ed25519 de son émetteur**, et
+`restore` la vérifie **avant toute publication** contre les clés de confiance que **vous** fournissez ;
+la clé publique que porte l'archive ne vaut jamais confiance par elle-même. Le mécanisme est décrit au
+§3.6 de [`CHIFFREMENT-COMPRESSION.md`](CHIFFREMENT-COMPRESSION.fr.md).
+
+| Réglage, sous-commande ou drapeau | Où | Effet |
+|---|---|---|
+| `backup-signing-keygen` | `plume-daemon backup-signing-keygen --out <fichier>`, sur une machine de confiance | engendre la paire : la clé **privée** est écrite dans `<fichier>` (créé en `0600`, un fichier existant est **refusé**, jamais écrasé) ; seule la clé **publique** `plume-sig-ed25519:…` est affichée, sur la sortie standard. La clé privée n'est jamais affichée, journalisée ni passée en argument |
+| `PLUME_BACKUP_SIGNING_KEY_FILE` | nœud qui sauvegarde (sous-commande `backup` et cycle natif) | chemin du fichier de la clé privée, relu à **chaque** sauvegarde : une clé remplacée sert dès la suivante, sans redémarrer. Lu comme le secret SSO par fichier : ses droits ne sont **pas** jugés, montez-le en lecture seule et en `0600`. Non posé, illisible ou mal formé : l'archive part **non signée**, et c'est dit |
+| `PLUME_BACKUP_TRUSTED_SIGNERS` | là où l'on restaure ou vérifie (`restore`, `backup-verify`) | clé(s) publique(s) de confiance, séparées par des virgules ou des blancs. Une clé publique n'est **pas** un secret. Une entrée mal formée refuse la restauration et la vérification |
+| `--allow-unsigned` | `plume-daemon restore` | admet une archive **non signée** (une archive d'avant la signature) ; ne fait passer **ni** un signataire inconnu **ni** une signature invalide ; la ligne de résultat dit que l'archive a été admise sans signature |
+
+Ce que `restore` fait de la signature :
+
+| Archive | Mode destinataire | Mode passphrase, sans clé de confiance | Mode passphrase, avec clé de confiance |
+|---|---|---|---|
+| signée par une clé de confiance | restaurée, « signature vérifiée » | restaurée, « signataire NON JUGÉ » | restaurée, « signature vérifiée » |
+| signée par une autre clé | **refusée** | restaurée, « signataire NON JUGÉ » | **refusée** |
+| signature invalide (charge altérée, signature tronquée ou mal formée) | **refusée** | **refusée** | **refusée** |
+| non signée | **refusée**, sauf `--allow-unsigned` | restaurée comme avant | **refusée**, sauf `--allow-unsigned` |
+
+Un refus laisse la destination **absente ou intacte** et nomme sa cause : `restore : signature :
+archive NON SIGNÉE`, `… signataire qui n'est pas de confiance`, ou `… signature INVALIDE`. La sauvegarde
+écrit `signature=signée (clé <empreinte>)` ou `signature=NON SIGNÉE (<cause>)` sur sa ligne de résultat ;
+une archive au destinataire non signée lève un événement de santé **non purgeable**
+(`backup_signature=unsigned`). `backup-verify` dit la signature quand il relit la charge, et
+« signature NON VÉRIFIÉE » en vérification structurelle ; l'attestation d'exercice porte un champ
+`signature` (`verifiee`, `valide_non_jugee` ou `non_signee`).
+
+Le geste complet :
+
+```sh
+# 1) sur une machine de confiance : engendrer la paire, garder la clé PUBLIQUE avec l'identité de séquestre
+plume-daemon backup-signing-keygen --out /secrets/plume-backup-signing.key
+
+# 2) sur le nœud qui sauvegarde : poser le fichier (lecture seule, 0600)
+export PLUME_BACKUP_SIGNING_KEY_FILE=/secrets/plume-backup-signing.key
+
+# 3) là où l'on restaure : la clé publique de confiance
+export PLUME_BACKUP_TRUSTED_SIGNERS=plume-sig-ed25519:<64 hex>
+plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
+
+# 4) une archive d'avant la signature
+plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force --allow-unsigned
+```
+
+Ce que la signature ne couvre pas : les jours froids mis à l'abri (copies verbatim, sans trame) ; la
+**révocation** d'une clé — une rotation se fait en admettant l'ancienne et la nouvelle clé publique
+dans `PLUME_BACKUP_TRUSTED_SIGNERS` le temps que les archives signées par l'ancienne expirent.
+
 ## Restaurer un backup (DR réel)
 
 ```sh
@@ -226,6 +279,7 @@ plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
 # 2b) Backup en MODE DESTINATAIRE : clé SQLCipher (cible) + identité age PRIVÉE (source)
 export PLUME_DB_KEY_FILE=/etc/plume/db/db.key
 export PLUME_BACKUP_AGE_IDENTITY_FILE=/escrow/plume-backup-identity.key   # depuis l'escrow, JAMAIS en cluster
+export PLUME_BACKUP_TRUSTED_SIGNERS=plume-sig-ed25519:<64 hex>   # clé publique de signature (ci-dessus)
 plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
 ```
 

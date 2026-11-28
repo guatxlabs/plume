@@ -1,7 +1,9 @@
 //! backup::verification — VÉRIFICATION d'une archive `.age` (sous-commande `backup-verify`, exercice de restauration).
 //! Structurelle SANS déchiffrer (`inspect_age_header` -> `BackupKind`, taille plancher), puis COMPLÈTE quand la clé
 //! est disponible : restauration vers une base jetable, réouverture avec sa clé et INVENTAIRE du contenu
-//! (`inventaire_restaure` -> `ContenuRestaure`, dérivé de `sqlite_master`) — une restauration vide est un échec.
+//! (`inventaire_restaure` -> `ContenuRestaure`, dérivé de `sqlite_master`) — une restauration vide est un échec. La
+//! signature de l'émetteur est jugée quand la charge est relue (`verifier_une_archive`) ; en structurelle, elle est
+//! dite NON vérifiée.
 //! Sous-module de `backup` (cf. `backup/mod.rs`), qui ré-exporte sa surface `pub(crate)` sous les chemins d'origine.
 use super::*;
 
@@ -156,7 +158,36 @@ pub(crate) fn inventaire_restaure(conn: &Connection) -> Result<ContenuRestaure, 
 /// avec sa clé et en COMPTE le contenu (`inventaire_restaure`), et une restauration vide est un échec.
 /// Renvoie `(BackupKind, Option<ContenuRestaure>)` : `None` = dégradé structurel-seul. Ne place JAMAIS
 /// l'identité privée en cluster : c'est l'appelant/l'opérateur qui la fournit au moment du DR.
+///
+/// La signature est jugée sous les clés de confiance de la configuration (`verifier_une_archive`, usage
+/// vérification) : une archive non signée passe, un signataire qui n'est pas de confiance ou une signature invalide
+/// font échouer la vérification.
 pub(crate) fn verify_backup(src: &str, key: Option<&str>, identity: Option<&age::x25519::Identity>) -> Result<(BackupKind, Option<ContenuRestaure>), String> {
+    let politique = PolitiqueDeSignature::de_verification(cles_de_confiance_reglees()?);
+    verifier_une_archive(src, key, identity, &politique).map(|v| (v.genre, v.contenu))
+}
+
+/// La phrase fixe d'une vérification STRUCTURELLE : la charge n'est pas relue, la signature n'est pas vérifiée.
+pub(crate) const PHRASE_SIGNATURE_NON_VERIFIEE: &str =
+    "signature NON VÉRIFIÉE : vérification structurelle seule, la charge n'a pas été relue";
+
+/// Ce qu'une vérification a établi : le genre de chiffrement, le contenu relu (`None` = structurelle seule) et ce
+/// qu'on sait de l'émetteur (`None` = structurelle seule, signature non vérifiée).
+pub(crate) struct VerificationDArchive {
+    pub(crate) genre: BackupKind,
+    pub(crate) contenu: Option<ContenuRestaure>,
+    pub(crate) signature: Option<IssueDeSignature>,
+}
+
+/// LA VÉRIFICATION, avec ce qu'elle sait de la signature. Quand la charge est relue (restauration jetable), la
+/// signature est jugée selon `politique` (usage vérification : une archive non signée est admise et dite) ; en
+/// vérification structurelle, `signature` vaut `None` et la phrase `PHRASE_SIGNATURE_NON_VERIFIEE` le dit.
+pub(crate) fn verifier_une_archive(
+    src: &str,
+    key: Option<&str>,
+    identity: Option<&age::x25519::Identity>,
+    politique: &PolitiqueDeSignature,
+) -> Result<VerificationDArchive, String> {
     let meta = std::fs::metadata(src).map_err(|e| format!("backup introuvable {src} : {e}"))?;
     if meta.len() < BACKUP_MIN_PLAUSIBLE_BYTES {
         return Err(format!("backup {src} trop petit ({} o < {} o) — tronqué/vide", meta.len(), BACKUP_MIN_PLAUSIBLE_BYTES));
@@ -176,16 +207,16 @@ pub(crate) fn verify_backup(src: &str, key: Option<&str>, identity: Option<&age:
             BackupKind::Asymmetric => super::phrase_de_sequestre(),
             BackupKind::Symmetric => String::from("archive symétrique et PLUME_DB_KEY absente ici : la vérification complète n'est pas tentée."),
         };
-        eprintln!("[backup-verify] {src} : {kind:?} — vérif STRUCTURELLE OK (en-tête age v1 + stanza {} + taille {} o). {pourquoi}",
+        eprintln!("[backup-verify] {src} : {kind:?} — vérif STRUCTURELLE OK (en-tête age v1 + stanza {} + taille {} o). {pourquoi} {PHRASE_SIGNATURE_NON_VERIFIEE}.",
             match kind { BackupKind::Symmetric => "scrypt", BackupKind::Asymmetric => "X25519" }, meta.len());
-        return Ok((kind, None));
+        return Ok(VerificationDArchive { genre: kind, contenu: None, signature: None });
     }
     // Vérif COMPLÈTE : restore vers un dest_db JETABLE dans le staging, PUIS relecture de son contenu.
     // restore_compressed gère son propre plaintext temporaire (RAII) ; on efface ensuite le dest_db chiffré.
     let dest_probe = staging_dir(src)
         .join(format!(".verify.plain.tmp.{}.{}.db", std::process::id(), now()))
         .to_string_lossy().into_owned();
-    let r = restore_compressed(src, &dest_probe, key, true, identity).and_then(|_| {
+    let r = restaurer_une_archive(src, &dest_probe, key, true, identity, politique).and_then(|signature| {
         // La base restaurée est ROUVERTE avec sa clé : c'est cette ouverture, et le comptage qui suit,
         // qui séparent « la restauration n'a pas renvoyé d'erreur » de « des lignes sont revenues ».
         // SANS CONTRAT de schéma, assumé : on vérifie une ARCHIVE, dont le schéma peut être plus ancien
@@ -193,8 +224,8 @@ pub(crate) fn verify_backup(src: &str, key: Option<&str>, identity: Option<&age:
         // réussi en échec, exactement quand il rend le plus service.
         let conn = open_db_keyed_without_schema_contract(&dest_probe, key)
             .map_err(|e| format!("base restaurée ILLISIBLE avec la clé fournie : {e}"))?;
-        inventaire_restaure(&conn)
+        inventaire_restaure(&conn).map(|contenu| (contenu, signature))
     });
     for ext in ["", "-wal", "-shm"] { let _ = std::fs::remove_file(format!("{dest_probe}{ext}")); }
-    r.map(|contenu| (kind, Some(contenu)))
+    r.map(|(contenu, signature)| VerificationDArchive { genre: kind, contenu: Some(contenu), signature: Some(signature) })
 }

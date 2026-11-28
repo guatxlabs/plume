@@ -136,6 +136,40 @@ impl Exercice {
     }
 }
 
+/// LES MOTS DE SIGNATURE QU'UNE ATTESTATION PORTE (champ `signature`, `IssueDeSignature::mot`) : la signature de
+/// l'émetteur a été vérifiée contre une clé de confiance, elle était valide sans clé de confiance fournie, ou
+/// l'archive n'était pas signée. Une attestation sans ce champ vient d'un binaire d'avant la signature : elle reste
+/// lisible, et ne dit rien de la signature.
+pub(crate) const MOTS_DE_SIGNATURE: [&str; 3] = ["verifiee", "valide_non_jugee", "non_signee"];
+
+impl Exercice {
+    /// La ligne d'attestation, plus ce que l'exercice a établi de la signature de l'archive (`mot` de
+    /// `MOTS_DE_SIGNATURE`). Même préfixe, même objet, un champ de plus.
+    pub(crate) fn attestation_avec_signature(&self, mot: &str) -> String {
+        let mut v: Value = serde_json::from_str(self.attestation().trim_start_matches(PREFIXE_ATTESTATION).trim())
+            .unwrap_or_else(|_| json!({}));
+        v["signature"] = json!(mot);
+        format!("{PREFIXE_ATTESTATION} {v}")
+    }
+
+    /// Le champ `signature` d'une attestation : `Ok(None)` s'il est absent (attestation d'avant la signature),
+    /// `Ok(Some(mot))` s'il est l'un de `MOTS_DE_SIGNATURE`, refus sinon.
+    pub(crate) fn signature_attestee(txt: &str) -> Result<Option<&'static str>, String> {
+        let Some(ligne) = txt.lines().map(str::trim).find_map(|l| l.strip_prefix(PREFIXE_ATTESTATION)) else {
+            return Ok(None);
+        };
+        let v: Value = serde_json::from_str(ligne.trim()).map_err(|e| format!("attestation illisible (JSON) : {e}"))?;
+        match v.get("signature") {
+            None => Ok(None),
+            Some(s) => MOTS_DE_SIGNATURE
+                .into_iter()
+                .find(|m| s.as_str() == Some(*m))
+                .map(Some)
+                .ok_or_else(|| format!("attestation : signature inconnue {s} ({})", MOTS_DE_SIGNATURE.join("|"))),
+        }
+    }
+}
+
 /// Le mot publié pour un mode de chiffrement — un seul auteur pour l'attestation, le JSON de
 /// métriques et les messages.
 pub(crate) fn mot_du_chiffrement(k: BackupKind) -> &'static str {
@@ -294,6 +328,12 @@ pub(crate) fn dernier_exercice(conn: &Connection) -> Option<Exercice> {
 /// La valeur stockée est la ligne d'attestation elle-même : ce qui est relu est exactement ce qui a
 /// été attesté.
 pub(crate) fn enregistrer(conn: &Connection, ex: &Exercice, now_ts: i64) -> Result<(), String> {
+    enregistrer_avec_signature(conn, ex, None, now_ts)
+}
+
+/// `enregistrer`, avec ce que l'exercice a établi de la signature : la ligne stockée porte alors le champ
+/// `signature` (`Exercice::attestation_avec_signature`).
+pub(crate) fn enregistrer_avec_signature(conn: &Connection, ex: &Exercice, signature: Option<&str>, now_ts: i64) -> Result<(), String> {
     const TOLERANCE_HORLOGE_S: i64 = 3600;
     if ex.ts > now_ts + TOLERANCE_HORLOGE_S {
         return Err(format!(
@@ -313,7 +353,7 @@ pub(crate) fn enregistrer(conn: &Connection, ex: &Exercice, now_ts: i64) -> Resu
     }
     conn.execute(
         "INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        params![CLE_META_EXERCICE, ex.attestation()],
+        params![CLE_META_EXERCICE, signature.map_or_else(|| ex.attestation(), |m| ex.attestation_avec_signature(m))],
     )
     .map(|_| ())
     .map_err(|e| format!("enregistrement de l'attestation : {e}"))

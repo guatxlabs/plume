@@ -213,6 +213,59 @@ mode** (default behavior, byte-for-byte unchanged). Sequence:
    restores. **Write down the switchover date** in your own operations documentation: earlier
    objects remain in passphrase mode.
 
+## Issuer signature: who produced the archive
+
+In recipient mode, the public key `age1…` is enough to encrypt: anyone who knows it can forge an
+archive with the right schema. So an archive carries the **Ed25519 signature of its issuer**, and
+`restore` verifies it **before any publication** against the trusted keys that **you** provide; the
+public key the archive carries is never trusted by itself. The mechanism is described in §3.6 of
+[`CHIFFREMENT-COMPRESSION.md`](CHIFFREMENT-COMPRESSION.md).
+
+| Setting, subcommand or flag | Where | Effect |
+|---|---|---|
+| `backup-signing-keygen` | `plume-daemon backup-signing-keygen --out <fichier>`, on a trusted machine | generates the pair: the **private** key is written to `<fichier>` (created `0600`, an existing file is **refused**, never overwritten); only the **public** key `plume-sig-ed25519:…` is printed, on standard output. The private key is never printed, logged or passed as an argument |
+| `PLUME_BACKUP_SIGNING_KEY_FILE` | node that backs up (`backup` subcommand and native cycle) | path of the private key file, read again on **every** backup: a replaced key is used from the next one, without restarting. Read like the SSO secret file: its permissions are **not** judged, mount it read-only and `0600`. Not set, unreadable or malformed: the archive goes out **unsigned**, and that is said |
+| `PLUME_BACKUP_TRUSTED_SIGNERS` | where you restore or verify (`restore`, `backup-verify`) | trusted public key(s), separated by commas or whitespace. A public key is **not** a secret. A malformed entry refuses the restore and the verification |
+| `--allow-unsigned` | `plume-daemon restore` | admits an **unsigned** archive (an archive from before the signature); lets **neither** an unknown signer **nor** an invalid signature through; the result line says the archive was admitted without a signature |
+
+What `restore` does with the signature:
+
+| Archive | Recipient mode | Passphrase mode, no trusted key | Passphrase mode, with a trusted key |
+|---|---|---|---|
+| signed by a trusted key | restored, « signature vérifiée » | restored, « signataire NON JUGÉ » | restored, « signature vérifiée » |
+| signed by another key | **refused** | restored, « signataire NON JUGÉ » | **refused** |
+| invalid signature (altered payload, truncated or malformed signature) | **refused** | **refused** | **refused** |
+| unsigned | **refused**, unless `--allow-unsigned` | restored as before | **refused**, unless `--allow-unsigned` |
+
+A refusal leaves the destination **absent or intact** and names its cause: `restore : signature :
+archive NON SIGNÉE`, `… signataire qui n'est pas de confiance`, or `… signature INVALIDE`. The backup
+writes `signature=signée (clé <empreinte>)` or `signature=NON SIGNÉE (<cause>)` on its result line; an
+unsigned archive to a recipient raises a **non-purgeable** health event (`backup_signature=unsigned`).
+`backup-verify` states the signature when it reads the payload back, and « signature NON VÉRIFIÉE » in
+a structural check; the drill attestation carries a `signature` field (`verifiee`, `valide_non_jugee`
+or `non_signee`).
+
+The complete procedure:
+
+```sh
+# 1) on a trusted machine: generate the pair, keep the PUBLIC key with the escrow identity
+plume-daemon backup-signing-keygen --out /secrets/plume-backup-signing.key
+
+# 2) on the node that backs up: set the file (read-only, 0600)
+export PLUME_BACKUP_SIGNING_KEY_FILE=/secrets/plume-backup-signing.key
+
+# 3) where you restore: the trusted public key
+export PLUME_BACKUP_TRUSTED_SIGNERS=plume-sig-ed25519:<64 hex>
+plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
+
+# 4) an archive from before the signature
+plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force --allow-unsigned
+```
+
+What the signature does not cover: escrowed cold days (verbatim copies, without a frame); the
+**revocation** of a key — a rotation is done by admitting the old and the new public key in
+`PLUME_BACKUP_TRUSTED_SIGNERS` until the archives signed by the old one expire.
+
 ## Restoring a backup (real DR)
 
 ```sh
@@ -226,6 +279,7 @@ plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
 # 2b) Backup in RECIPIENT MODE: SQLCipher key (target) + PRIVATE age identity (source)
 export PLUME_DB_KEY_FILE=/etc/plume/db/db.key
 export PLUME_BACKUP_AGE_IDENTITY_FILE=/escrow/plume-backup-identity.key   # from the escrow, NEVER in the cluster
+export PLUME_BACKUP_TRUSTED_SIGNERS=plume-sig-ed25519:<64 hex>   # signing public key (above)
 plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
 ```
 

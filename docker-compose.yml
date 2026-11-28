@@ -181,6 +181,16 @@ services:
       # passphrase est la clé engendrée, qui vit sur le même volume que la base.
       PLUME_BACKUP_AGE_RECIPIENT: "${PLUME_BACKUP_AGE_RECIPIENT:-}"
       PLUME_BACKUP_REQUIRE_ASYMMETRIC: "${PLUME_BACKUP_REQUIRE_ASYMMETRIC:-0}"
+      # Signature de l'émetteur d'une archive au destinataire. PLUME_BACKUP_SIGNING_KEY_FILE = chemin, DANS le
+      # conteneur, du fichier de clé PRIVÉE de signature (`plume-daemon backup-signing-keygen --out <fichier>`),
+      # relu à chaque sauvegarde : ce service ne monte rien pour lui, montez-le vous-même en lecture seule. Vide ->
+      # une archive au destinataire est PRODUITE NON SIGNÉE : sa ligne de résultat le dit et un événement de santé
+      # non purgeable le signale ; sa restauration exige alors `restore --allow-unsigned`.
+      # PLUME_BACKUP_TRUSTED_SIGNERS = clé(s) PUBLIQUE(S) de confiance (`plume-sig-ed25519:…`, PAS un secret), lues
+      # par `restore` et `backup-verify` lancés dans ce conteneur : une archive au destinataire signée ne se
+      # restaure que si sa clé y figure.
+      PLUME_BACKUP_SIGNING_KEY_FILE: "${PLUME_BACKUP_SIGNING_KEY_FILE:-}"
+      PLUME_BACKUP_TRUSTED_SIGNERS: "${PLUME_BACKUP_TRUSTED_SIGNERS:-}"
       # Facteur de travail scrypt (log2 N) du chiffrement PAR PASSPHRASE, borné [10, 20]. Vide = 12
       # (4 194 304 octets de tampon). Cette ligne existe parce que `.env` seul ne suffirait PAS : ce
       # service énumère ses variables, une variable non listée ici n'atteint jamais le conteneur —

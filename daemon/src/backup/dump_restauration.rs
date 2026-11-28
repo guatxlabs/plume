@@ -554,7 +554,7 @@ fn dump_stream<W: std::io::Write>(conn: &Connection, plan: &DumpPlan, w: &mut W)
 /// B1 — SAUVEGARDE STREAMING (zéro clair transitoire). Ouvre la DB SQLCipher, fige un snapshot lecture
 /// (BEGIN), collecte le plan (repli `Unsupported` AVANT toute écriture si schéma non-B1) puis dump ->
 /// zstd -> age -> dest. Renvoie {plaintext_bytes(=taille du dump), dest_bytes, wrote_plaintext_to_disk=false}.
-fn backup_compressed_stream(db_path: &str, dest: &str, pass: &str, recipient: Option<&str>) -> Result<BackupStats, PlanErr> {
+fn backup_compressed_stream(db_path: &str, dest: &str, pass: &str, recipient: Option<&str>, cle_de_signature: &CleDeSignature) -> Result<BackupStats, PlanErr> {
     let conn = open_db_keyed_without_schema_contract(db_path, Some(pass)).map_err(|e| PlanErr::Fatal(format!("ouverture DB source : {e}")))?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .map_err(|e| PlanErr::Fatal(format!("DB source illisible (clé PLUME_DB_KEY incorrecte ?) : {e}")))?;
@@ -573,14 +573,21 @@ fn backup_compressed_stream(db_path: &str, dest: &str, pass: &str, recipient: Op
     let encryptor = backup_encryptor(pass, recipient).map_err(PlanErr::Fatal)?;
     let age_w = encryptor.wrap_output(out).map_err(|e| PlanErr::Fatal(format!("age wrap_output : {e}")))?;
     let mut z = zstd::Encoder::new(age_w, BACKUP_ZSTD_LEVEL).map_err(|e| PlanErr::Fatal(format!("init zstd : {e}")))?;
-    let plaintext_bytes = {
-        let mut cw = CountWriter { inner: &mut z, count: 0 };
+    // La charge est condensée en entrant dans zstd (`EcrivainCondense`) : c'est ce condensé que la signature couvre.
+    let (plaintext_bytes, condense) = {
+        let mut h = EcrivainCondense::new(&mut z);
+        let mut cw = CountWriter { inner: &mut h, count: 0 };
         // dump_stream renvoie déjà un PlanErr TYPÉ : Unsupported (valeur non représentable, ex. TEXT
         // non-UTF8) -> repli legacy propre par l'appelant ; Fatal (IO/DB) -> vraie panne. On propage tel quel.
         dump_stream(&conn, &plan, &mut cw)?;
-        cw.count
+        let compte = cw.count;
+        (compte, h.condense())
     };
-    let age_w = z.finish().map_err(|e| PlanErr::Fatal(format!("finalisation zstd : {e}")))?;
+    let mut age_w = z.finish().map_err(|e| PlanErr::Fatal(format!("finalisation zstd : {e}")))?;
+    // La trame de signature suit la trame zstd, dans le flux age (`signature_d_archive`).
+    let au_destinataire = recipient.is_some_and(|r| !r.is_empty());
+    let signature = ecrire_la_signature(&mut age_w, cle_de_signature, &condense, au_destinataire)
+        .map_err(|e| PlanErr::Fatal(format!("écriture de la signature : {e}")))?;
     let out = age_w.finish().map_err(|e| PlanErr::Fatal(format!("finalisation age : {e}")))?;
     clore_le_fichier_de_l_archive(out).map_err(PlanErr::Fatal)?;
     // `P10.25-g` — fin du snapshot (lecture seule), JUGÉE : la connexion est privée et fermée au retour, mais un refus se
@@ -593,6 +600,7 @@ fn backup_compressed_stream(db_path: &str, dest: &str, pass: &str, recipient: Op
         dest_bytes,
         wrote_plaintext_to_disk: false,
         objets_omis: plan.omis,
+        signature,
     })
 }
 
@@ -620,10 +628,25 @@ fn backup_compressed_stream(db_path: &str, dest: &str, pass: &str, recipient: Op
 /// (ordonnanceur natif, `server::sauvegarde_planifiee`) ou peut le retirer après l'avoir vérifié (précondition de la
 /// conversion, `crypto`) ; si ce renommage échoue ou si l'archive est retirée, la ligne a déjà été écrite pour une
 /// archive qui n'est finalement pas publiée.
+///
+/// L'ARCHIVE PORTE LA SIGNATURE DE SON ÉMETTEUR quand une clé de signature est réglée (`signature_d_archive`) : la clé
+/// est lue UNE fois par sauvegarde (`cle_de_signature_reglee`), et sert au format qui écrit l'archive, repli compris.
+/// Sans clé lisible, l'archive est produite non signée et `BackupStats::signature` le dit.
 pub(crate) fn backup_compressed(db_path: &str, dest: &str, key: Option<&str>, recipient: Option<&str>) -> Result<BackupStats, String> {
+    backup_compressed_avec_la_cle(db_path, dest, key, recipient, &cle_de_signature_reglee())
+}
+
+/// `backup_compressed` avec une clé de signature déjà lue (les témoins la passent sans toucher à l'environnement).
+pub(crate) fn backup_compressed_avec_la_cle(
+    db_path: &str,
+    dest: &str,
+    key: Option<&str>,
+    recipient: Option<&str>,
+    cle_de_signature: &CleDeSignature,
+) -> Result<BackupStats, String> {
     refuser_une_destination_qui_designe_la_base(db_path, dest)?;
     let en_cours = format!("{dest}{SUFFIXE_SAUVEGARDE_EN_COURS}");
-    match ecrire_l_archive(db_path, &en_cours, key, recipient) {
+    match ecrire_l_archive(db_path, &en_cours, key, recipient, cle_de_signature) {
         Ok(st) => {
             if let Err(e) = std::fs::rename(&en_cours, dest) {
                 let _ = std::fs::remove_file(&en_cours);
@@ -711,7 +734,7 @@ fn meme_nom_dans_le_meme_repertoire(a: &std::path::Path, b: &std::path::Path) ->
 
 /// L'écriture de l'archive dans `dest` (le temporaire de `backup_compressed`) : gates, balayage, puis B1
 /// ou le legacy.
-fn ecrire_l_archive(db_path: &str, dest: &str, key: Option<&str>, recipient: Option<&str>) -> Result<BackupStats, String> {
+fn ecrire_l_archive(db_path: &str, dest: &str, key: Option<&str>, recipient: Option<&str>, cle_de_signature: &CleDeSignature) -> Result<BackupStats, String> {
     let pass = match key {
         Some(k) if !k.is_empty() => k.to_string(),
         _ => return Err("backup --compress : PLUME_DB_KEY requis (passphrase age)".into()),
@@ -748,14 +771,14 @@ fn ecrire_l_archive(db_path: &str, dest: &str, key: Option<&str>, recipient: Opt
     if backup_force_plaintext_export() {
         eprintln!("[backup] PLUME_BACKUP_FORCE_PLAINTEXT_EXPORT posé -> chemin HISTORIQUE (sqlcipher_export) : \
                    la base ENTIÈRE est réécrite EN CLAIR dans le staging le temps du backup.");
-        return backup_compressed_legacy(db_path, dest, key, recipient);
+        return backup_compressed_legacy(db_path, dest, key, recipient, cle_de_signature);
     }
     // B1 streaming d'abord ; repli legacy si le schéma n'est pas représentable en dump typé.
-    match backup_compressed_stream(db_path, dest, &pass, recipient) {
+    match backup_compressed_stream(db_path, dest, &pass, recipient, cle_de_signature) {
         Ok(st) => Ok(st),
         Err(PlanErr::Unsupported(why)) => {
             eprintln!("[backup] schéma non-B1 ({why}) -> repli sur l'export legacy (plaintext temporaire éphémère)");
-            backup_compressed_legacy(db_path, dest, key, recipient)
+            backup_compressed_legacy(db_path, dest, key, recipient, cle_de_signature)
         }
         // `dest` est ici le temporaire : `backup_compressed` le retire sur toute erreur, et la destination
         // publiée n'a pas été touchée.
@@ -921,14 +944,17 @@ fn retirer_le_temporaire_de_restauration(en_cours: &str) {
 /// octet, compagnons compris. Un temporaire laissé par une tentative précédente (arrêt brutal) est
 /// retiré avant de commencer. Aucun descripteur n'est ouvert sur la destination (leçon `P10.33-u`) : elle
 /// n'est manipulée que par `remove_file` et `rename`.
-fn restaurer_a_cote_puis_publier(dest_db: &str, restaurer: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
+fn restaurer_a_cote_puis_publier<T>(dest_db: &str, restaurer: impl FnOnce(&str) -> Result<T, String>) -> Result<T, String> {
     let en_cours = format!("{dest_db}{SUFFIXE_RESTAURATION_EN_COURS}");
     retirer_le_temporaire_de_restauration(&en_cours);
-    if let Err(e) = restaurer(&en_cours) {
-        retirer_le_temporaire_de_restauration(&en_cours);
-        return Err(format!(
-            "{e} — la destination {dest_db} est INTACTE : la restauration s'écrivait dans {en_cours}, qui a été retiré."));
-    }
+    let restauree = match restaurer(&en_cours) {
+        Ok(v) => v,
+        Err(e) => {
+            retirer_le_temporaire_de_restauration(&en_cours);
+            return Err(format!(
+                "{e} — la destination {dest_db} est INTACTE : la restauration s'écrivait dans {en_cours}, qui a été retiré."));
+        }
+    };
     for ext in COMPAGNONS_DE_LA_DESTINATION { let _ = std::fs::remove_file(format!("{dest_db}{ext}")); }
     if let Err(e) = std::fs::rename(&en_cours, dest_db) {
         retirer_le_temporaire_de_restauration(&en_cours);
@@ -937,7 +963,7 @@ fn restaurer_a_cote_puis_publier(dest_db: &str, restaurer: impl FnOnce(&str) -> 
              a été retiré. {dest_db} n'a pas été remplacée, mais ses compagnons -wal, -shm et -journal avaient déjà \
              été retirés."));
     }
-    Ok(())
+    Ok(restauree)
 }
 
 /// RESTAURATION (rejouabilité) — gère les DEUX formats via le MARQUEUR de tête de la charge décompressée :
@@ -950,7 +976,22 @@ fn restaurer_a_cote_puis_publier(dest_db: &str, restaurer: impl FnOnce(&str) -> 
 /// x25519 = identité PRIVÉE escrow si fournie). REFUSE d'écraser `<dest_db>` sauf `overwrite=true`. La
 /// base s'écrit À CÔTÉ de `<dest_db>` et ne prend sa place qu'une fois complète
 /// (`restaurer_a_cote_puis_publier`).
-pub(crate) fn restore_compressed(src: &str, dest_db: &str, key: Option<&str>, overwrite: bool, identity: Option<&age::x25519::Identity>) -> Result<(), String> {
+///
+/// LA SIGNATURE DE L'ÉMETTEUR EST JUGÉE AVANT TOUTE PUBLICATION (`signature_d_archive::finir_et_juger`) : la charge
+/// est condensée en sortant de zstd, lue jusqu'à la fin de sa trame, puis la trame qui suit est jugée selon
+/// `politique`. Format courant : après le rejeu dans le temporaire, avant le `rename`. Format ancien : dès la charge
+/// écrite dans le clair temporaire, avant son ouverture. Un refus laisse la destination absente ou intacte, sous l'une
+/// des trois causes de `RefusDeSignature`. Le mode (destinataire ou phrase de passe) est lu sur le déchiffreur qui rend
+/// la charge (`Decryptor::is_scrypt`), sur l'unique ouverture de `src` : tout ce qui n'est pas à la phrase de passe est
+/// jugé comme une archive au destinataire.
+pub(crate) fn restaurer_une_archive(
+    src: &str,
+    dest_db: &str,
+    key: Option<&str>,
+    overwrite: bool,
+    identity: Option<&age::x25519::Identity>,
+    politique: &PolitiqueDeSignature,
+) -> Result<IssueDeSignature, String> {
     use std::io::Read;
     let pass = match key {
         Some(k) if !k.is_empty() => k.to_string(),
@@ -960,19 +1001,21 @@ pub(crate) fn restore_compressed(src: &str, dest_db: &str, key: Option<&str>, ov
         return Err(format!("restore : {dest_db} existe déjà — relancer avec --force pour écraser"));
     }
 
-    // `P8.10-l` — UNE ARCHIVE DE SÉQUESTRE SANS IDENTITÉ SE REFUSE EN CLAIR, AVANT age. Sinon la
-    // bibliothèque rend « no matching keys », qui se lit comme un défaut de l'archive alors que c'est
-    // la conception qui parle : l'identité n'est pas ici, et le message dit chez qui elle est.
-    if identity.is_none() {
-        let f = std::fs::File::open(src).map_err(|e| format!("ouverture src : {e}"))?;
-        if let Ok(super::verification::BackupKind::Asymmetric) = super::verification::inspect_age_header(std::io::BufReader::with_capacity(BACKUP_BUF, f)) {
-            return Err(format!("restore : {} (aucune identité privée fournie : PLUME_BACKUP_AGE_IDENTITY ou PLUME_BACKUP_AGE_IDENTITY_FILE)", super::phrase_de_sequestre()));
-        }
-    }
-    // 1) age décrypte -> zstd décode -> flux clair EN MÉMOIRE (jamais tout sur disque pour B1).
+    // 1) age décrypte -> zstd décode -> flux clair EN MÉMOIRE (jamais tout sur disque pour B1). `src` est ouvert UNE
+    // fois : le mode qui décide de l'exigence de signature est lu sur le déchiffreur même qui rend la charge
+    // (`Decryptor::is_scrypt`, vrai pour un en-tête valide à un seul stanza scrypt), jamais sur une autre ouverture
+    // du chemin, qu'un remplacement du fichier entre deux ouvertures ferait diverger. Tout en-tête qui n'est pas à
+    // la phrase de passe est celui d'une archive au destinataire, y compris un en-tête de plus de 64 KiB.
     let f = std::fs::File::open(src).map_err(|e| format!("ouverture src : {e}"))?;
     let r = std::io::BufReader::with_capacity(BACKUP_BUF, f);
     let decryptor = age::Decryptor::new_buffered(r).map_err(|e| format!("en-tête age : {e}"))?;
+    let au_destinataire = !decryptor.is_scrypt();
+    // `P8.10-l` — UNE ARCHIVE DE SÉQUESTRE SANS IDENTITÉ SE REFUSE EN CLAIR, AVANT LE DÉCHIFFREMENT. Sinon la
+    // bibliothèque rend « no matching keys », qui se lit comme un défaut de l'archive alors que c'est
+    // la conception qui parle : l'identité n'est pas ici, et le message dit chez qui elle est.
+    if identity.is_none() && au_destinataire {
+        return Err(format!("restore : {} (aucune identité privée fournie : PLUME_BACKUP_AGE_IDENTITY ou PLUME_BACKUP_AGE_IDENTITY_FILE)", super::phrase_de_sequestre()));
+    }
     // AUTO-DÉTECTION : on présente à age DEUX identités et il apparie selon le stanza de l'en-tête :
     //   (1) scrypt/passphrase (= clé SQLCipher) -> anciens backups SYMÉTRIQUES (rétrocompat) ;
     //   (2) x25519 (identité PRIVÉE escrow, si PLUME_BACKUP_AGE_IDENTITY[_FILE] fournie) -> backups ASYMÉTRIQUES.
@@ -984,7 +1027,12 @@ pub(crate) fn restore_compressed(src: &str, dest_db: &str, key: Option<&str>, ov
     let reader = decryptor
         .decrypt(ids.into_iter())
         .map_err(|e| message_dechiffrement_age(&e))?;
-    let mut zd = zstd::Decoder::new(reader).map_err(|e| format!("init zstd : {e}"))?;
+    // UNE trame zstd (la charge), décodée seule : ce qui la suit dans le flux age reste dans le tampon du décodeur, et
+    // c'est là que `finir_et_juger` lit la trame de signature. La charge est condensée en sortant de zstd.
+    let zd = zstd::Decoder::with_buffer(std::io::BufReader::with_capacity(BACKUP_BUF, reader))
+        .map_err(|e| format!("init zstd : {e}"))?
+        .single_frame();
+    let mut zd = LecteurCondense::new(zd);
 
     // 2) MARQUEUR de format : lit les 1ers octets de la charge décompressée pour aiguiller B1 vs legacy.
     let mut magic = [0u8; 11];
@@ -992,8 +1040,15 @@ pub(crate) fn restore_compressed(src: &str, dest_db: &str, key: Option<&str>, ov
 
     if &magic == DUMP_MAGIC {
         // --- FORMAT B1 (dump typé streaming) : rejoue dans une DB SQLCipher NEUVE, à côté de la destination.
-        // AUCUN clair sur disque.
-        restaurer_a_cote_puis_publier(dest_db, |en_cours| restore_stream(&mut zd, en_cours, &pass))
+        // AUCUN clair sur disque. La signature est jugée dans le temporaire validé, avant le `rename`.
+        // ORDRE : la charge, signée ou non, est rejouée dans le temporaire, sous la liste fermée (`restore_stream`),
+        // AVANT que sa signature soit jugée, parce que le condensé qu'elle signe n'est connu qu'en fin de flux ; rien
+        // n'est publié avant ce jugement (un refus retire le temporaire). Le format ancien, lui, juge la signature
+        // avant d'ouvrir le clair.
+        restaurer_a_cote_puis_publier(dest_db, |en_cours| {
+            restore_stream(&mut zd, en_cours, &pass)?;
+            finir_et_juger(zd, au_destinataire, politique)
+        })
     } else if magic.starts_with(b"SQLite") {
         // --- FORMAT LEGACY (age(zstd(fichier SQLite clair))) : plaintext temporaire + sqlcipher_export.
         let tmp_guard = PlaintextTempGuard(plain_temp_path(dest_db));
@@ -1020,6 +1075,8 @@ pub(crate) fn restore_compressed(src: &str, dest_db: &str, key: Option<&str>, ov
         // jamais son texte, qui peut citer un nom ou un morceau du schéma lu.
         restaurer_a_cote_puis_publier(dest_db, |en_cours| {
             use super::restauration_liste_fermee::{juger_le_schema_du_format_ancien, refusee_par_le_moteur_sous, PHASE_DU_FORMAT_ANCIEN};
+            // La charge entière est écrite dans le clair : la signature est jugée AVANT son ouverture.
+            let issue = finir_et_juger(zd, au_destinataire, politique)?;
             #[cfg(test)]
             crochet_du_clair_de_restauration::passer(dest_db, &tmp_plain);
             let conn = crate::db_open::open_plain_db_ignoring_companions_without_schema_contract(&tmp_plain)
@@ -1031,11 +1088,21 @@ pub(crate) fn restore_compressed(src: &str, dest_db: &str, key: Option<&str>, ov
                 "ATTACH DATABASE '{}' AS enc KEY '{}'; SELECT sqlcipher_export('enc'); DETACH DATABASE enc;",
                 en_cours.replace('\'', "''"), pass.replace('\'', "''"));
             conn.execute_batch(&sql)
-                .map_err(|e| format!("re-chiffrement (sqlcipher_export) : {}", refusee_par_le_moteur_sous(PHASE_DU_FORMAT_ANCIEN, &e)))
+                .map_err(|e| format!("re-chiffrement (sqlcipher_export) : {}", refusee_par_le_moteur_sous(PHASE_DU_FORMAT_ANCIEN, &e)))?;
+            Ok(issue)
         })
     } else {
         Err(format!("restore : format de charge inconnu (ni dump B1 ni fichier SQLite) — backup corrompu ? tête={magic:?}"))
     }
+}
+
+/// LA RESTAURATION DES TÉMOINS : `restaurer_une_archive` sous les clés de confiance de la configuration, drapeau
+/// `--allow-unsigned` POSÉ (une archive non signée est admise ; un signataire inconnu et une signature invalide restent
+/// refusés). La sous-commande `restore` et la vérification passent leur propre politique.
+#[cfg(test)]
+pub(crate) fn restore_compressed(src: &str, dest_db: &str, key: Option<&str>, overwrite: bool, identity: Option<&age::x25519::Identity>) -> Result<(), String> {
+    let politique = PolitiqueDeSignature::de_restauration(cles_de_confiance_reglees()?, true);
+    restaurer_une_archive(src, dest_db, key, overwrite, identity, &politique).map(|_| ())
 }
 
 /// Crochet de test : passé dans la restauration legacy juste après l'écriture du fichier en clair et avant son

@@ -408,14 +408,51 @@ in [`ROADMAP.md`](ROADMAP.md).*
 - **`PLUME_DB_KEY` is always required at restore time**, even for an asymmetric archive:
   the target database is **re-encrypted with SQLCipher** using this key. An asymmetric archive also requires
   the private identity `AGE-SECRET-KEY-1…`.
-- **No hash, no manifest, no checksum** accompanies the archive. Integrity is
-  that of age's authenticated encryption: tampering breaks decryption. On top of that come a
-  **format marker** at the head of the payload and an **end sentinel** that detects truncation.
+- **No manifest, no separate checksum** accompanies the archive. Integrity is that of age's
+  authenticated encryption: tampering breaks decryption. On top of that come a **format marker** at
+  the head of the payload, an **end sentinel** that detects truncation, and, when a signing key is
+  set, the **issuer signature** over the SHA-256 digest of the payload (§3.6), which says WHO
+  produced the archive.
 - `backup-verify` reads the age header **without decrypting** to say whether the archive is symmetric or
   asymmetric, then, if the necessary identity is available, restores to a throwaway database and
   **inventories its content**: **an empty restore is a FAILURE**, not a silent success.
 
 The complete procedure is in [`DR-plume-restore.md`](DR-plume-restore.md).
+
+### 3.6 The issuer signature
+
+Encrypting to a recipient does not say who produced the archive: the **public** key `age1…` is
+enough to encrypt, so anyone who knows it can forge an archive with the right schema, which the
+closed list of the restore accepts (it bounds what the archive makes the engine play, not where its
+rows come from). In passphrase mode, only the holder of the database key can encrypt.
+
+So, when `PLUME_BACKUP_SIGNING_KEY_FILE` is set, an archive carries an **Ed25519 signature** of its
+issuer, in both payload formats:
+
+| Element | Value | Where |
+|---|---|---|
+| place | a **zstd skippable frame** written after the payload frame, inside the age stream: `age( zstd(charge) ++ trame )` | `daemon/src/backup/signature_d_archive.rs` |
+| signed message | domain label `plume-archive-signature`, version of the signature format, SHA-256 of the **whole** payload | same |
+| digest | computed in streaming on write (what enters zstd) and on read (what leaves it): no second pass, no extra plaintext copy | same |
+| trust | the public keys of `PLUME_BACKUP_TRUSTED_SIGNERS`; the key the archive carries is never trusted by itself | same |
+
+**A signed file is still an archive**: `zstd -d` and the daemon's multi-frame decoder skip a
+skippable frame, so `age -d … | zstd -d` gives back the payload byte for byte. A binary from before
+the signature restores a signed archive without seeing the signature (measured: the typed dump stops
+at its sentinel, the legacy format is decoded multi-frame).
+
+**The restore verifies before publishing.** An invalid signature (altered payload, truncated or
+malformed signature) and a signer that is not trusted are refused, no flag lets them through. An
+unsigned archive is refused when the signature is required — recipient mode, or a trusted key
+provided — unless `--allow-unsigned`. The destination stays absent or intact. In passphrase mode with
+neither a signing key nor a trusted key, backup and restore are the ones from before: same payload,
+same result line.
+
+**The backup says what it did**: `signature=signée (clé <empreinte>)` at the end of the result line,
+or `signature=NON SIGNÉE (<cause>)` — no key set, unreadable file, malformed file. An unsigned archive
+to a recipient is a **degraded** state, not a failure: the archive is produced and a **non-purgeable**
+health event (`backup_signature=unsigned`) is emitted. The settings, the subcommand that generates the
+pair and the complete operator procedure are in [`DR-plume-restore.md`](DR-plume-restore.md).
 
 ---
 

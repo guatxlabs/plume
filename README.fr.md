@@ -916,6 +916,8 @@ viennent d'une constante — la commande 5 ci‑dessus la donne.
 | `PLUME_BACKUP_DEST` | répertoire local de destination | `<dir(PLUME_DB)>/backups` |
 | `PLUME_BACKUP_ON_START` | `1` = une sauvegarde au démarrage **même** devant une archive fraîche ; à `0`, la première sauvegarde est dérivée de la plus récente archive (tout de suite s'il n'y en a aucune ou qu'elle est plus vieille que l'intervalle, sinon le reste de l'intervalle) | `0` |
 | `PLUME_BACKUP_AGE_RECIPIENT` | clé **publique** age pour un séquestre hors machine | vide |
+| `PLUME_BACKUP_SIGNING_KEY_FILE` | chemin du fichier de clé **privée** de signature des archives (`plume-daemon backup-signing-keygen --out <fichier>`), relu à chaque sauvegarde, à monter en lecture seule. Vide : une archive au destinataire est produite **non signée**, sa ligne de résultat le dit et un événement de santé non purgeable le signale ; sa restauration exige alors `restore --allow-unsigned` | vide |
+| `PLUME_BACKUP_TRUSTED_SIGNERS` | clé(s) **publique(s)** de confiance (`plume-sig-ed25519:…`, séparées par des virgules ou des blancs), lues par `restore` et `backup-verify` ; une archive au destinataire signée ne se restaure que si sa clé y figure ; une entrée mal formée refuse la restauration et la vérification | vide |
 | `PLUME_BACKUP_ESCROW_HOLDER` | **qui détient** l'identité privée de séquestre (texte libre : équipe, coffre, procédure) — cité par `restore`, `backup-verify` et `restore-drill status` quand une archive n'est pas restaurable ici ; vide = « non déclaré », jamais un nom inventé | vide |
 | `PLUME_BACKUP_REQUIRE_ASYMMETRIC` | `1` = refuse le repli symétrique (déchiffrable par la machine) | `0` |
 

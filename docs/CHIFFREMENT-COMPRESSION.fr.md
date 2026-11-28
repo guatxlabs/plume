@@ -408,14 +408,52 @@ dans [`ROADMAP.md`](ROADMAP.md).*
 - **`PLUME_DB_KEY` est toujours requise au moment de restaurer**, même pour une archive asymétrique :
   la base cible est **re-chiffrée en SQLCipher** avec cette clé. Une archive asymétrique demande en
   plus l'identité privée `AGE-SECRET-KEY-1…`.
-- **Aucun hash, aucun manifeste, aucune somme de contrôle** n'accompagne l'archive. L'intégrité est
-  celle du chiffrement authentifié d'age : une altération casse le déchiffrement. S'y ajoutent un
-  **marqueur de format** en tête de la charge et une **sentinelle de fin** qui détecte une troncature.
+- **Aucun manifeste, aucune somme de contrôle à part** n'accompagne l'archive. L'intégrité est celle
+  du chiffrement authentifié d'age : une altération casse le déchiffrement. S'y ajoutent un
+  **marqueur de format** en tête de la charge, une **sentinelle de fin** qui détecte une troncature,
+  et, quand une clé de signature est réglée, la **signature de l'émetteur** sur le condensé SHA-256 de
+  la charge (§3.6), qui dit QUI a produit l'archive.
 - `backup-verify` lit l'en-tête age **sans déchiffrer** pour dire si l'archive est symétrique ou
   asymétrique, puis, si l'identité nécessaire est disponible, restaure vers une base jetable et en
   **inventorie le contenu** : **une restauration vide est un ÉCHEC**, pas un succès silencieux.
 
 La procédure complète est dans [`DR-plume-restore.md`](DR-plume-restore.fr.md).
+
+### 3.6 La signature de l'émetteur
+
+Le chiffrement au destinataire ne dit pas qui a produit l'archive : la clé **publique** `age1…`
+suffit à chiffrer, donc quiconque la connaît peut fabriquer une archive au bon schéma, que la liste
+fermée de la restauration accepte (elle borne ce que l'archive fait jouer au moteur, pas l'origine de
+ses lignes). En mode passphrase, seul le détenteur de la clé de la base peut chiffrer.
+
+Une archive porte donc, quand `PLUME_BACKUP_SIGNING_KEY_FILE` est réglé, une **signature Ed25519** de
+son émetteur, dans les deux formats de charge :
+
+| Élément | Valeur | Où |
+|---|---|---|
+| place | une **trame ignorable zstd** posée après la trame de la charge, dans le flux age : `age( zstd(charge) ++ trame )` | `daemon/src/backup/signature_d_archive.rs` |
+| message signé | étiquette de domaine `plume-archive-signature`, version du format de signature, SHA-256 de la charge **entière** | idem |
+| condensé | calculé en flux à l'écriture (ce qui entre dans zstd) et à la lecture (ce qui en sort) : aucun second passage, aucune copie en clair de plus | idem |
+| confiance | les clés publiques de `PLUME_BACKUP_TRUSTED_SIGNERS` ; la clé que porte l'archive ne vaut jamais confiance par elle-même | idem |
+
+**Un fichier signé reste une archive** : `zstd -d` et le décodeur multi-trame du démon sautent une
+trame ignorable, donc `age -d … | zstd -d` redonne la charge à l'octet. Un binaire d'avant la
+signature restaure une archive signée sans voir la signature (mesuré : le dump typé s'arrête à sa
+sentinelle, le format ancien est décodé en multi-trame).
+
+**La restauration vérifie avant de publier.** Une signature invalide (charge altérée, signature
+tronquée ou mal formée) et un signataire qui n'est pas de confiance sont refusés, aucun drapeau ne
+les fait passer. Une archive non signée est refusée quand la signature est exigée — mode destinataire,
+ou clé de confiance fournie — sauf `--allow-unsigned`. La destination reste absente ou intacte. En mode
+passphrase sans clé de signature ni clé de confiance, sauvegarde et restauration sont celles d'avant :
+même charge, même ligne de résultat.
+
+**La sauvegarde dit ce qu'elle a fait** : `signature=signée (clé <empreinte>)` en fin de ligne de
+résultat, ou `signature=NON SIGNÉE (<cause>)` — aucune clé réglée, fichier illisible, fichier mal formé.
+Une archive au destinataire non signée est un état **dégradé**, pas un échec : l'archive est produite
+et un événement de santé **non purgeable** (`backup_signature=unsigned`) est émis. Les réglages, la
+sous-commande qui engendre la paire et le geste complet sont dans
+[`DR-plume-restore.md`](DR-plume-restore.fr.md).
 
 ---
 

@@ -2,7 +2,8 @@
 //! SQLCipher à clé explicite. Extrait de main.rs (refactor split #25 — byte-identique).
 //! Sous-modules : `dump_restauration` (dump typé B1 streaming, dispatch `backup_compressed`, `restore_compressed`),
 //! `retention` (classification des noms, GFS, plan de purge, helpers purs de l'ordonnanceur natif),
-//! `verification` (en-tête age sans déchiffrer, restauration jetable et inventaire du contenu).
+//! `verification` (en-tête age sans déchiffrer, restauration jetable et inventaire du contenu), `signature_d_archive`
+//! (signature de l'émetteur dans une trame ignorable zstd, jugée par la restauration avant toute publication).
 use crate::*;
 
 // ============================================================================
@@ -25,6 +26,9 @@ use crate::*;
 //   Propriété de secours, valable pour les DEUX : hors de ce binaire,
 //   `age -d -p < dest | zstd -d` redonne la charge avec des outils standard ; c'est une DB
 //   SQLite directement ouvrable pour l'ancien format, le dump typé pour le nouveau.
+//   SIGNATURE DE L'ÉMETTEUR (`signature_d_archive`) : quand une clé de signature est réglée, une TRAME IGNORABLE
+//   zstd suit la trame de la charge, dans le flux age (`age( zstd(charge) ++ trame )`), dans les deux formats. `zstd -d`
+//   la saute : la propriété de secours tient à l'octet.
 //
 // CE QU'AUCUN DES DEUX CHEMINS N'ÉCRIT : un déclencheur ou une vue autres que ceux que le démon crée. La restauration
 //   les refuse (`restauration_liste_fermee`) ; l'écrivain applique la même règle
@@ -849,11 +853,16 @@ pub(crate) fn parse_age_identity_str(s: &str) -> Option<age::x25519::Identity> {
 /// `objets_omis` porte les déclencheurs et les vues de la base que l'écrivain n'a PAS mis dans l'archive, parce que
 /// la restauration les refuserait (`dump_restauration::admis_par_la_restauration`) ; vide sur une base qui ne porte
 /// que ceux que le démon crée. Il voyage avec le résultat jusqu'à la ligne opérateur (`phrase_des_tailles`).
+///
+/// `signature` dit si l'archive porte la signature de son émetteur (`signature_d_archive`) : signée avec l'empreinte
+/// de la clé, ou non signée avec sa cause. Elle part sur la ligne opérateur quand elle est à dire
+/// (`SignatureEcrite::segment`) ; en mode phrase de passe sans clé de signature réglée, la ligne reste celle d'avant.
 pub(crate) struct BackupStats {
     pub(crate) plaintext_bytes: crate::mesure_environnement::Mesure<u64>,
     pub(crate) dest_bytes: crate::mesure_environnement::Mesure<u64>,
     pub(crate) wrote_plaintext_to_disk: bool,
     pub(crate) objets_omis: Vec<ObjetOmis>,
+    pub(crate) signature: SignatureEcrite,
 }
 
 /// UN DÉCLENCHEUR OU UNE VUE DE LA BASE QUE L'ÉCRIVAIN N'A PAS MIS DANS L'ARCHIVE. Son nom vient de la base : il ne
@@ -905,7 +914,8 @@ impl BackupStats {
 
     /// `charge=… o  dest=… o  ratio=…x` pour la ligne opérateur : une taille inconnue est écrite
     /// `INCONNUE (cause)`, et le ratio n'est calculé que sur deux tailles lues. Quand l'écrivain a omis des objets,
-    /// la phrase se termine par `  omis=<nombre> (PHRASE_DES_OBJETS_OMIS)` ; sinon elle est celle des seules tailles.
+    /// la phrase continue par `  omis=<nombre> (PHRASE_DES_OBJETS_OMIS)` ; elle se termine par l'état de la signature
+    /// quand il est à dire (`SignatureEcrite::segment`, vide en mode phrase de passe sans clé réglée).
     /// Les deux appelants de production l'écrivent sur leur ligne de résultat : la sous-commande `backup --compress`
     /// (sortie standard) et le cycle de l'ordonnanceur natif (ligne `[backup-sched] écrit …`).
     pub(crate) fn phrase_des_tailles(&self) -> String {
@@ -924,7 +934,7 @@ impl BackupStats {
         } else {
             format!("  omis={} ({PHRASE_DES_OBJETS_OMIS})", self.objets_omis.len())
         };
-        format!("charge={}  dest={}  ratio={ratio}{omis}", dit(&self.plaintext_bytes), dit(&self.dest_bytes))
+        format!("charge={}  dest={}  ratio={ratio}{omis}{}", dit(&self.plaintext_bytes), dit(&self.dest_bytes), self.signature.segment())
     }
 }
 
@@ -947,11 +957,11 @@ pub(crate) fn taille_sur_disque(chemin: &std::path::Path) -> crate::mesure_envir
 ///  2. STREAM : `<tmp_plain>` -> zstd::Encoder -> age(passphrase=key) -> `<dest>` (buffers 1 MiB).
 ///  3. Le garde RAII efface `<tmp_plain>` (succès comme erreur/panique).
 /// Requiert une clé non vide (passphrase age). Renvoie {plaintext_bytes, dest_bytes, wrote_plaintext_to_disk=true,
-/// objets_omis}.
+/// objets_omis, signature}.
 /// NB : ce chemin MATÉRIALISE la DB entière EN CLAIR dans un fichier temporaire (~2,4 Gio) — c'est
 /// PRÉCISÉMENT ce que B1 (`backup_compressed_stream`) élimine. Il reste comme REPLI pour les schémas
 /// que le dump typé B1 ne peut pas représenter fidèlement (FTS contentless/régulière, etc.).
-fn backup_compressed_legacy(db_path: &str, dest: &str, key: Option<&str>, recipient: Option<&str>) -> Result<BackupStats, String> {
+fn backup_compressed_legacy(db_path: &str, dest: &str, key: Option<&str>, recipient: Option<&str>, cle_de_signature: &CleDeSignature) -> Result<BackupStats, String> {
     let pass = match key {
         Some(k) if !k.is_empty() => k.to_string(),
         _ => return Err("backup --compress : PLUME_DB_KEY requis (passphrase age)".into()),
@@ -1028,18 +1038,24 @@ fn backup_compressed_legacy(db_path: &str, dest: &str, key: Option<&str>, recipi
     let encryptor = backup_encryptor(&pass, recipient)?;
     let age_w = encryptor.wrap_output(out).map_err(|e| format!("age wrap_output : {e}"))?;
     let mut z = zstd::Encoder::new(age_w, BACKUP_ZSTD_LEVEL).map_err(|e| format!("init zstd : {e}"))?;
-    {
+    // La charge est condensée en entrant dans zstd (`EcrivainCondense`) : c'est ce condensé que la signature couvre.
+    let condense = {
         let f = std::fs::File::open(&tmp_plain).map_err(|e| format!("ouverture plaintext : {e}"))?;
         let mut r = std::io::BufReader::with_capacity(BACKUP_BUF, f);
-        stream_copy(&mut r, &mut z).map_err(|e| format!("flux zstd : {e}"))?;
-    }
-    let age_w = z.finish().map_err(|e| format!("finalisation zstd : {e}"))?;       // flush frame zstd
+        let mut h = EcrivainCondense::new(&mut z);
+        stream_copy(&mut r, &mut h).map_err(|e| format!("flux zstd : {e}"))?;
+        h.condense()
+    };
+    let mut age_w = z.finish().map_err(|e| format!("finalisation zstd : {e}"))?;   // flush frame zstd
+    // La trame de signature suit la trame zstd, dans le flux age (`signature_d_archive`).
+    let signature = ecrire_la_signature(&mut age_w, cle_de_signature, &condense, !symmetric_fallback)
+        .map_err(|e| format!("écriture de la signature : {e}"))?;
     let out = age_w.finish().map_err(|e| format!("finalisation age : {e}"))?;       // finalise le stream age
     clore_le_fichier_de_l_archive(out)?;
 
     let dest_bytes = taille_sur_disque(std::path::Path::new(dest));
     // tmp_guard est droppé ici -> efface le plaintext temporaire.
-    Ok(BackupStats { plaintext_bytes, dest_bytes, wrote_plaintext_to_disk: true, objets_omis })
+    Ok(BackupStats { plaintext_bytes, dest_bytes, wrote_plaintext_to_disk: true, objets_omis, signature })
 }
 
 /// CLÔT LE FICHIER D'UNE ARCHIVE, erreurs JUGÉES : vide le tampon puis synchronise le fichier sur disque.
@@ -1056,7 +1072,11 @@ fn clore_le_fichier_de_l_archive(out: std::io::BufWriter<std::fs::File>) -> Resu
 
 mod dump_restauration; // LA CHARGE : dump typé B1 streaming, dispatch `backup_compressed` (repli legacy), restauration
 mod restauration_liste_fermee; // la restauration n'accepte que les formes d'instruction que l'écrivain du dump émet
-pub(crate) use dump_restauration::{backup_compressed, restore_compressed};
+pub(crate) use dump_restauration::{backup_compressed, restaurer_une_archive};
+#[cfg(test)]
+pub(crate) use dump_restauration::{backup_compressed_avec_la_cle, restore_compressed};
+mod signature_d_archive; // QUI A PRODUIT UNE ARCHIVE : signature Ed25519 de l'émetteur dans une trame ignorable zstd, vérifiée avant publication
+pub(crate) use signature_d_archive::*;
 #[cfg(test)]
 pub(crate) use dump_restauration::{crochet_de_l_ecrivain, crochet_du_clair_de_restauration, SUFFIXE_RESTAURATION_EN_COURS, SUFFIXE_SAUVEGARDE_EN_COURS};
 #[cfg(test)]
@@ -1073,4 +1093,4 @@ pub(crate) use retention::{backup_classify_rendu, backup_keep_recent_plan, backu
 #[cfg(test)]
 pub(crate) use retention::{day_key, days_from_civil, week_key, BACKUP_TS_LEN};
 mod verification; // VÉRIFICATION : en-tête age sans déchiffrer, puis restauration jetable + inventaire du contenu
-pub(crate) use verification::{verify_backup, BackupKind};
+pub(crate) use verification::{verifier_une_archive, verify_backup, BackupKind, VerificationDArchive, PHRASE_SIGNATURE_NON_VERIFIEE};

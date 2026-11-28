@@ -1059,7 +1059,7 @@ const SUBCOMMANDS_COLD: [(&str, &str); 3] = [
 /// détection d'une sous-commande INCONNUE, elle, n'est PAS une comparaison à cette liste (cf. la
 /// garde en bas de `main`). La liste est tenue alignée sur le code par
 /// `aide_cli_liste_les_memes_sous_commandes_que_le_dispatch` (elle lit `main.rs`).
-const SUBCOMMANDS: [(&str, &str); 25] = [
+const SUBCOMMANDS: [(&str, &str); 26] = [
     ("hashpw", "hashpw [<mdp>] — hash argon2 d'un mot de passe (stdin si omis)"),
     ("secret-des-gestes", "secret-des-gestes [--generer] — empreinte argon2id du secret des gestes (secret lu sur stdin, ou engendré et affiché une fois sur stderr) pour PLUME_GESTURE_SECRET_FILE"),
     ("respond", "respond — boucle du moteur de réponse (service séparé)"),
@@ -1073,8 +1073,9 @@ const SUBCOMMANDS: [(&str, &str); 25] = [
     ("retention", "retention — applique la rétention maintenant"),
     ("purge", "purge — purge ciblée (cf. docs/PURGE.md)"),
     ("backup", "backup [--out <f>] — sauvegarde chiffrée"),
-    ("restore", "restore <f> — restaure une sauvegarde"),
-    ("backup-verify", "backup-verify <f> — vérifie une sauvegarde (structure ; restauration complète si la clé de lecture est fournie)"),
+    ("restore", "restore <f> [<base>] [--force] [--allow-unsigned] — restaure une sauvegarde ; la signature de l'émetteur est vérifiée contre PLUME_BACKUP_TRUSTED_SIGNERS avant toute publication, une archive au destinataire non signée n'est admise qu'avec --allow-unsigned"),
+    ("backup-verify", "backup-verify <f> — vérifie une sauvegarde (structure ; restauration complète si la clé de lecture est fournie, signature de l'émetteur comprise)"),
+    ("backup-signing-keygen", "backup-signing-keygen --out <fichier> — engendre la paire de signature des archives : clé PRIVÉE écrite dans <fichier> (créé en 0600, un fichier existant est refusé), clé PUBLIQUE seule affichée"),
     ("restore-drill", "restore-drill <status|record> — exercice de restauration : depuis quand aucun n'a eu lieu, ou enregistre une attestation"),
     ("chiffrer-au-repos", "chiffrer-au-repos — chiffre une base EXISTANTE restée en clair. IRRÉVERSIBLE : exige une clé explicite, PLUME_DB_KEY_ESCROWED=1, et produit une sauvegarde VÉRIFIÉE PAR RESTAURATION avant de basculer"),
     ("backup-prune-plan", "backup-prune-plan — plan de purge des sauvegardes (lecture seule)"),
@@ -1639,6 +1640,9 @@ fn main() {
                                 // sauvegarde pas n'a rien à éprouver, et ne doit donc rien recevoir.
                                 let _ = exercice_de_restauration::signal_apres_sauvegarde(
                                     &conn, recipient.as_deref().is_some_and(|r| !r.is_empty()), now());
+                                // Une archive au destinataire NON signée : état dégradé dit dans la santé des sauvegardes.
+                                let _ = emettre_le_signal_d_archive_non_signee(
+                                    &conn, &st.signature, recipient.as_deref().is_some_and(|r| !r.is_empty()), now());
                             }
                             Err(e) => eprintln!("[backup] signal de posture NON émis (la base n'a pas passé le contrat de schéma : {e})"),
                         }
@@ -1706,18 +1710,56 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
         let src = match positionals.first() {
             Some(s) => s.clone(),
             None => {
-                eprintln!("usage : plume-daemon restore <src.age> [dest_db] [--force]");
+                eprintln!("usage : plume-daemon restore <src.age> [dest_db] [--force] [--allow-unsigned]");
                 std::process::exit(2);
+            }
+        };
+        // LA SIGNATURE DE L'ÉMETTEUR : clés de confiance de PLUME_BACKUP_TRUSTED_SIGNERS, et `--allow-unsigned` qui
+        // admet une archive NON signée (jamais un signataire inconnu ni une signature invalide).
+        let politique = match politique_de_la_sous_commande_restore(&args) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("restore : {e}");
+                std::process::exit(1);
             }
         };
         let dest_db = positionals.get(1).cloned().unwrap_or(db_path);
         // F3 — identité age PRIVÉE (escrow, hors-cluster) fournie au DR via PLUME_BACKUP_AGE_IDENTITY[_FILE] ;
         // None -> déchiffrement passphrase (anciens backups symétriques). age auto-détecte selon l'en-tête.
         let identity = backup_age_identity();
-        match restore_compressed(&src, &dest_db, db_key().as_deref(), force, identity.as_ref()) {
-            Ok(_) => println!("restore -> {dest_db}  (depuis {src})  [SQLCipher rejouable]"),
+        match restaurer_une_archive(&src, &dest_db, db_key().as_deref(), force, identity.as_ref(), &politique) {
+            // Une archive non signée dont la signature n'était pas exigée (phrase de passe, aucune clé de confiance)
+            // garde la ligne d'avant ; tout autre état de la signature y est dit.
+            Ok(IssueDeSignature::NonSignee) => println!("restore -> {dest_db}  (depuis {src})  [SQLCipher rejouable]"),
+            Ok(issue) => println!("restore -> {dest_db}  (depuis {src})  [SQLCipher rejouable]  {}", issue.phrase()),
             Err(e) => {
                 eprintln!("restore : {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    // LA PAIRE DE SIGNATURE DES ARCHIVES : la clé PRIVÉE va dans le fichier de `--out` (créé en 0600, un fichier
+    // existant est refusé), seule la clé PUBLIQUE est affichée, sur la sortie standard. La clé privée n'est jamais
+    // affichée, journalisée, ni passée en argument.
+    if args.get(1).map(String::as_str) == Some("backup-signing-keygen") {
+        let chemin = match args.iter().position(|a| a == "--out").and_then(|i| args.get(i + 1)) {
+            Some(c) => c.clone(),
+            None => {
+                eprintln!("usage : plume-daemon backup-signing-keygen --out <fichier>");
+                std::process::exit(2);
+            }
+        };
+        match generer_une_paire_de_signature(&chemin) {
+            Ok(publique) => {
+                println!("{publique}");
+                eprintln!(
+                    "backup-signing-keygen : clé privée écrite dans {chemin} (0600). Posez {CLE_BACKUP_SIGNING_KEY_FILE}={chemin} \
+                     sur le nœud qui sauvegarde ; gardez la clé publique ci-dessus avec l'identité de séquestre et posez-la dans \
+                     {CLE_BACKUP_TRUSTED_SIGNERS} là où l'on restaure.");
+            }
+            Err(e) => {
+                eprintln!("backup-signing-keygen : {e} — aucune paire engendrée.");
                 std::process::exit(1);
             }
         }
@@ -1734,11 +1776,20 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
             None => { eprintln!("usage : plume-daemon backup-verify <src.age>"); std::process::exit(2); }
         };
         let identity = backup_age_identity();
-        match verify_backup(&src, db_key().as_deref(), identity.as_ref()) {
-            Ok((kind, contenu)) => {
+        let politique = match cles_de_confiance_reglees() {
+            Ok(c) => PolitiqueDeSignature::de_verification(c),
+            Err(e) => { eprintln!("backup-verify : {e}"); std::process::exit(1); }
+        };
+        match verifier_une_archive(&src, db_key().as_deref(), identity.as_ref(), &politique) {
+            Ok(VerificationDArchive { genre: kind, contenu, signature }) => {
                 println!("backup-verify -> {src}  kind={kind:?}  full_decrypt_verified={}{}",
                     contenu.is_some(),
                     if contenu.is_some() { String::new() } else { format!("  (structurel-seul — {})", backup::phrase_de_sequestre()) });
+                // LA SIGNATURE : jugée quand la charge a été relue, sinon NON VÉRIFIÉE, et c'est dit.
+                match &signature {
+                    Some(s) => println!("signature : {}", s.phrase()),
+                    None => println!("{PHRASE_SIGNATURE_NON_VERIFIEE}"),
+                }
                 // P8.3-a — UNE VÉRIFICATION COMPLÈTE EST UN EXERCICE DE RESTAURATION, et elle en émet
                 // l'ATTESTATION. Une ligne, sur la sortie standard, qui traverse l'isolement de la machine
                 // d'exercice sans qu'aucune clé ne fasse le voyage inverse :
@@ -1760,7 +1811,10 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
                             ts: now(), archive, archive_octets: octets, chiffrement: kind,
                             tables: c.tables, lignes: c.lignes,
                         };
-                        println!("{}", ex.attestation());
+                        match &signature {
+                            Some(s) => println!("{}", ex.attestation_avec_signature(s.mot())),
+                            None => println!("{}", ex.attestation()),
+                        }
                     }
                     None => println!("contenu restauré : NON VÉRIFIÉ (structurel-seul) — aucune attestation d'exercice n'est émise"),
                 }
@@ -1816,6 +1870,10 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
                     Ok(x) => x,
                     Err(e) => { eprintln!("restore-drill record : {e}"); std::process::exit(1); }
                 };
+                let signature = match exercice_de_restauration::Exercice::signature_attestee(&txt) {
+                    Ok(s) => s,
+                    Err(e) => { eprintln!("restore-drill record : {e}"); std::process::exit(1); }
+                };
                 // L'attestation ÉCRIT dans la base : elle passe par la porte, comme tout le reste.
                 if let Err(e) = refuser_une_base_absente(&db_path, "restore-drill record") {
                     eprintln!("{e} — attestation NON enregistrée.");
@@ -1825,10 +1883,11 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
                     Ok(c) => c,
                     Err(e) => { eprintln!("[schema] {e} — attestation NON enregistrée."); std::process::exit(1); }
                 };
-                match exercice_de_restauration::enregistrer(&conn, &ex, now()) {
+                match exercice_de_restauration::enregistrer_avec_signature(&conn, &ex, signature, now()) {
                     Ok(()) => println!(
-                        "exercice de restauration enregistré : archive={} chiffrement={} tables={} lignes={}",
-                        ex.archive, exercice_de_restauration::mot_du_chiffrement(ex.chiffrement), ex.tables, ex.lignes),
+                        "exercice de restauration enregistré : archive={} chiffrement={} tables={} lignes={} signature={}",
+                        ex.archive, exercice_de_restauration::mot_du_chiffrement(ex.chiffrement), ex.tables, ex.lignes,
+                        signature.unwrap_or("non_dite")),
                     Err(e) => { eprintln!("restore-drill record : {e}"); std::process::exit(1); }
                 }
             }

@@ -436,14 +436,17 @@ fn mettre_a_l_abri_les_jours_froids_apres_le_cycle(db_path: &str, cold_dir: &std
 /// l'écrivain du démon (le contrat, avant toute lecture, attendrait sinon zéro seconde sur un verrou
 /// transitoire). Best-effort DANS LES DEUX SENS, comme dans `main.rs` : un contrat non satisfait ne casse pas
 /// l'archive déjà publiée, mais il n'écrit rien non plus — il le DIT. Même sémantique que la sous-commande
-/// `backup` : `escrow_asymetrique` est dérivé du destinataire de CETTE archive, pas de l'environnement.
-fn signaler_ce_qu_implique_l_archive_publiee(db_path: &str, key: Option<&str>, recipient: Option<&str>) {
+/// `backup` : `escrow_asymetrique` est dérivé du destinataire de CETTE archive, pas de l'environnement. Sur la même
+/// porte, une archive au destinataire publiée NON signée lève son signal de posture (`signature` : ce que CETTE
+/// archive porte, `emettre_le_signal_d_archive_non_signee`).
+fn signaler_ce_qu_implique_l_archive_publiee(db_path: &str, key: Option<&str>, recipient: Option<&str>, signature: &SignatureEcrite) {
         match PreparedDb::open_keyed_with_prelude(db_path, key, |c| { let _ = c.busy_timeout(Duration::from_secs(5)); }) {
             Ok(conn) => {
                 let maintenant = now();
                 let _ = signal_backup_symmetric_if_needed(&conn, recipient, maintenant);
                 let escrow_asymetrique = recipient.is_some_and(|r| !r.is_empty());
                 let _ = exercice_de_restauration::signal_apres_sauvegarde(&conn, escrow_asymetrique, maintenant);
+                let _ = emettre_le_signal_d_archive_non_signee(&conn, signature, escrow_asymetrique, maintenant);
             }
             Err(e) => eprintln!("[backup-sched] signaux de posture NON émis (la base n'a pas passé le contrat de schéma : {e})"),
         }
@@ -508,7 +511,7 @@ pub(crate) fn scheduled_backup_cycle(db_path: &str, dest_dir: &str, keep: usize,
                 // sous-commande `backup` (`main.rs`) : destinataire absent -> signal SOC de posture non
                 // purgeable, dédupliqué à l'heure ; exercice de restauration dû -> signal SOC non purgeable,
                 // dédupliqué au jour. Les deux sur UNE porte.
-                signaler_ce_qu_implique_l_archive_publiee(db_path, key, recipient);
+                signaler_ce_qu_implique_l_archive_publiee(db_path, key, recipient, &st.signature);
                 eprintln!(
                     "[backup-sched] écrit {final_path}  {}  clair-sur-disque={}",
                     st.phrase_des_tailles(),

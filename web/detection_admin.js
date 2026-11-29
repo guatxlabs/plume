@@ -377,6 +377,56 @@ function ruleRowModel(r) {
 // canal en 403 (la phrase TEXTE du rôle), la tâche interrompue en 500 — des REJETS, que `refuserLEssaiDUneLigne` peint par la
 // même face. Seul l'essai d'une règle sert encore un deux cents portant `error`, et c'est un corps FORMÉ (« évaluation
 // échouée » à côté du SQL compilé) : c'est lui que `conclureLEssaiDUneLigne` lit, par le test séparé du résultat.
+// `P11.25-g` (console) — LA REQUÊTE DE PREUVES D'UNE RÈGLE, LUE SUR LA LIGNE SERVIE PAR `/api/rules` (`rules_list`,
+// daemon/src/handlers/detection.rs) : la clé `evidence_query` n'est servie que pour une règle qui en déclare une ;
+// `null` accompagné de `evidence_query_non_lu` dit une valeur écrite mais illisible. QUATRE ÉTATS :
+//   * `presente` — son texte, en lecture seule, posé par `textContent` (jamais du balisage) ;
+//   * `aucune` — clé absente ou texte vide : rien n'est peint, pas de bloc vide ;
+//   * `non_lue` — `null` : la cause servie, ou « non servie » ; jamais lue comme une absence ;
+//   * `inconnue` — tout autre type : dit avec son type, rien de la valeur n'est montré.
+// Aucune route n'écrit ce champ (`rule_create` l'ignore, `rule_update` le garde tant que la requête et le type envoyés
+// égalent ceux de la règle, le retire sinon) : le bloc dit d'où il vient et le formulaire n'offre aucun champ pour lui.
+const MOTS_DE_LA_REQUETE_DE_PREUVES = {
+  titre: { fr: 'Requête de preuves', en: 'Evidence query' },
+  presente: { fr: 'lecture seule', en: 'read-only' },
+  non_lue: { fr: 'NON LUE', en: 'NOT READ' },
+  inconnue: { fr: 'forme inconnue', en: 'unknown form' },
+  phrase_non_lue: { fr: "Requête de preuves NON LUE : la règle en déclare une, mais le démon n'a pas pu la lire ; ce n'est pas une absence de requête de preuves. Cause :", en: 'Evidence query NOT READ: the rule declares one, but the daemon could not read it; this is not a missing evidence query. Cause:' },
+  cause_non_servie: { fr: 'non servie', en: 'not served' },
+  phrase_inconnue: { fr: "Requête de preuves servie sous une forme que cette console ne sait pas lire ; rien n'en est montré. Type servi :", en: 'Evidence query served in a form this console cannot read; none of it is shown. Served type:' },
+  origine: { fr: "Lecture seule : ni ce formulaire ni l'API n'écrivent la requête de preuves, que le démon pose sur la règle livrée qui en porte une. Enregistrer la règle la garde tant que sa requête et son type restent les mêmes ; les changer la retire.", en: 'Read-only: neither this form nor the API writes the evidence query, which the daemon sets on the delivered rule that carries one. Saving the rule keeps it as long as its query and its type stay the same; changing either removes it.' },
+};
+function etatDeLaRequeteDePreuves(r) {
+  if (!r || !Object.prototype.hasOwnProperty.call(r, 'evidence_query') || r.evidence_query === undefined) return { etat: 'aucune' };
+  const v = r.evidence_query;
+  if (v === null) {
+    const cause = typeof r.evidence_query_non_lu === 'string' ? r.evidence_query_non_lu.trim() : '';
+    return { etat: 'non_lue', cause: cause || faceDansLaLangue(MOTS_DE_LA_REQUETE_DE_PREUVES.cause_non_servie) };
+  }
+  if (typeof v === 'string') return v.trim() ? { etat: 'presente', texte: v } : { etat: 'aucune' };
+  return { etat: 'inconnue', type: Array.isArray(v) ? 'array' : typeof v };
+}
+// Le bloc replié d'une règle, ou `null` quand elle n'a pas de requête de preuves.
+function blocDeLaRequeteDePreuves(r) {
+  const e = etatDeLaRequeteDePreuves(r);
+  if (e.etat === 'aucune') return null;
+  const mot = (cle) => faceDansLaLangue(MOTS_DE_LA_REQUETE_DE_PREUVES[cle]);
+  const bloc = document.createElement('details'); bloc.className = 'rulepreuves'; bloc.style.flexBasis = '100%';
+  bloc.setAttribute('data-requete-de-preuves', e.etat);
+  const resume = document.createElement('summary'); resume.textContent = `${mot('titre')} · ${mot(e.etat)}`;
+  bloc.appendChild(resume);
+  if (e.etat === 'presente') {
+    const texte = document.createElement('code'); texte.style.cssText = 'display:block;white-space:pre-wrap;word-break:break-word';
+    texte.textContent = e.texte;
+    bloc.appendChild(texte);
+  } else {
+    const dit = document.createElement('p'); dit.className = 'bad';
+    dit.textContent = e.etat === 'non_lue' ? `${mot('phrase_non_lue')} ${e.cause}` : `${mot('phrase_inconnue')} « ${e.type} »`;
+    bloc.appendChild(dit);
+  }
+  if (e.etat !== 'inconnue') { const origine = document.createElement('p'); origine.className = 'muted'; origine.textContent = mot('origine'); bloc.appendChild(origine); }
+  return bloc;
+}
 function commencerLEssaiDUneLigne(puits, meta) {
   const avant = meta.textContent;
   effacerLeRefusDUnGeste(puits);
@@ -416,6 +466,7 @@ function ruleRow(r) {
   const del = rowButton('', { cls: 'crud-btn', icon: ic('x'), title: 'Supprimer' });
   if (gateDeleteBtn(del, r.managed)) del.onclick = async () => { if (await confirmModal(faceDansLaLangue({ fr: 'Supprimer la règle "{nom}" ?', en: 'Delete the rule "{nom}"?' }, { nom: r.name }), { danger: true })) { if (await contentDelete('/rules/' + r.id, 'regle', puitsDesRegles())) loadRules(); } };
   row.append(test, edit, del);
+  const preuves = blocDeLaRequeteDePreuves(r); if (preuves) row.appendChild(preuves);   // `P11.25-g`
   return row;
 }
 // P11.14-a — LE FORMULAIRE DE RÈGLE EST UN ÉLÉMENT DE LA PAGE, PAS LE CONTENU D'UNE MODALE JETABLE.
@@ -487,7 +538,29 @@ function openRuleForm(r) {
     av.textContent = avertissementOverlayRegle;
     res.appendChild(av);
   }
+  peindreLaRequeteDePreuvesDuFormulaire(form, r);
   $(RF.name).focus();
+}
+// `P11.25-g` — LA RÈGLE OUVERTE ET SA REQUÊTE DE PREUVES DANS LE FORMULAIRE. Le bloc est en lecture seule (aucune route ne
+// l'enregistre) ; son hôte `#rf-preuves` est posé une fois, avant la ligne d'actions, et vidé pour une règle qui n'en a pas.
+let regleDuFormulaire = null;
+function peindreLaRequeteDePreuvesDuFormulaire(form, r) {
+  regleDuFormulaire = r || null;
+  let hote = $('#rf-preuves');
+  if (!hote) {
+    hote = document.createElement('div'); hote.id = 'rf-preuves'; hote.className = 'rf-hint';
+    const actions = Array.from(form.children || []).find(c => c.classList && c.classList.contains('rf-actions'));
+    form.insertBefore(hote, actions || null);
+  }
+  const bloc = blocDeLaRequeteDePreuves(r);
+  if (bloc) { bloc.open = true; bloc.setAttribute('open', ''); hote.replaceChildren(bloc); } else hote.replaceChildren();
+}
+// La requête envoyée à l'enregistrement : celle de la règle À L'OCTET quand la saisie ne la change pas (blancs de bord
+// compris), sinon la saisie rognée. `rule_update` compare la requête et le type envoyés à ceux de la règle pour garder sa
+// requête de preuves : une requête rognée par la console serait une requête changée, et la retirerait.
+function requeteAEnvoyer(saisie) {
+  const r = regleDuFormulaire;
+  return r && S.editingRule === r.id && typeof r.query === 'string' && r.query.trim() === saisie ? r.query : saisie;
 }
 // P11.6-b — CE PANNEAU EST LA DESTINATION DES PORTES DE LA MATRICE ATT&CK. Lui seul sait ouvrir sa
 // recherche et son formulaire ; il les POSE sur la matrice au chargement plutôt que d'être importé par
@@ -550,14 +623,15 @@ async function essayerLaRegleDuFormulaire() {
   res.textContent = motDUnEssaiDeContenu(j && j.fired ? 'regle_declencherait' : 'regle_ne_declenche_pas', { valeur: j ? j.value : '' });
 }
 if ($('#rf-test')) $('#rf-test').onclick = essayerLaRegleDuFormulaire;
-if ($('#rule-form')) $('#rule-form').addEventListener('submit', async e => {
+// Nommé et exporté pour le harnais (témoin 185), comme l'essai : l'enregistrement se joue sous la langue de son instance.
+async function enregistrerLaRegleDuFormulaire(e) {
   e.preventDefault();
   // normalise le tag MITRE (trim+upper) ; vide autorisé ; sinon doit matcher Txxxx[.yyy]
   const mitre = $(RF.mitre) ? normMitre($(RF.mitre).value) : '';
   if (mitre && !MITRE_RE.test(mitre)) { formMsg('#rf-result', 'MITRE invalide : format attendu Txxxx[.yyy] (ex T1110)', true); toast('MITRE invalide : format attendu Txxxx[.yyy] (ex T1110)', 'bad'); return; }
   const body = {
     name: $(RF.name).value.trim() || 'Règle',
-    query: $(RF.query).value.trim(),
+    query: requeteAEnvoyer($(RF.query).value.trim()),   // `P11.25-g`
     // SQL brut réservé admin (garde-fou #2) : un non-admin envoie toujours GXQL (le serveur 403 sinon).
     is_soql: socIsAdmin() ? ($(RF.issoql).value === '1') : true,
     op: $(RF.op).value,
@@ -577,7 +651,8 @@ if ($('#rule-form')) $('#rule-form').addEventListener('submit', async e => {
   announceCreated('rules', 'alerts', body.name, suiteDUnProducteurCree(body.enabled, body.interval_s, MOTS_DES_NOTES_DE_DETECTION.regle_off)); // P11.1-e, `P10.29-c`
   apresEnregistrementDUneRegle();
   renderCoverage(); // re-render la couverture après création/édition (le tag MITRE peut avoir changé)
-});
+}
+if ($('#rule-form')) $('#rule-form').addEventListener('submit', enregistrerLaRegleDuFormulaire);
 loadRules();
 renderCoverage();
 // Import Sigma en masse (admin) : câble le bouton « Importer un ruleset Sigma » + rafraîchisseur post-import
@@ -1854,4 +1929,6 @@ export { cleDuRefusDeRiposte, motDuRefusDeRiposte, OUVERTURE_DE_L_APPROBATION_SA
   // diffère que par un mot, et l'ordre des branches ne prouverait rien de cette différence-là.
   OUVERTURE_DE_L_ANNULATION_NON_ENREGISTREE, OUVERTURE_DE_LA_RIPOSTE_NON_ANNULABLE, renderCoverage, loadRules, renderRules, peindreLeMode, poserLaRechercheDesRegles, apresEnregistrementDUneRegle, ouvrirLesReglesDeLaTechnique, ouvrirLaCreationPourLaTechnique, loadNotifiers, loadParsers, loadActions, dessinerLesActions, poserLaRechercheDesActions, apresCreationDUneAction, texteCherchableDUneAction, laFenetreBorneLeRegistre, loadMode, basculerLeMode, reparserLesEvenements, MOTS_DU_REPARSE, loadPlaybooks, enregistrerLeCanalDuFormulaire, parserRow, notifRow, motDeLaBorneDesActions, ruleRowModel, ruleRow, texteCherchableDUneRegle, playbookRowModel, pbRow, actionKindOptionLabel,
   // `P11.25-a` (console) — la durée du ban d'un playbook, jugée par les témoins 170-172.
-  dureeDeBanEnUnite, lireLaDureeDeBan, dureeDeBanLisible, openPbForm, enregistrerLePlaybookDuFormulaire, UNITES_DE_LA_DUREE_DE_BAN };
+  dureeDeBanEnUnite, lireLaDureeDeBan, dureeDeBanLisible, openPbForm, enregistrerLePlaybookDuFormulaire, UNITES_DE_LA_DUREE_DE_BAN,
+  // `P11.25-g` (console) — la requête de preuves d'une règle, peinte et gardée à l'enregistrement (témoin 185).
+  openRuleForm, enregistrerLaRegleDuFormulaire };

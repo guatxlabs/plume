@@ -23813,7 +23813,9 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
       "dashboards.js › MOTS_DU_RAFRAICHISSEMENT_EN_ECHEC", "dashboards.js › MOTS_DU_CORPS_SANS_LIGNE_NON_ETABLI",
       // `P10.20-b` (console) — les tables que le témoin 183 pose : trois causes du démon reconnues par leur ouverture et
       // peintes en anglais, et la conséquence de la bascule d'une politique d'index.
-      "core.js › MOTS_DES_CAUSES_DU_DEMON_RECONNUES", "index_policies.js › MOTS_DE_LA_CONSEQUENCE_DE_LA_BASCULE"];
+      "core.js › MOTS_DES_CAUSES_DU_DEMON_RECONNUES", "index_policies.js › MOTS_DE_LA_CONSEQUENCE_DE_LA_BASCULE",
+      // `P11.25-g` (console) — la table que le témoin 185 pose : la requête de preuves d'une règle, ses quatre états et d'où elle vient.
+      "detection_admin.js › MOTS_DE_LA_REQUETE_DE_PREUVES"];
     const tablesLues119 = [], pairesFautives119 = [];
     const placeholders119 = (t) => [...String(t).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
     const jugerLesPaires119 = (ou, texte) => {
@@ -33705,6 +33707,190 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   exiger(ecarts184.length === 0, `(184) \`P11.25-f\` (console) — UNE VISIBILITÉ NON ÉTABLIE EST PEINTE OU RENVOYÉE COMME COMMUNE, OU LA COMPLÉTION NE PART PAS PAR TRANCHES SOUS LA BORNE : ${JSON.stringify(ecarts184)}`);
   if (echecs.length !== echecsAvant184) console.log(`(184) EN ÉCHEC — ${echecs.length - echecsAvant184} écart(s), dits ci-dessus`);
   else console.log("(184) OK — `P11.25-f` (console) : la tuile d'un tableau et la ligne de requête d'un panneau peignent trois états, dans les deux langues — privée, commune (la valeur relue dans dashboards.rs) et NON ÉTABLIE (vide, absente, nulle ou inconnue) sous son propre libellé ; le formulaire d'un panneau à la visibilité non établie s'ouvre sur « à choisir », l'enregistrement part SANS `visibility` (le démon laisse alors la colonne inchangée, règle relue) et avec le choix quand il est fait ; une visibilité établie part à l'octet comme avant ; le refus « visibilité non lue » et le changement retenu ramènent le sélecteur à la valeur offerte, jamais à `shared` ; la complétion d'une vue part en une demande jusqu'à la borne relue, en tranches au-delà, s'arrête à la première tranche refusée, dit ce qui a été rattaché et ce qui ne l'est pas, et relit l'écran. Ce qu'il NE tient PAS : le démon (aucune route jouée), la mise en page, un navigateur réel.");
+}
+// ---------------------------------------------------------------------------------------------
+// (185) `P11.25-g` (console) — LA REQUÊTE DE PREUVES D'UNE RÈGLE EST LUE ET MONTRÉE, ET L'ENREGISTREMENT NE LA PERD PAS.
+// CE QUI ÉTAIT FAUX (base 9ec54a0f) : `/api/rules` sert sur chaque règle la requête de preuves qu'elle déclare
+// (`evidence_query`), et `null` avec sa cause (`evidence_query_non_lu`) quand elle est écrite mais illisible ; la console
+// ne lisait aucun des deux champs. Le formulaire envoyait la requête rognée : une requête enregistrée avec des blancs de
+// bord revenait changée, et `rule_update` retire la requête de preuves d'une règle dont la requête change.
+// JUGÉ par les VRAIS points d'entrée (`ruleRow`, `openRuleForm`, `enregistrerLaRegleDuFormulaire`) dans les deux langues
+// et un faux `fetch`. Ce que fait la route d'écriture est RELU dans l'arbre du démon, jamais recopié : `rules_list` sert
+// les deux champs, aucune route ne lit `evidence_query` d'un corps, `rule_create` ne l'insère pas, `rule_update` la garde
+// quand la requête et le type envoyés égalent ceux de la ligne d'avant. Si l'une de ces lectures échoue, ce témoin REFUSE
+// DE CONCLURE. CE QU'IL NE TIENT PAS : la route elle-même (témoins Rust), la mise en page, un navigateur réel.
+// ---------------------------------------------------------------------------------------------
+{
+  const echecsAvant185 = echecs.length;
+  const url185 = (f) => pathToFileURL(path.join(WEB, f)).href;
+  const m185 = await import(url185("detection_admin.js"));
+  const mEn185 = await import(adresseSousLaLangue("detection_admin.js"));
+  const { S: S185 } = await import(url185("state.js"));
+  const srcDet185 = readFileSync(path.join(RACINE, "daemon", "src", "handlers", "detection.rs"), "utf8");
+  const srcPreuves185 = readFileSync(path.join(RACINE, "daemon", "src", "preuves_d_alerte.rs"), "utf8");
+  const instrument185 = (vrai, quoi) => exiger(vrai, `(185-instrument) ${quoi} : ce témoin REFUSE DE CONCLURE`);
+  const corpsDe185 = (src, nom) => { const i = src.indexOf(`pub(crate) async fn ${nom}(`); if (i < 0) return ""; const j = src.indexOf("\npub(crate) ", i + 10); return src.slice(i, j < 0 ? undefined : j); };
+  const CAUSE185 = ((srcDet185.match(/const CAUSE_REQUETE_DE_PREUVES_ILLISIBLE: &str = "([\s\S]*?)";/) || [])[1] || "").replace(/\\\r?\n\s*/g, "");
+  instrument185(CAUSE185.includes("REQUÊTE DE PREUVES ILLISIBLE"), "`CAUSE_REQUETE_DE_PREUVES_ILLISIBLE` n'est plus lisible dans detection.rs");
+  const liste185 = corpsDe185(srcDet185, "rules_list"), creer185 = corpsDe185(srcDet185, "rule_create"), maj185 = corpsDe185(srcDet185, "rule_update");
+  instrument185(/Some\(Some\(q\)\) => regle\["evidence_query"\] = json!\(q\)/.test(liste185) && /regle\["evidence_query"\] = Value::Null;\s*regle\["evidence_query_non_lu"\] = json!\(CAUSE_REQUETE_DE_PREUVES_ILLISIBLE\);/.test(liste185)
+    && /None \| Some\(Some\(""\)\) => \{\}/.test(liste185),
+    "`rules_list` ne sert plus `evidence_query` (texte, absente si vide, `null` + `evidence_query_non_lu`) sous la forme lue");
+  instrument185(!/"evidence_query"/.test(srcDet185.replace(liste185, "")) && !/evidence_query/.test(creer185),
+    "une route de detection.rs autre que `rules_list` nomme `evidence_query` (elle pourrait l'écrire depuis un corps), ou `rule_create` l'insère");
+  instrument185(/let eff_soql = b\.get\("is_soql"\)\.and_then\(\|x\| x\.as_bool\(\)\)\.unwrap_or\(cur_soql\);/.test(maj185)
+    && /let eff_query = b\.get\("query"\)\.and_then\(\|x\| x\.as_str\(\)\)\.map\(\|s\| s\.to_string\(\)\)\.unwrap_or\(cur_query\);/.test(maj185)
+    && /sql_preuves_gardees_si_requete_et_nature_inchangees\("\?1", "\?2"\)\),\s*params!\[eff_soql as i64, eff_query, id\],/.test(maj185)
+    && /format!\("evidence_query=CASE WHEN is_soql=\{nature\} AND query=\{requete\} THEN evidence_query END"\)/.test(srcPreuves185),
+    "`rule_update` ne garde plus la requête de preuves sur la requête et le type envoyés comparés à la ligne d'avant, sous la forme lue");
+  const cueillir185 = (el, pred, acc = []) => { if (el && pred(el)) acc.push(el); ((el && el.children) || []).forEach((c) => cueillir185(c, pred, acc)); return acc; };
+  const nu185 = (el) => String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  const blocs185 = (el) => cueillir185(el, (e) => typeof e.getAttribute === "function" && e.getAttribute("data-requete-de-preuves") !== null);
+  const balises185 = (el, t) => cueillir185(el, (e) => e.tagName === t).length;
+  const MOTS185 = {
+    fr: { titre: "Requête de preuves", presente: "lecture seule", non_lue: "NON LUE", inconnue: "forme inconnue", phrase_non_lue: "Requête de preuves NON LUE : la règle en déclare une, mais le démon n'a pas pu la lire ; ce n'est pas une absence de requête de preuves. Cause :", non_servie: "non servie", phrase_inconnue: "Requête de preuves servie sous une forme que cette console ne sait pas lire ; rien n'en est montré. Type servi :", origine: "ni ce formulaire ni l'API n'écrivent la requête de preuves" },
+    en: { titre: "Evidence query", presente: "read-only", non_lue: "NOT READ", inconnue: "unknown form", phrase_non_lue: "Evidence query NOT READ: the rule declares one, but the daemon could not read it; this is not a missing evidence query. Cause:", non_servie: "not served", phrase_inconnue: "Evidence query served in a form this console cannot read; none of it is shown. Served type:", origine: "neither this form nor the API writes the evidence query" },
+  };
+  const PRESENTE185 = "  \n\tSELECT src_ip, COUNT(*) AS c FROM event WHERE source='web' AND a<b AND c>d GROUP BY src_ip -- <img src=x> & <b>gras</b> \n";
+  const ABSENTE185 = Symbol("absente");
+  const REGLE185 = (id, eq, extra = {}) => { const r = { id, name: "R" + id, enabled: 1, query: "search source=web | stats count", is_soql: 1, op: ">", threshold: 2, severity: 3, interval_s: 300, window_s: 3600, last_run: 0, last_value: null, last_fired: null, mitre: "", managed: 2, compliance: "", risk_score: 0, ...extra }; if (eq !== ABSENTE185) r.evidence_query = eq; return r; };
+  const ecarts185 = [];
+  const appels185 = [];
+  const fetchOrigine185 = globalThis.fetch, authOrigine185 = S185.AUTH, adminOrigine185 = S185.isAdmin, editionOrigine185 = S185.editingRule;
+  try {
+    S185.AUTH = { user: "analyste1", role: "admin", auth_method: "cookie" }; S185.isAdmin = true;
+    globalThis.fetch = async (u, o = {}) => {
+      const url = String(u), methode = String(o.method || "GET").toUpperCase();
+      let corps = null; try { corps = o.body ? JSON.parse(o.body) : null; } catch { corps = o.body; }
+      appels185.push({ methode, url, corps, brut: o.body });
+      const r = methode === "POST" ? { ok: true } : (url === "/api/rules" ? { rules: [], avertissement_overlay: "" } : {});
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(r), json: async () => r };
+    };
+    // ══ (185a) LES QUATRE ÉTATS PEINTS SUR LA LIGNE D'UNE RÈGLE, DANS LES DEUX LANGUES ═══════════════════════════
+    for (const [langue, mod] of [["fr", m185], ["en", mEn185]]) {
+      const M = MOTS185[langue];
+      if (typeof mod.ruleRow !== "function") { ecarts185.push(`${langue} : ruleRow n'est pas exporté`); continue; }
+      const cas = [
+        ["présente", REGLE185(1851, PRESENTE185), "presente"],
+        ["absente", REGLE185(1852, ABSENTE185), null],
+        ["vide", REGLE185(1853, ""), null],
+        ["blancs seuls", REGLE185(1859, "  \n\t \r\n "), null],
+        ["non lue avec sa cause", REGLE185(1854, null, { evidence_query_non_lu: CAUSE185 }), "non_lue"],
+        ["non lue sans cause", REGLE185(1855, null), "non_lue"],
+        ["nombre", REGLE185(1856, 42), "inconnue"],
+        ["objet", REGLE185(1857, { q: "SELECT secret_objet" }), "inconnue"],
+        ["liste", REGLE185(1858, ["SELECT secret_liste"]), "inconnue"],
+      ];
+      for (const [nomCas, regle, etat] of cas) {
+        const ligne = mod.ruleRow(regle);
+        const b = blocs185(ligne);
+        if (etat === null) { if (b.length) ecarts185.push(`${langue}/${nomCas} : ${b.length} bloc(s) peint(s) (« ${nu185(b[0]).slice(0, 120)} ») au lieu d'aucun`); continue; }
+        if (b.length !== 1) { ecarts185.push(`${langue}/${nomCas} : ${b.length} bloc(s) au lieu d'un, ligne « ${nu185(ligne).slice(0, 200)} »`); continue; }
+        const bloc = b[0], lu = b[0].getAttribute("data-requete-de-preuves"), texte = nu185(bloc);
+        const resume = cueillir185(bloc, (e) => e.tagName === "SUMMARY")[0];
+        const codes = cueillir185(bloc, (e) => e.tagName === "CODE");
+        if (lu !== etat) ecarts185.push(`${langue}/${nomCas} : état peint « ${lu} » au lieu de « ${etat} »`);
+        if (nu185(resume) !== `${M.titre} · ${M[etat]}`) ecarts185.push(`${langue}/${nomCas} : résumé « ${nu185(resume)} » au lieu de « ${M.titre} · ${M[etat]} »`);
+        if (etat === "presente") {
+          if (codes.length !== 1 || codes[0].textContent !== PRESENTE185) ecarts185.push(`${langue}/${nomCas} : texte de la requête « ${codes.map((c) => c.textContent).join(" | ")} » au lieu du texte servi à l'octet`);
+          if (balises185(bloc, "IMG") || balises185(bloc, "B")) ecarts185.push(`${langue}/${nomCas} : le texte servi est devenu du balisage (${balises185(bloc, "IMG")} IMG, ${balises185(bloc, "B")} B)`);
+          if (!texte.includes(M.origine)) ecarts185.push(`${langue}/${nomCas} : le bloc ne dit pas d'où vient la requête de preuves : « ${texte.slice(0, 300)} »`);
+        } else {
+          if (codes.length) ecarts185.push(`${langue}/${nomCas} : ${codes.length} texte(s) de requête montré(s) (« ${codes.map((c) => c.textContent).join(" | ").slice(0, 120)} ») pour un état ${etat}`);
+          if (/secret_/.test(texte)) ecarts185.push(`${langue}/${nomCas} : la forme inconnue est montrée : « ${texte.slice(0, 200)} »`);
+          if (etat === "inconnue" && texte.includes(M.origine)) ecarts185.push(`${langue}/${nomCas} : une forme inconnue est dite posée par le démon sur la règle livrée (phrase d'origine) : « ${texte.slice(0, 300)} »`);
+        }
+        if (etat === "non_lue") {
+          const cause = nomCas.includes("avec") ? CAUSE185 : M.non_servie;
+          if (!texte.includes(`${M.phrase_non_lue} ${cause}`)) ecarts185.push(`${langue}/${nomCas} : « ${texte.slice(0, 400)} » ne dit pas « ${M.phrase_non_lue} ${cause.slice(0, 60)}… »`);
+          if (/\baucune\b|\bnone\b/i.test(texte.replace(CAUSE185, ""))) ecarts185.push(`${langue}/${nomCas} : l'état non lu se dit comme une absence : « ${texte.slice(0, 300)} »`);
+        }
+        if (etat === "inconnue") {
+          const type = nomCas === "nombre" ? "number" : nomCas === "liste" ? "array" : "object";
+          if (!texte.includes(`${M.phrase_inconnue} « ${type} »`)) ecarts185.push(`${langue}/${nomCas} : « ${texte.slice(0, 300)} » ne dit pas « ${M.phrase_inconnue} « ${type} » »`);
+        }
+      }
+    }
+    // ══ (185b) LE FORMULAIRE : LA REQUÊTE DE PREUVES EN LECTURE SEULE, AUCUN CHAMP QUI NE SERAIT PAS ENREGISTRÉ ═══
+    // ══ (185c) L'ENREGISTREMENT : RIEN SUR LA REQUÊTE DE PREUVES, LA REQUÊTE ET LE TYPE RENVOYÉS À L'OCTET ════════
+    for (const [langue, mod] of [["fr", m185], ["en", mEn185]]) {
+      const M = MOTS185[langue];
+      if (typeof mod.openRuleForm !== "function" || typeof mod.enregistrerLaRegleDuFormulaire !== "function") { ecarts185.push(`${langue} : openRuleForm ou enregistrerLaRegleDuFormulaire n'est pas exporté`); continue; }
+      const hotePreuves = () => document.querySelector("#rf-preuves");
+      mod.openRuleForm(REGLE185(1861, PRESENTE185));
+      const h = hotePreuves(), b = blocs185(h);
+      if (!h || b.length !== 1 || b[0].getAttribute("data-requete-de-preuves") !== "presente" || !cueillir185(b[0], (e) => e.tagName === "CODE").some((c) => c.textContent === PRESENTE185) || !nu185(b[0]).includes(M.origine))
+        ecarts185.push(`${langue}/formulaire, requête de preuves présente : « ${nu185(h).slice(0, 300)} »`);
+      if (b.length === 1 && b[0].getAttribute("open") === null) ecarts185.push(`${langue}/formulaire : le bloc de la requête de preuves est replié au lieu d'ouvert`);
+      const formulaire185 = document.querySelector("#rule-form"), enfants185 = Array.from((formulaire185 && formulaire185.children) || []);
+      const iHote185 = enfants185.indexOf(h), iActions185 = enfants185.findIndex((c) => c.classList && c.classList.contains("rf-actions"));
+      if (iHote185 < 0 || iActions185 < 0 || iHote185 > iActions185) ecarts185.push(`${langue}/formulaire : l'hôte #rf-preuves est à la place ${iHote185}, la ligne d'actions à ${iActions185} — il doit être un enfant du formulaire posé avant elle`);
+      const champs = cueillir185(h, (e) => e.tagName === "INPUT" || e.tagName === "TEXTAREA" || e.tagName === "SELECT");
+      if (champs.length) ecarts185.push(`${langue}/formulaire : ${champs.length} champ(s) d'édition offert(s) pour la requête de preuves, qu'aucune route n'enregistre`);
+      mod.openRuleForm(REGLE185(1862, null, { evidence_query_non_lu: CAUSE185 }));
+      if (blocs185(hotePreuves()).map((e) => e.getAttribute("data-requete-de-preuves")).join(",") !== "non_lue") ecarts185.push(`${langue}/formulaire, non lue : « ${nu185(hotePreuves()).slice(0, 200)} »`);
+      mod.openRuleForm(REGLE185(1863, ABSENTE185));
+      if (blocs185(hotePreuves()).length || nu185(hotePreuves())) ecarts185.push(`${langue}/formulaire, sans requête de preuves : « ${nu185(hotePreuves()).slice(0, 200)} » au lieu de rien`);
+      mod.openRuleForm(null);
+      if (blocs185(hotePreuves()).length || nu185(hotePreuves())) ecarts185.push(`${langue}/formulaire de création : « ${nu185(hotePreuves()).slice(0, 200)} » au lieu de rien`);
+      const hotes185 = cueillir185(document.querySelector("#rule-form"), (e) => e.id === "rf-preuves").length;
+      if (hotes185 !== 1) ecarts185.push(`${langue}/formulaire : ${hotes185} hôte(s) #rf-preuves après quatre ouvertures au lieu d'un seul`);
+      // L'enregistrement d'une règle inchangée : la requête et le type partent tels que la règle les porte, blancs de bord
+      // compris, et aucun membre ne nomme la requête de preuves. `rule_update` (relu ci-dessus) la garde alors.
+      for (const [nomCas, requete, isSoql, saisie, attendue] of [
+        ["requête inchangée", "search source=web | stats count", 1, null, "search source=web | stats count"],
+        ["requête inchangée à blancs de bord", "  search source=web | stats count \n", 1, null, "  search source=web | stats count \n"],
+        ["requête SQL inchangée", "SELECT COUNT(*) FROM event", 0, null, "SELECT COUNT(*) FROM event"],
+        ["requête changée", "  search source=web | stats count ", 1, "  search source=sshd | stats count  ", "search source=sshd | stats count"],
+      ]) {
+        const id = 1870 + appels185.length;
+        mod.openRuleForm(REGLE185(id, PRESENTE185, { query: requete, is_soql: isSoql }));
+        if (saisie !== null) document.querySelector("#rf-query").value = saisie;
+        const avant = appels185.length;
+        await mod.enregistrerLaRegleDuFormulaire({ preventDefault() {} });
+        await new Promise((r) => setTimeout(r, 0));
+        const envoi = appels185.slice(avant).find((a) => a.methode === "POST" && a.url === `/api/rules/${id}`);
+        if (!envoi) { ecarts185.push(`${langue}/enregistrement, ${nomCas} : aucun POST /api/rules/${id} (${JSON.stringify(appels185.slice(avant).map((a) => a.methode + " " + a.url))})`); continue; }
+        const cles = Object.keys(envoi.corps || {});
+        if (cles.some((k) => /evidence|preuve/i.test(k))) ecarts185.push(`${langue}/enregistrement, ${nomCas} : le corps nomme la requête de preuves (${cles.join(",")})`);
+        if (envoi.corps.query !== attendue) ecarts185.push(`${langue}/enregistrement, ${nomCas} : requête envoyée ${JSON.stringify(envoi.corps.query)} au lieu de ${JSON.stringify(attendue)}`);
+        if (envoi.corps.is_soql !== !!isSoql) ecarts185.push(`${langue}/enregistrement, ${nomCas} : type envoyé ${JSON.stringify(envoi.corps.is_soql)} au lieu de ${!!isSoql}`);
+      }
+    }
+    // ══ (185d) LE GESTE RÉEL : UN `submit` SUR `#rule-form` ENREGISTRE LA RÈGLE ═══════════════════════════════════
+    // 185c appelle la fonction d'enregistrement directement : il ne tient pas son branchement sur le formulaire. Ici
+    // l'événement `submit` passe par le chemin du simulacre ; l'envoi par défaut du navigateur doit être empêché, et UN
+    // POST part vers la route de la règle ouverte, corps comparé À L'OCTET (requête à blancs de bord renvoyée telle que
+    // la règle la porte, aucun membre pour la requête de preuves). Chaque instance chargée du module branche son écouteur
+    // sur le même élément : seul compte le POST vers la règle que l'instance jugée a ouverte.
+    for (const [langue, mod] of [["fr", m185], ["en", mEn185]]) {
+      if (typeof mod.openRuleForm !== "function") { ecarts185.push(`${langue}/submit : openRuleForm n'est pas exporté`); continue; }
+      const id = langue === "fr" ? 1890 : 1891, requete = "  search source=web | stats count \n";
+      // `enabled: true` : le simulacre ne ramène pas `checked` à un booléen comme le fait un navigateur, et le corps
+      // attendu est celui qu'un navigateur enverrait.
+      mod.openRuleForm(REGLE185(id, PRESENTE185, { query: requete, is_soql: 1, enabled: true }));
+      const formulaire = document.querySelector("#rule-form");
+      if (!formulaire) { ecarts185.push(`${langue}/submit : #rule-form introuvable`); continue; }
+      const avant = appels185.length;
+      const ev = new Evenement("submit", { bubbles: true, cancelable: true });
+      const rendu = formulaire.dispatchEvent(ev);
+      for (let k = 0; k < 5; k++) await new Promise((r) => setTimeout(r, 0));
+      if (ev.defaultPrevented !== true || rendu !== false) ecarts185.push(`${langue}/submit : l'envoi par défaut du navigateur n'est pas empêché (defaultPrevented=${ev.defaultPrevented}, dispatchEvent=${rendu})`);
+      const envois = appels185.slice(avant).filter((a) => a.methode === "POST" && a.url === `/api/rules/${id}`);
+      const attendu = JSON.stringify({ name: `R${id}`, query: requete, is_soql: true, op: ">", threshold: 2, severity: 3, interval_s: 300, window_s: 3600, enabled: true, mitre: "", compliance: "" });
+      if (envois.length !== 1) ecarts185.push(`${langue}/submit : ${envois.length} POST /api/rules/${id} au lieu d'un (${JSON.stringify(appels185.slice(avant).map((a) => a.methode + " " + a.url))})`);
+      else if (envois[0].brut !== attendu) ecarts185.push(`${langue}/submit : corps envoyé ${JSON.stringify(envois[0].brut)} au lieu de ${JSON.stringify(attendu)}`);
+    }
+  } catch (e) {
+    instrument185(false, `exception : ${e && e.stack}`);
+  } finally {
+    globalThis.fetch = fetchOrigine185; S185.AUTH = authOrigine185; S185.isAdmin = adminOrigine185; S185.editingRule = editionOrigine185;
+    document.body.children.filter((c) => c.classList && c.classList.contains("modal-ov")).forEach((c) => c.remove());
+    const f = document.querySelector("#rule-form"); if (f) { f.classList.add("hidden"); f.classList.remove("rulemodal"); }
+  }
+  exiger(ecarts185.length === 0, `(185) \`P11.25-g\` (console) — LA REQUÊTE DE PREUVES D'UNE RÈGLE N'EST PAS PEINTE DANS SES QUATRE ÉTATS, OU L'ENREGISTREMENT LA PERD : ${JSON.stringify(ecarts185)}`);
+  if (echecs.length !== echecsAvant185) console.log(`(185) EN ÉCHEC — ${echecs.length - echecsAvant185} écart(s), dits ci-dessus`);
+  else console.log("(185) OK — `P11.25-g` (console) : la ligne d'une règle et son formulaire peignent la requête de preuves servie par `/api/rules` dans quatre états, dans les deux langues — présente (son texte à l'octet, blancs et retours de bord compris, du texte et jamais du balisage, en lecture seule, avec d'où elle vient), aucune (clé absente, vide ou faite de blancs : rien), NON LUE (`null` : la cause relue dans detection.rs, ou « non servie », jamais une absence) et forme inconnue (dite avec son type, rien n'en est montré, sans la phrase d'origine) ; le formulaire la montre dépliée dans un hôte unique posé avant la ligne d'actions et n'offre aucun champ pour elle ; l'enregistrement ne la nomme pas et renvoie la requête et le type de la règle à l'octet, blancs de bord compris, ce que `rule_update` (relu) compare à la ligne d'avant pour la garder ; un événement `submit` sur `#rule-form` voit son envoi par défaut empêché et fait partir ce même enregistrement, un seul POST vers la route de la règle, corps à l'octet. Ce qu'il NE tient PAS : la route elle-même (témoins Rust), la mise en page, un navigateur réel.");
 }
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;
 verdictRendu = true;

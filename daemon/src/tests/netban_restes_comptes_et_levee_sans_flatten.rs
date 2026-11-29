@@ -9,7 +9,7 @@
 // (3) La recopie de `tronque` vers `NETBAN_TRONQUE` a enfin un témoin (plafond injecté par
 // `netban_reload_cap`, plafond de production inchangé).
 // (4) Le préchauffage du démarrage reprend, borné (`server::boucles_de_fond::netban_prechauffer`) ; son SITE
-// (`netban_prechauffer_au_demarrage`, appelée par `spawn_netban_maintenance`) fait 5 essais ; la pause est
+// (`netban_prechauffer_au_demarrage`, appelée par `netban_maintenance_du_store`) fait 5 essais ; la pause est
 // INJECTÉE et le témoin y vérifie, sans horloge ni second fil, que le verrou de la base est libre ;
 // l'épuisement, la reprise et le refus avant tout chargement sont dits JUSTES au journal, et le compte EXACT
 // des refus est lu dans le corps `/metrics` (stderr et stdout d'un enfant : processus seul, aucun voisin).
@@ -220,22 +220,25 @@ fn netban_restes_prechauffage_borne() {
     assert_eq!(tentes.load(Ordering::Relaxed), 3, "exactement trois chargements tentés (un pas interrompu chacun)");
 }
 
-/// Ligne d'appel attendue du site : l'attente d'1 s entre deux essais, seule instruction avant la boucle.
-const NBR_APPEL_DU_SITE: &str = "let _ = netban_prechauffer_au_demarrage(&db, || std::thread::sleep(Duration::from_secs(1)));";
+/// Ligne d'appel attendue du site : la pause injectée du préchauffage (l'attente d'1 s que lui passe
+/// `spawn_netban_maintenance`, lue par `netban_purge_des_echus::netban_fil_de_maintenance_joue_le_corps`), première
+/// instruction du corps du fil, avant le compteur de tours et la boucle.
+const NBR_APPEL_DU_SITE: &str = "let _ = netban_prechauffer_au_demarrage(db, pause_du_prechauffage);";
 
-/// Lecture du SITE dans le texte de `boucles_de_fond.rs` : dans le fil de `spawn_netban_maintenance`, la SEULE
-/// instruction avant `loop {` est `NBR_APPEL_DU_SITE` (un `if false { … }`, un attribut `#[cfg(…)]` ou un
-/// `let _ = if …` ajoutent ou changent une ligne et sont refusés) ; le corps n'appelle pas `netban_prechauffer(`
-/// en direct ; le fichier ne définit `netban_prechauffer_au_demarrage` qu'une fois (pas d'homonyme local).
+/// Lecture du SITE dans le texte de `boucles_de_fond.rs` : dans le corps du fil (`netban_maintenance_du_store`), les
+/// SEULES instructions avant `loop {` sont `NBR_APPEL_DU_SITE` puis le compteur de tours (un `if false { … }`, un
+/// attribut `#[cfg(…)]` ou un `let _ = if …` ajoutent ou changent une ligne et sont refusés) ; le corps n'appelle pas
+/// `netban_prechauffer(` en direct ; le fichier ne définit `netban_prechauffer_au_demarrage` qu'une fois (pas
+/// d'homonyme local).
 fn nbr_site_appelle_le_prechauffage(src: &str) -> Result<(), String> {
-    let debut = src.find("fn spawn_netban_maintenance(").ok_or("site de démarrage absent")?;
+    let debut = src.find("fn netban_maintenance_du_store(").ok_or("corps du fil de maintenance absent")?;
     let corps = &src[debut..];
-    let corps = &corps[..corps.find("\n}\n").ok_or("fin du site absente")?];
-    let fil = &corps[corps.find("std::thread::spawn(move || {").ok_or("fil de maintenance absent")?..];
+    let corps = &corps[..corps.find("\n}\n").ok_or("fin du corps absente")?];
+    let fil = &corps[corps.find("\n) {\n").ok_or("signature du corps absente")? + 1..];
     let avant_boucle = &fil[..fil.find("loop {").ok_or("boucle des ticks absente")?];
     let instructions: Vec<&str> =
         avant_boucle.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
-    if instructions != [NBR_APPEL_DU_SITE] {
+    if instructions != [NBR_APPEL_DU_SITE, "let mut joues: u64 = 0;"] {
         return Err(format!("avant la boucle, attendu le seul appel du préchauffage, lu : {instructions:#?}"));
     }
     if corps.contains("netban_prechauffer(") {
@@ -250,8 +253,9 @@ fn nbr_site_appelle_le_prechauffage(src: &str) -> Result<(), String> {
 /// (4 bis) LE SITE : le démarrage fait exactement `NETBAN_PRECHAUFFAGE_ESSAIS` = 5 chargements sur un store
 /// toujours refusé, et le verrou est LIBRE dans chacune des 4 pauses. Sans horloge ni second fil :
 /// `netban_prechauffer_au_demarrage` est jouée avec une pause qui ESSAIE le verrou (`try_lock`, sans attente ;
-/// `parking_lot::Mutex` n'est pas réentrant, un verrou gardé rend `None`). `spawn_netban_maintenance`
-/// l'appelle (lu dans son texte, contre-épreuve `if false` refusée par le même lecteur).
+/// `parking_lot::Mutex` n'est pas réentrant, un verrou gardé rend `None`). Le corps du fil
+/// (`netban_maintenance_du_store`) l'appelle (lu dans son texte, contre-épreuve `if false` refusée par le même
+/// lecteur).
 /// Ne tient pas : l'attente d'1 s du site n'est pas jouée (elle est lue) ; la lecture est TEXTUELLE — une
 /// macro qui réécrirait l'appel, ou un fil qui ne serait jamais lancé, ne se voient pas ici.
 #[test]

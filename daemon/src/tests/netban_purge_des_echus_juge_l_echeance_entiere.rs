@@ -11,19 +11,27 @@
 // CE QUI CHANGE : `auth::netban_purger_les_echus` (connexion + instant, rend l'issue) ne supprime qu'une échéance
 // ENTIÈRE échue (`typeof(net_ban.expires_ts) = 'integer'`, le prédicat des poses à la lettre) ; le tick
 // (`server::boucles_de_fond::netban_tick_de_maintenance`) lit l'issue, la dit au journal au CHANGEMENT d'état
-// (`netban_ligne_de_la_purge`), classe un refus par `sqlite_plafond::journaliser_si_erreur_du_support` au même
-// changement puis toutes les 300 s tant qu'il persiste (`netban_reclasser_le_refus` : l'aveu de la santé, tenu 900 s
-// après la dernière erreur comptée, n'expire pas sous un refus continu), puis recharge le cache comme avant.
+// (`netban_ligne_de_la_purge`), classe un refus par `sqlite_plafond::journaliser_si_erreur_du_support` (ligne
+// `[sqlite]` et compte de la santé) au même changement, puis, toutes les 300 s tant qu'il persiste
+// (`netban_reclasser_le_refus` : l'aveu de la santé, tenu 900 s après la dernière erreur comptée, n'expire pas sous
+// un refus continu), note le compte SANS ligne (`sqlite_plafond::noter_sans_ligne_si_erreur_du_support`), puis
+// recharge le cache comme avant. Le corps du fil (`netban_maintenance_du_store` : préchauffage, puis pause, verrou,
+// tick) est une fonction à pauses, horloge et tours injectés, jouée dans
+// `netban_boucle_de_maintenance_jouee_sans_borne.rs` (bornée, puis sans borne) ; le fil de production
+// (`spawn_netban_maintenance`) l'appelle avec ses délais et `now`, lu par (7).
 //
 // `IS NOT NULL` n'est plus écrit : `typeof` rend `null` sur une ligne vide, et déjà sur la base la clause était
 // sans effet (une comparaison avec NULL rend NULL, sqlite3.c:90896 de l'amalgamation vendorée). Le témoin de la
 // ligne vide rougit sous le mutant qui la compte comme échue.
 //
 // Les témoins qui touchent le cache global prennent `NETBAN_TEST_LOCK` (déclaré dans `netban.rs`). Le journal est
-// lu sur la sortie d'erreur d'un SOUS-PROCESSUS (état de la dernière purge et compte des erreurs du support : propres
-// au processus). Aucun témoin ne lit l'horloge : l'instant est injecté.
+// lu sur la sortie d'erreur d'un SOUS-PROCESSUS lancé sur le seul témoin visé (`--exact`) : l'état de la dernière
+// purge (`static` du tick) et le compte des erreurs du support sont propres au processus, chaque enfant part donc
+// d'un état neuf quel que soit l'ordre ou le parallélisme de la suite, et le parent n'y touche pas. Aucun témoin ne
+// passe l'horloge au tick : l'instant est injecté ; l'horloge murale n'est lue que pour situer l'instant que le compte
+// des erreurs du support note (le sien).
 //
-// NE TIENT PAS : l'attente de 15 s de la boucle n'est pas jouée (son texte est lu) ; les refus sont FABRIQUÉS (une
+// NE TIENT PAS : l'attente de 15 s de la boucle et `now` ne sont pas joués (leur texte est lu) ; les refus sont FABRIQUÉS (une
 // fonction substituée, appelée par un déclencheur `BEFORE DELETE` posé sur UNE ligne, rend le code voulu : aucun
 // disque réellement en panne, aucun verrou réel).
 
@@ -36,14 +44,14 @@ mod netban_purge_des_echus {
     use std::sync::Arc;
 
     /// L'instant injecté de la purge.
-    const NPE_T: i64 = 1_900_000_000;
+    pub(super) const NPE_T: i64 = 1_900_000_000;
     /// Le prédicat de type, écrit ICI (jamais tiré de la production).
     const NPE_PREDICAT: &str = "typeof(net_ban.expires_ts) = 'integer'";
     /// Le message de l'erreur fabriquée.
     const NPE_MESSAGE: &str = "npe refus fabrique";
 
     /// Pose une ligne dont l'échéance est une EXPRESSION SQL : le type stocké est celui que décide SQLite (affinité).
-    fn npe_poser(c: &Connection, ip: &str, echeance_sql: &str) {
+    pub(super) fn npe_poser(c: &Connection, ip: &str, echeance_sql: &str) {
         c.execute(
             &format!(
                 "INSERT INTO net_ban(ip, reason, created_ts, expires_ts, created_by, env_id) \
@@ -54,7 +62,7 @@ mod netban_purge_des_echus {
         .expect("fixture : ligne posée");
     }
 
-    fn npe_restantes(c: &Connection) -> BTreeSet<String> {
+    pub(super) fn npe_restantes(c: &Connection) -> BTreeSet<String> {
         let mut s = c.prepare("SELECT ip FROM net_ban").unwrap();
         let v = s.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<BTreeSet<_>, _>>().unwrap();
         v
@@ -78,7 +86,7 @@ mod netban_purge_des_echus {
     /// au code courant de `code`, SANS message — rusqlite poserait le message par `sqlite3_result_error`, qui ramène le
     /// code de la fonction à `SQLITE_ERROR` (mesuré : code étendu 1) ; sans message, le moteur prend le texte de son
     /// code. Rend la poignée du code, pour le changer entre deux ticks ; `DROP TRIGGER npe_refus` rétablit.
-    fn npe_refuser_la_purge_de(c: &Connection, ip: &str, code: i32) -> Arc<AtomicI32> {
+    pub(super) fn npe_refuser_la_purge_de(c: &Connection, ip: &str, code: i32) -> Arc<AtomicI32> {
         let code = Arc::new(AtomicI32::new(code));
         let lu = code.clone();
         c.create_scalar_function("npe_lever", 0, FunctionFlags::SQLITE_UTF8, move |_ctx| -> rusqlite::Result<i64> {
@@ -285,60 +293,66 @@ mod netban_purge_des_echus {
         assert_eq!(rendu, attendu);
     }
 
-    /// Le bloc ENTIER de la boucle des ticks dans `spawn_netban_maintenance` : le sommeil de 15 s, la prise du verrou,
-    /// l'appel du tick — rien d'autre. Le fichier ne définit `netban_tick_de_maintenance` qu'une fois.
-    fn npe_boucle_appelle_le_tick(src: &str) -> Result<(), String> {
+    /// Le corps ENTIER de `spawn_netban_maintenance` : un fil qui joue `netban_maintenance_du_store` avec la pause
+    /// d'1 s du préchauffage, la pause de 15 s avant chaque tick, l'horloge `now` et aucune borne de tours — rien
+    /// d'autre. Le fichier ne définit le corps du fil et le tick qu'une fois.
+    fn npe_fil_joue_le_corps(src: &str) -> Result<(), String> {
         let debut = src.find("fn spawn_netban_maintenance(").ok_or("site absent")?;
         let corps = &src[debut..];
         let corps = &corps[..corps.find("\n}\n").ok_or("fin du site absente")?];
-        let boucle = &corps[corps.find("loop {").ok_or("boucle absente")?..];
-        let instructions: Vec<&str> = boucle
-            .lines()
-            .skip(1)
-            .map(str::trim)
-            .take_while(|l| *l != "}")
-            .filter(|l| !l.is_empty() && !l.starts_with("//"))
-            .collect();
+        let instructions: Vec<&str> =
+            corps.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
         let attendu = [
-            "std::thread::sleep(Duration::from_secs(15));",
-            "let c = db.lock();",
-            "netban_tick_de_maintenance(&c, now());",
+            "std::thread::spawn(move || {",
+            "netban_maintenance_du_store(",
+            "&db,",
+            "|| std::thread::sleep(Duration::from_secs(1)),",
+            "|| std::thread::sleep(Duration::from_secs(15)),",
+            "now,",
+            "None,",
+            ");",
+            "});",
         ];
         if instructions != attendu {
-            return Err(format!("bloc de la boucle lu : {instructions:#?}"));
+            return Err(format!("corps du site lu : {instructions:#?}"));
         }
-        if src.matches("fn netban_tick_de_maintenance(").count() != 1 {
-            return Err("une seule définition du tick".into());
+        if src.matches("fn netban_maintenance_du_store(").count() != 1 || src.matches("fn netban_tick_de_maintenance(").count() != 1 {
+            return Err("une seule définition du corps du fil et du tick".into());
         }
         Ok(())
     }
 
-    /// (7) LA BOUCLE APPELLE LE TICK (texte lu, comme le préchauffage voisin) ; contre-épreuves `if false { … }` et
-    /// retour de l'ancienne purge refusées par le même lecteur. Mutant rouge : la boucle n'appelle plus le tick.
+    /// (7) LE FIL DE PRODUCTION JOUE LE CORPS (texte lu) avec les délais et l'horloge de production et sans borne de
+    /// tours ; le corps lui-même est joué dans `netban_boucle_de_maintenance_jouee_sans_borne.rs`. Contre-épreuves
+    /// refusées par le même lecteur : appel mort `if false { … }`, pause changée, horloge changée, borne de tours
+    /// posée. Mutants rouges : pause de 15 s changée, horloge de production changée.
     #[test]
-    fn netban_boucle_de_maintenance_appelle_le_tick() {
+    fn netban_fil_de_maintenance_joue_le_corps() {
         let src = include_str!("../server/boucles_de_fond.rs");
-        assert_eq!(npe_boucle_appelle_le_tick(src), Ok(()));
-        let appel = "netban_tick_de_maintenance(&c, now());";
-        let mort = src.replacen(appel, &format!("if false {{ {appel} }}"), 1);
-        assert_ne!(mort, src, "contrôle : la contre-épreuve a réécrit l'appel");
-        assert!(npe_boucle_appelle_le_tick(&mort).is_err(), "un appel mort est refusé");
-        let ancien = src.replacen(
-            appel,
-            "let _ = c.execute(\"DELETE FROM net_ban WHERE expires_ts IS NOT NULL AND expires_ts <= ?1\", params![now()]);\n            netban_reload(&c);",
-            1,
-        );
-        assert!(npe_boucle_appelle_le_tick(&ancien).is_err(), "l'ancienne purge à la place du tick est refusée");
+        assert_eq!(npe_fil_joue_le_corps(src), Ok(()));
+        let contre_epreuves: [(&str, &str); 4] = [
+            ("netban_maintenance_du_store(\n", "if false { netban_maintenance_du_store(\n"),
+            ("Duration::from_secs(15)),", "Duration::from_secs(5)),"),
+            ("            now,\n", "            || 0,\n"),
+            ("            None,\n", "            Some(1),\n"),
+        ];
+        for (ancien, neuf) in contre_epreuves {
+            let defait = src.replacen(ancien, neuf, 1);
+            assert_ne!(defait, src, "contrôle : la contre-épreuve « {neuf} » a réécrit le site");
+            assert!(npe_fil_joue_le_corps(&defait).is_err(), "contre-épreuve « {neuf} » refusée");
+        }
     }
 
     /// (8) LE JOURNAL ET LE CLASSEMENT, CAPTURÉS sur la sortie d'erreur d'un ENFANT (processus neuf : état de la
     /// dernière purge au départ, compte des erreurs du support propre). Un PREMIER tick réussi (instant où rien n'est
     /// échu, aucun refus posé) : rien ne s'écrit, l'état de départ est `Faite`. Puis deux ticks refusés `SQLITE_BUSY`
     /// (hors support), trois ticks refusés `SQLITE_IOERR_WRITE` (support) à `NPE_T`, au rappel moins une seconde et
-    /// au rappel, deux ticks réussis : une ligne `[netban]` par changement, la ligne `[sqlite]` et un compte de la
-    /// santé au changement puis au rappel seulement. Chaque ligne est comparée ENTIÈRE. Mutants rouges : départ
-    /// `Refusee` (une ligne « rétablie » avant tout refus), issue jetée au tick, borne retirée, classement retiré,
-    /// classement à chaque tick refusé, classement au seul changement (rappel retiré).
+    /// au rappel, deux ticks réussis : une ligne `[netban]` par changement, la ligne `[sqlite]` au changement seul, un
+    /// compte de la santé au changement puis au rappel seulement. Chaque ligne est comparée ENTIÈRE. INVERSÉ par
+    /// rapport à l'état d'avant, où une ligne `[sqlite]` suivait aussi le marqueur `support-2` (le rappel) : le rappel
+    /// note désormais le compte sans ligne. Mutants rouges : départ `Refusee` (une ligne « rétablie » avant tout
+    /// refus), issue jetée au tick, borne retirée, classement retiré, classement à chaque tick refusé, classement au
+    /// seul changement (rappel retiré), ligne remise au rappel.
     #[test]
     fn netban_purge_refusee_dite_au_journal_au_changement() {
         const ENFANT: &str = "NETBAN_PURGE_DES_ECHUS_ENFANT";
@@ -415,7 +429,6 @@ mod netban_purge_des_echus {
             "[sqlite] erreur du support de la base : disk I/O error [SQLITE_IOERR_WRITE, code étendu 778]",
             "NPE-MARQUE support-1",
             "NPE-MARQUE support-2",
-            "[sqlite] erreur du support de la base : disk I/O error [SQLITE_IOERR_WRITE, code étendu 778]",
             "NPE-MARQUE support-3",
             "[netban] purge des bans échus rétablie",
             "NPE-MARQUE retablie-1",

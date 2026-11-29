@@ -507,19 +507,45 @@ pub(crate) fn netban_prechauffer_au_demarrage(db: &Mutex<Connection>, pause: imp
 /// sa ligne (`P10.7-f`). Un préchauffage raté est REPRIS (`netban_prechauffer`, `P10.20-b`) : borné, dit au
 /// journal ; seul l'épuisement des essais laisse le cache non initialisé (fail-open) jusqu'au premier tick.
 ///
-/// Le préchauffage du démarrage passe par `netban_prechauffer_au_demarrage`, que son témoin (`P10.20-b`) joue
-/// sans horloge, pause observée ; le même témoin lit que ce site l'appelle, seule instruction avant la boucle.
-/// Chaque tick passe par `netban_tick_de_maintenance` (`P11.25-a`) : purge, issue dite, puis rechargement.
+/// Le fil joue `netban_maintenance_du_store` avec les pauses et l'horloge de production (1 s entre deux essais du
+/// préchauffage, 15 s avant chaque tick, `now()`), sans borne de tours.
 fn spawn_netban_maintenance(db: Arc<Mutex<Connection>>) {
     std::thread::spawn(move || {
-        // warm-up : bans persistés effectifs dès le bind
-        let _ = netban_prechauffer_au_demarrage(&db, || std::thread::sleep(Duration::from_secs(1)));
-        loop {
-            std::thread::sleep(Duration::from_secs(15));
-            let c = db.lock();
-            netban_tick_de_maintenance(&c, now());
-        }
+        netban_maintenance_du_store(
+            &db,
+            || std::thread::sleep(Duration::from_secs(1)),
+            || std::thread::sleep(Duration::from_secs(15)),
+            now,
+            None,
+        );
     });
+}
+
+/// `P11.25-a` — LE CORPS DU FIL DE MAINTENANCE, pauses, horloge et nombre de tours INJECTÉS (l'idiome de
+/// `netban_prechauffer`) : préchauffage du démarrage (`netban_prechauffer_au_demarrage`, `P10.20-b`,
+/// `pause_du_prechauffage` entre deux essais), puis, à chaque tour, `pause_entre_les_ticks` verrou LIBRE, prise du
+/// verrou, `horloge()` lue sous le verrou et tick (`netban_tick_de_maintenance` : purge, issue dite, rechargement),
+/// verrou relâché à la fin du tour. `tours` : `None` en production (la boucle ne rend jamais la main), `Some(n)` pour
+/// un témoin, qui joue exactement `n` tours.
+pub(crate) fn netban_maintenance_du_store(
+    db: &Mutex<Connection>,
+    pause_du_prechauffage: impl FnMut(),
+    mut pause_entre_les_ticks: impl FnMut(),
+    mut horloge: impl FnMut() -> i64,
+    tours: Option<u64>,
+) {
+    // warm-up : bans persistés effectifs dès le bind
+    let _ = netban_prechauffer_au_demarrage(db, pause_du_prechauffage);
+    let mut joues: u64 = 0;
+    loop {
+        if matches!(tours, Some(n) if joues >= n) {
+            return;
+        }
+        pause_entre_les_ticks();
+        let c = db.lock();
+        netban_tick_de_maintenance(&c, horloge());
+        joues += 1;
+    }
 }
 
 /// `P11.25-a` — UN TICK DE MAINTENANCE du store `net_ban`, verrou de la base tenu par l'appelant : purge des bans
@@ -558,10 +584,12 @@ static NETBAN_DERNIERE_PURGE: std::sync::Mutex<SuiviDeLaPurgeDesBans> =
 /// L'INTERVALLE DE RAPPEL du classement d'un refus qui PERSISTE : le tiers de la fenêtre d'aveu de la santé
 /// (`metrics::FENETRE_D_AVEU_DES_ERREURS_DU_SUPPORT_S`, 900 s), soit 300 s. Un refus classé au seul changement d'état
 /// laissait l'aveu expirer au bout de 900 s alors que la purge échouait encore toutes les 15 s. Le rappel le tient
-/// allumé (et « dernière il y a Ns » reste sous 300 s) pour une ligne `[sqlite]` par rappel, pas une par tick.
+/// allumé (et « dernière il y a Ns » reste sous 300 s) en notant le compte, sans ligne `[sqlite]` : celle-ci n'est
+/// écrite qu'au changement d'état.
 pub(crate) const NETBAN_RAPPEL_DU_CLASSEMENT_S: i64 = crate::metrics::FENETRE_D_AVEU_DES_ERREURS_DU_SUPPORT_S / 3;
 
-/// PURE : le refus de ce tick est-il classé (`journaliser_si_erreur_du_support`) ? Oui quand l'état vient de changer,
+/// PURE : le refus de ce tick est-il classé (compte de la santé noté ; ligne `[sqlite]` au seul changement d'état,
+/// `netban_dire_l_issue_de_la_purge`) ? Oui quand l'état vient de changer,
 /// ou quand le dernier classement date d'au moins `NETBAN_RAPPEL_DU_CLASSEMENT_S` ; une horloge revenue en arrière
 /// (`now_ts` antérieur au dernier classement) reclasse aussi, plutôt que de taire le refus jusqu'à la rattraper.
 /// L'instant du classement est posé quand la réponse est oui.
@@ -595,10 +623,11 @@ pub(crate) fn netban_ligne_de_la_purge(dernier: &mut EtatDeLaPurgeDesBans, issue
     })
 }
 
-/// Écrit la ligne de `netban_ligne_de_la_purge` quand l'état change et, pour un refus, le classe par
-/// `sqlite_plafond::journaliser_si_erreur_du_support` (ligne `[sqlite]` et compte de la santé si l'erreur accuse le
-/// support de la base) au même changement d'état, puis au rappel (`netban_reclasser_le_refus`) tant qu'il persiste :
-/// le journal ne reçoit pas une ligne toutes les 15 s, et l'aveu de la santé n'expire pas sous un refus continu.
+/// Écrit la ligne de `netban_ligne_de_la_purge` quand l'état change et, pour un refus, le classe : au changement
+/// d'état (premier refus, code étendu neuf) par `sqlite_plafond::journaliser_si_erreur_du_support` (ligne `[sqlite]`
+/// et compte de la santé si l'erreur accuse le support de la base) ; au rappel (`netban_reclasser_le_refus`, horloge
+/// revenue en arrière comprise) tant qu'il persiste, par `sqlite_plafond::noter_sans_ligne_si_erreur_du_support` (le
+/// compte seul) : le journal ne dit que les changements, et l'aveu de la santé n'expire pas sous un refus continu.
 fn netban_dire_l_issue_de_la_purge(issue: &rusqlite::Result<usize>, now_ts: i64) {
     let mut suivi = NETBAN_DERNIERE_PURGE.lock().unwrap_or_else(|e| e.into_inner());
     let ligne = netban_ligne_de_la_purge(&mut suivi.etat, issue);
@@ -607,7 +636,11 @@ fn netban_dire_l_issue_de_la_purge(issue: &rusqlite::Result<usize>, now_ts: i64)
     }
     if let Err(e) = issue {
         if netban_reclasser_le_refus(&mut suivi.classe_ts, ligne.is_some(), now_ts) {
-            crate::sqlite_plafond::journaliser_si_erreur_du_support(e);
+            if ligne.is_some() {
+                crate::sqlite_plafond::journaliser_si_erreur_du_support(e);
+            } else {
+                crate::sqlite_plafond::noter_sans_ligne_si_erreur_du_support(e);
+            }
         }
     }
 }

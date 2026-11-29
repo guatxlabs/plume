@@ -453,11 +453,21 @@ fn est_erreur_du_support(e: &rusqlite::Error) -> bool {
 /// le composant `store` de la santé (`metrics::etat_de_surface_erreurs_du_support`). Avant, seule cette ligne le
 /// disait : le composant restait vert pendant que le journal répétait la même corruption à chaque lecture.
 pub(crate) fn journaliser_si_erreur_du_support(e: &rusqlite::Error) {
+    noter_sans_ligne_si_erreur_du_support(e);
+    if est_erreur_du_support(e) {
+        eprintln!("[sqlite] erreur du support de la base : {}", decrire_l_erreur(e));
+    }
+}
+
+/// LE COMPTE SEUL, SANS LA LIGNE : même condition, même code étendu, même horloge que
+/// `journaliser_si_erreur_du_support` (qui l'appelle avant d'écrire). Pour un site qui a déjà dit l'erreur au
+/// journal et ne doit que tenir l'aveu de la santé allumé tant qu'elle persiste (rappel de la purge des bans échus,
+/// `server::boucles_de_fond::netban_dire_l_issue_de_la_purge`).
+pub(crate) fn noter_sans_ligne_si_erreur_du_support(e: &rusqlite::Error) {
     if est_erreur_du_support(e) {
         if let rusqlite::Error::SqliteFailure(f, _) = e {
             ERREURS_DU_SUPPORT.noter(f.extended_code, maintenant_unix());
         }
-        eprintln!("[sqlite] erreur du support de la base : {}", decrire_l_erreur(e));
     }
 }
 
@@ -516,7 +526,8 @@ impl CompteDesErreursDuSupport {
     }
 }
 
-/// LE compte du processus, écrit par le seul `journaliser_si_erreur_du_support`.
+/// LE compte du processus, écrit par le seul `noter_sans_ligne_si_erreur_du_support` (que
+/// `journaliser_si_erreur_du_support` appelle).
 pub(crate) static ERREURS_DU_SUPPORT: CompteDesErreursDuSupport = CompteDesErreursDuSupport::neuf();
 
 impl ErreursDuSupport {

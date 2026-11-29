@@ -145,7 +145,8 @@ use guatx_core::cim::CIM_CORE_FIELDS;
 /// `P10.32-g` : le battement de santé de crowdsec.sh porte ce que le moteur LIT (compteurs d'acquisition,
 /// leurs différences, le verdict de lecture) — 15 couples (327), écrits en clés littérales de `hfields`.
 /// Puis trois de plus : `acq_unparsed_sources` (source qui lit sans rien analyser) et `acq_agent_pods` /
-/// `acq_agent_pods_read` (pods de l'agent kube existants et lus), écrits en clés littérales d'objets `hfields_*`
+/// `acq_agent_pods_read` (pods existants et lus de la ressource kube qui porte l'acquisition : l'agent, ou la
+/// LAPI en repli), écrits en clés littérales d'objets `hfields_*`
 /// ajoutés en fin de `hfields` seulement quand ils ont lieu d'être.
 ///
 /// La citation est un SUFFIXE de chemin qui doit désigner UN SEUL fichier de la

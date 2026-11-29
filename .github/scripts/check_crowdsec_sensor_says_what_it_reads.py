@@ -52,12 +52,46 @@ répertoire temporaire. Les scénarios, chacun en un ou deux passages qui partag
                        réfute pas ;
   · toutes les sources analysent — battement (champs dans leur ordre, message, sévérité) IDENTIQUE à celui
                        du capteur d'avant ce changement, relevé sur lui, sous chaque awk ;
-  · mode k3s         — faux `kubectl`, ni `PLUME_CSCLI` ni `cscli` local : compteurs lus par `exec` dans
-                       `ds/crowdsec-agent` (journal du faux kubectl), `acq_agent_pods` et `acq_agent_pods_read`
-                       en fin d'objet : 3 pods (dit « 1 lu sur 3 »), 1 pod (rien dit), nombre illisible ou mal
-                       formé (-1, dit), Deployment à 2 réplicas (`status.replicas`), lecture ratée (0 lu, dit
-                       même sur 1 pod), compteurs LUS mais zéro source (`aucune_source`, 1 pod lu sur 1, rien dit des
-                       pods : le bord `acq_sources = 0`) ; kubectl présent AVEC un cscli local : aucun champ de pods ;
+  · mode k3s, liste des pods illisible — faux `kubectl`, ni `PLUME_CSCLI` ni `cscli` local, pas de liste de
+                       pods : compteurs lus par `exec` dans `ds/crowdsec-agent` (journal du faux kubectl),
+                       `acq_agent_pods` et `acq_agent_pods_read` en fin d'objet : 3 pods (dit « 1 lu sur 3 », liste
+                       illisible, sévérité 1), 1 pod (rien dit, sévérité 0), nombre illisible ou mal formé (-1, dit),
+                       Deployment à 2 réplicas (`status.replicas`), lecture ratée (0 lu, dit même sur 1 pod), compteurs
+                       LUS mais zéro source (`aucune_source`, 1 pod lu sur 1, rien dit des pods : le bord
+                       `acq_sources = 0`) ; kubectl présent AVEC un cscli local : aucun champ de pods ;
+  · mode k3s, chaque pod lu — liste des pods servie : trois pods dont un seul lit au second passage (compteurs
+                       agrégés par source sur les trois, source qui lit dans un pod non figée, source muette dans le
+                       seul pod qui la porte figée, UNE exécution `cscli metrics -o json` par pod et par passage, état
+                       tenu par pod) ; source muette dans tous les pods (refus, comme avant) ; un pod en échec (les
+                       autres lus et comptés, échec dit au message, sévérité 1, aveu `acquisition/pods`, et au passage
+                       où il revient ses lignes d'avant ne comptent pas dans l'intervalle) ; tous en échec (`illisible`) ;
+                       vingt pods (seize lus, seize exécutions, quatre dits non lus) ; statut qui annonce plus de pods
+                       que la liste (le reste non lu) ; pod terminé (`Succeeded` et `Failed`) ni compté ni exécuté ;
+                       au premier passage, le détail par source dit -1, jamais une somme de -1 ; UN pod lu par la liste :
+                       battement identique à l'octet à celui du capteur d'avant (`K1_CHAMPS`, relevé en jouant ce
+                       capteur-là dans ce banc), état sous sa clé d'avant. Puis : seul le DERNIER pod lit (différences
+                       SOMMÉES sur les pods) ; un autre pod que le premier redémarre (`acq_counters_reset` vrai) ; un pod
+                       lu par la liste dont tout part en liste blanche (répartition tirée de SA sortie, cause mandataire) ;
+                       répartition sur trois pods (sommée par nœud, état `<pod> <nœud>`, entrées du pod en échec gardées,
+                       celles d'un pod disparu oubliées, acquisition comprise) ; statut illisible et trois pods listés
+                       (trois) ; sortie d'un pod en texte, en deux objets ou en tableau JSON (ce pod en échec, pas
+                       l'acquisition) ; noms de pods rendus dans le désordre par l'API, autrement à chaque passage (les
+                       seize mêmes lus, les premiers par nom, différence exacte) ; compteur
+                       non numérique (aucun pod retenu, sorties « lues mais illisibles ») ; sélecteur à
+                       `matchExpressions`, valeur d'étiquette ou nom de pod hors forme (liste illisible, un pod lu par la
+                       ressource, aucun `exec pod/`) ; l'aveu nomme les chemins kube (LAPI et agent) ;
+  · repli sur la LAPI — aucune ressource d'agent : les pods du Deployment de la LAPI lus un par un et dits sous les
+                       mêmes champs (deux lus ; un en échec, dit) ; liste illisible : un pod lu par le Deployment, dit,
+                       jamais « complet » ;
+  · hôte k3s         — faux `k3s` seul (pas de `kubectl`) : repli sur la LAPI (chaque pod lu par `k3s kubectl`, dit,
+                       un pod en échec avoué sous le chemin kube) et pods de l'agent (lus par `k3s`, échec avoué) ;
+  · commande réglée  — premier mot de `PLUME_CSCLI` porteur d'un chemin (répertoire inventé du bac) : l'aveu ne dit que
+                       le nom de fichier, assaini (`?` s'il porte un caractère hors nom), le répertoire n'est jamais
+                       émis ; `cscli` natif : l'aveu dit « cscli local » ;
+  · mode Docker      — `PLUME_CSCLI="docker exec crowdsec cscli"` contre un faux `docker` : battement identique à celui
+                       d'un `cscli` local (compteurs du conteneur, aucun champ de pods) ; conteneur arrêté : refus
+                       `illisible`, « INJOIGNABLE », sévérité 3, aveu qui nomme la commande (`commande PLUME_CSCLI
+                       (docker)`) ;
   · liste blanche    — lignes lues, aucune analysée mais toutes en liste blanche : jamais
                        `aucune_analyse`, et depuis `P10.32-k` jamais `lit` non plus — c'est
                        `tout_en_liste_blanche`, un refus (cause `forme_inconnue`), sur deux passages ;
@@ -117,10 +151,11 @@ bouchon qui ne répond pas ferait passer tout capteur pour aveugle.
 
 CE QU'ELLE NE TIENT PAS
 -----------------------
-· Le mode k3s n'est joué que contre un faux `kubectl` qui rend la forme attendue ; aucun cluster réel,
-  et le pod que `kubectl exec ds/…` choisit n'est ni connu ni nommé : UN seul pod est lu, c'est dit au
-  battement, pas corrigé. Le mode Docker (`PLUME_CSCLI=docker exec …`) n'est pas joué au-delà du choix
-  `PLUME_CSCLI`. Ce n'est donc pas une preuve « dans les trois modes ».
+· Les modes k3s et Docker ne sont joués que contre un faux `kubectl`, un faux `k3s` et un faux `docker` qui rendent la forme
+  attendue ; aucun cluster, aucun conteneur réel. La forme `-o json` d'une ressource et d'une liste de pods est
+  celle de l'API Kubernetes, réduite aux champs lus ; `cscli metrics -o json` est supposé porter l'acquisition et
+  les listes blanches comme `metrics show` (sections du même nom), ce qu'aucun `cscli` réel ne prouve ici.
+· Aucun délai d'exécution n'est éprouvé : le capteur n'en pose aucun.
 · « Sous chaque awk » : la sélection des sources qui lisent sans analyser passe par `jq`, pas par `awk` ; la
   boucle sur les awk ne mord donc que sur le reste du capteur. Le VPS d'exécution n'a que mawk.
 
@@ -130,7 +165,21 @@ MUTANTS DU CAPTEUR VUS ROUGES (chacun posé puis retiré) : champ `acq_unparsed_
 forcée à 1 (sans `-lt 1`) ; réserve retirée du message ; `CS_AGENT_PAR_KUBE` remplacé par `AGENT_REF` non vide ;
 requête `status.replicas` pour un DaemonSet ; validation du nombre de pods retirée ; `-gt` changé en `-ge` ;
 `acq_agent_pods_read` toujours 1 ; `acq_n -ge 0` changé en `-gt 0` (pod lu, zéro source) ; re-validation du
-morceau `_un` retirée ; re-validation du morceau `_fz` retirée.
+morceau `_un` retirée ; re-validation du morceau `_fz` retirée. Lecture par pod : un seul pod lu (borne à 1) ; pod
+en échec ni compté ni avoué ; pod en échec qui interrompt la lecture des suivants ; repli qui se dit complet
+(`acq_agent_pods_read` = `acq_agent_pods`) ; repli muet (pas de lecture des pods de la LAPI) ; Docker en échec rendu
+calme (`hub list` en échec remplacé par `{}`) ; échec avoué sans le nom de la commande ; entrées d'état des pods en
+échec perdues ; somme par source retirée ; plancher de sévérité retiré ; clé composée pour un pod unique ; pods
+terminés comptés ; statut de la ressource ignoré. Puis : différence du premier pod seule (pas de somme) ; remise à
+zéro du premier pod seule ; répartition par liste blanche lue hors de la sortie des pods ; clé d'état des listes
+blanches sans le pod ; nœuds non regroupés ; entrées de listes blanches du pod en échec perdues ; entrées de tous les
+pods gardées (acquisition, et listes blanches) ; sortie de pod non validée ; validation qui prend le premier de deux
+objets ; nombre de pods sans le plus grand de la liste et du statut ; sorties illisibles dites lues ; message sans
+« lues mais illisibles » ; `matchExpressions` ignoré ; validation du sélecteur retirée ; validation du nom de pod
+retirée ; chemin kube de la LAPI et de l'agent non nommés dans l'aveu. Puis : outil kube du repli vidé sur un hôte
+k3s ; filtre des pods `Succeeded` retiré ; garde de la somme des différences au premier passage retirée ; type objet de
+la sortie d'un pod non vérifié ; assainissement du premier mot retiré ; réduction au nom de fichier retirée ; libellé
+« cscli local » vidé ; tri des noms de pods retiré.
 · La forme réelle de `cscli metrics` est celle de l'échantillon relevé (v1.8) ; une forme future
   différente rend `illisible`, ce qui est un refus, jamais un vert.
 · Elle ne juge pas la règle du démon qui consommerait `acq_verdict` : aucune n'est livrée ; l'alerte
@@ -164,12 +213,16 @@ OUTILS = ["sh", "jq", "date", "mktemp", "cat", "grep", "dirname", "basename", "c
 # lirait une réponse réelle qui ne porte pas l'acquisition, et rougirait.
 FAUX_CSCLI = r"""#!/bin/sh
 d="$FAKE_CS_DIR"
+# `FAKE_CS_POD` : le pod dans lequel le faux kubectl a relayé l'exécution ; ses compteurs propres
+# (`metrics_pod_<pod>`) remplacent alors l'échantillon commun.
+m="$d/metrics"
+[ -n "${FAKE_CS_POD:-}" ] && [ -f "$d/metrics_pod_$FAKE_CS_POD" ] && m="$d/metrics_pod_$FAKE_CS_POD"
 case "$*" in
   "alerts list --limit 0 -o json") printf '[]' ;;
-  "hub list -o json") printf '{"scenarios":[{"name":"a"},{"name":"b"}]}' ;;
-  "metrics show acquisition -o json") [ -f "$d/sans_show" ] && exit 1; [ -f "$d/metrics_ko" ] && exit 1; cat "$d/metrics" ;;
+  "hub list -o json") [ -f "$d/hub_ko" ] && exit 1; printf '{"scenarios":[{"name":"a"},{"name":"b"}]}' ;;
+  "metrics show acquisition -o json") [ -f "$d/sans_show" ] && exit 1; [ -f "$d/metrics_ko" ] && exit 1; cat "$m" ;;
   "metrics show whitelists -o json") [ -f "$d/wl_ko" ] && exit 1; if [ -f "$d/wl" ]; then cat "$d/wl"; else printf '{"whitelists":{}}'; fi ;;
-  "metrics -o json") [ -f "$d/metrics_ko" ] && exit 1; if [ -f "$d/metrics_tout" ]; then cat "$d/metrics_tout"; else cat "$d/metrics"; fi ;;
+  "metrics -o json") [ -f "$d/metrics_ko" ] && exit 1; if [ -f "$d/metrics_tout" ]; then cat "$d/metrics_tout"; else cat "$m"; fi ;;
   "metrics show "*" -o json") printf '{"parsers":{}}' ;;
   metrics*) printf 'Acquisition Metrics:\n+--------+-------+\n| Source | Lines |\n+--------+-------+\n' ;;
   *) exit 1 ;;
@@ -178,25 +231,97 @@ esac
 
 # Faux `kubectl` du mode k3s : il ne répond qu'aux commandes EXACTES que le capteur doit poser, journalise chacune
 # (`kubectl.log`), et relaie `exec … -- cscli …` au faux `cscli`. Le nombre de pods n'est rendu qu'à la requête
-# jsonpath de la ressource résolue (`currentNumberScheduled` d'un DaemonSet, `replicas` d'un Deployment) ; sans
-# fichier `pods`, la requête échoue.
+# jsonpath de la ressource résolue (`currentNumberScheduled` d'un DaemonSet, `replicas` d'un Deployment), ou dans le
+# `status` de sa forme `-o json`, qui porte aussi le sélecteur `matchLabels` ; sans fichier `pods`, la requête jsonpath
+# échoue et la forme JSON n'a pas de `status`. La liste des pods (`get pods -l <sélecteur exact> -o json`) n'existe que
+# si le fichier `pods_liste` est posé (une ligne « nom phase » par pod) ; `exec pod/<nom>` relaie au faux `cscli` avec
+# `FAKE_CS_POD=<nom>`, et échoue si `ko_pod_<nom>` est posé. `sans_agent` : ni DaemonSet ni Deployment d'agent (repli
+# sur la LAPI, dont le Deployment répond aux mêmes requêtes, sous le sélecteur de la LAPI). Les requêtes jsonpath sont
+# `match_expr` ajoute au sélecteur du DaemonSet un `matchExpressions` ; `sel_hostile` lui donne une valeur d'étiquette
+# hors de la forme Kubernetes (une espace), et la liste est alors servie aussi sous ce sélecteur-là : un capteur qui
+# l'accepterait lirait les pods. Les requêtes jsonpath sont
+# celles du capteur d'avant la lecture par pod : elles restent servies pour que ce banc puisse jouer ce capteur-là, et
+# que le battement d'un pod unique (`K1_CHAMPS`) se compare à lui.
 FAUX_KUBECTL = r"""#!/bin/sh
 d="$FAKE_CS_DIR"
 printf '%s\n' "$*" >> "$d/kubectl.log"
+statut() {
+  [ -f "$d/pods" ] || return 0
+  v=$(cat "$d/pods"); case "$v" in ''|*[!0-9]*) v="\"$v\"" ;; esac
+  printf ',"status":{"%s":%s}' "$1" "$v"
+}
+liste() {
+  [ -f "$d/pods_liste" ] || exit 1
+  printf '{"items":['; sep=''
+  while read -r nom phase; do
+    printf '%s{"metadata":{"name":"%s"},"status":{"phase":"%s"}}' "$sep" "$nom" "${phase:-Running}"; sep=','
+  done < "$d/pods_liste"
+  printf ']}'
+}
 case "$*" in
   "-n crowdsec get deploy crowdsec-lapi") exit 0 ;;
-  "-n crowdsec get ds crowdsec-agent") [ -f "$d/agent_deploy" ] && exit 1; exit 0 ;;
-  "-n crowdsec get deploy crowdsec-agent") [ -f "$d/agent_deploy" ] && exit 0; exit 1 ;;
+  "-n crowdsec get ds crowdsec-agent") [ -f "$d/sans_agent" ] && exit 1; [ -f "$d/agent_deploy" ] && exit 1; exit 0 ;;
+  "-n crowdsec get deploy crowdsec-agent") [ -f "$d/sans_agent" ] && exit 1; [ -f "$d/agent_deploy" ] && exit 0; exit 1 ;;
   "-n crowdsec get ds/crowdsec-agent -o jsonpath={.status.currentNumberScheduled}")
     [ -f "$d/agent_deploy" ] && exit 1; [ -f "$d/pods" ] && { cat "$d/pods"; exit 0; }; exit 1 ;;
   "-n crowdsec get deploy/crowdsec-agent -o jsonpath={.status.replicas}")
     [ -f "$d/agent_deploy" ] && [ -f "$d/pods" ] && { cat "$d/pods"; exit 0; }; exit 1 ;;
+  "-n crowdsec get deploy/crowdsec-lapi -o jsonpath={.status.replicas}")
+    [ -f "$d/sans_agent" ] && [ -f "$d/pods" ] && { cat "$d/pods"; exit 0; }; exit 1 ;;
+  "-n crowdsec get ds/crowdsec-agent -o json")
+    [ -f "$d/agent_deploy" ] && exit 1
+    if [ -f "$d/match_expr" ]; then
+      printf '{"spec":{"selector":{"matchLabels":{"k8s-app":"crowdsec","type":"agent"},"matchExpressions":[{"key":"tier","operator":"In","values":["x"]}]}}%s}' "$(statut currentNumberScheduled)"
+    elif [ -f "$d/sel_hostile" ]; then
+      printf '{"spec":{"selector":{"matchLabels":{"k8s-app":"crowdsec","type":"agent x"}}}%s}' "$(statut currentNumberScheduled)"
+    else
+      printf '{"spec":{"selector":{"matchLabels":{"k8s-app":"crowdsec","type":"agent"}}}%s}' "$(statut currentNumberScheduled)"
+    fi ;;
+  "-n crowdsec get deploy/crowdsec-agent -o json")
+    [ -f "$d/agent_deploy" ] || exit 1
+    printf '{"spec":{"selector":{"matchLabels":{"k8s-app":"crowdsec","type":"agent"}}}%s}' "$(statut replicas)" ;;
+  "-n crowdsec get deploy/crowdsec-lapi -o json")
+    [ -f "$d/sans_agent" ] || exit 1
+    printf '{"spec":{"selector":{"matchLabels":{"k8s-app":"crowdsec","type":"lapi"}}}%s}' "$(statut replicas)" ;;
+  "-n crowdsec get pods -l k8s-app=crowdsec,type=agent -o json") [ -f "$d/sans_agent" ] && exit 1; liste ;;
+  "-n crowdsec get pods -l k8s-app=crowdsec,type=agent x -o json") liste ;;
+  "-n crowdsec get pods -l k8s-app=crowdsec,type=lapi -o json") [ -f "$d/sans_agent" ] || exit 1; liste ;;
   "-n crowdsec logs "*) exit 0 ;;
+  "-n crowdsec exec pod/"*" -- cscli "*)
+    p=${4#pod/}
+    [ -f "$d/ko_pod_$p" ] && { echo "error: unable to upgrade connection: container not found" >&2; exit 1; }
+    while [ "$1" != "--" ]; do shift; done; shift; shift; FAKE_CS_POD=$p exec "$FAKE_CSCLI" "$@" ;;
   "-n crowdsec exec deploy/crowdsec-lapi -- cscli "*|"-n crowdsec exec ds/crowdsec-agent -c crowdsec-agent -- cscli "*|"-n crowdsec exec deploy/crowdsec-agent -c crowdsec-agent -- cscli "*)
     while [ "$1" != "--" ]; do shift; done; shift; shift; exec "$FAKE_CSCLI" "$@" ;;
   *) exit 1 ;;
 esac
 """
+
+# Faux `docker` du mode Docker : agent et LAPI dans UN conteneur, `cscli` atteint par `PLUME_CSCLI="docker exec
+# crowdsec cscli"` (la commande configurable que le capteur admet). Il journalise chaque appel (`docker.log`), relaie
+# `exec crowdsec cscli …` au faux `cscli`, et échoue comme un conteneur arrêté si `docker_ko` est posé.
+FAUX_DOCKER = r"""#!/bin/sh
+d="$FAKE_CS_DIR"
+printf '%s\n' "$*" >> "$d/docker.log"
+[ "$1" = exec ] && [ "$2" = crowdsec ] && [ "$3" = cscli ] || exit 125
+[ -f "$d/docker_ko" ] && { echo "Error response from daemon: container is not running" >&2; exit 1; }
+shift 3; exec "$FAKE_CSCLI" "$@"
+"""
+
+# Faux `k3s` d'un hôte k3s : pas de `kubectl` dans le PATH, l'outil kube est `k3s kubectl`. Il journalise chaque appel
+# (`k3s.log`) et relaie `k3s kubectl …` au faux `kubectl` (mêmes réponses, même journal `kubectl.log`).
+FAUX_K3S = r"""#!/bin/sh
+d="$FAKE_CS_DIR"
+printf '%s\n' "$*" >> "$d/k3s.log"
+[ "$1" = kubectl ] || exit 1
+shift; exec "$FAKE_KUBECTL" "$@"
+"""
+
+# Premier mot de `PLUME_CSCLI` porteur d'un chemin : la commande vit sous un répertoire inventé du bac, sous un nom
+# de fichier propre et sous un nom qui porte un caractère hors nom (`@`). Elle relaie comme le faux `docker`.
+REP_COMMANDE = "opt-inventee/outils"
+NOM_COMMANDE_PROPRE = "cscli-conteneur"
+NOM_COMMANDE_HORS_NOM = "cs@cli"
 
 S_A = "file:/var/log/containers/web-a.log"
 S_OLD = "file:/var/log/containers/web-ancien.log"
@@ -290,6 +415,25 @@ class Bac:
         with open(os.path.join(self.kube, "kubectl"), "w") as f:
             f.write(FAUX_KUBECTL)
         os.chmod(os.path.join(self.kube, "kubectl"), stat.S_IRWXU)
+        self.docker = os.path.join(self.racine, "docker")
+        os.mkdir(self.docker)
+        with open(os.path.join(self.docker, "docker"), "w") as f:
+            f.write(FAUX_DOCKER)
+        os.chmod(os.path.join(self.docker, "docker"), stat.S_IRWXU)
+        self.k3s = os.path.join(self.racine, "k3s")
+        os.mkdir(self.k3s)
+        with open(os.path.join(self.k3s, "k3s"), "w") as f:
+            f.write(FAUX_K3S)
+        os.chmod(os.path.join(self.k3s, "k3s"), stat.S_IRWXU)
+        self.natif = os.path.join(self.racine, "natif")
+        os.mkdir(self.natif)
+        shutil.copy(self.fake, os.path.join(self.natif, "cscli"))
+        self.commande = os.path.join(self.racine, REP_COMMANDE)
+        os.makedirs(self.commande)
+        for nom in (NOM_COMMANDE_PROPRE, NOM_COMMANDE_HORS_NOM):
+            with open(os.path.join(self.commande, nom), "w") as f:
+                f.write(FAUX_DOCKER)
+            os.chmod(os.path.join(self.commande, nom), stat.S_IRWXU)
         self.capteur = capteur
         self.n = 0
 
@@ -304,12 +448,14 @@ class Bac:
         return d
 
     def passage(self, d, metrics=None, ko=False, sans_show=False, etat=None, wl=None, wl_ko=False, env_sup=None,
-                metrics_tout=None, kube=None, pods=None, agent_deploy=False, kube_et_cscli=False):
+                metrics_tout=None, kube=None, pods=None, agent_deploy=False, kube_et_cscli=False,
+                pods_liste=None, metrics_pods=None, ko_pods=(), sans_agent=False, docker=False, docker_ko=False,
+                match_expr=False, sel_hostile=False, k3s=False, natif=False, commande=None, hub_ko=False):
         cs = os.path.join(d, "cs")
-        for nom in ("metrics", "metrics_ko", "sans_show", "wl", "wl_ko", "metrics_tout", "pods", "agent_deploy"):
-            p = os.path.join(cs, nom)
-            if os.path.exists(p):
-                os.remove(p)
+        for nom in os.listdir(cs):
+            if nom in ("metrics", "metrics_ko", "sans_show", "wl", "wl_ko", "metrics_tout", "pods", "agent_deploy",
+                       "pods_liste", "sans_agent", "docker_ko", "match_expr", "sel_hostile", "hub_ko") or nom.startswith(("metrics_pod_", "ko_pod_")):
+                os.remove(os.path.join(cs, nom))
         if metrics is not None:
             with open(os.path.join(cs, "metrics"), "w") as f:
                 f.write(metrics)
@@ -330,6 +476,18 @@ class Bac:
                 f.write(pods)
         if agent_deploy:
             open(os.path.join(cs, "agent_deploy"), "w").close()
+        if pods_liste is not None:
+            with open(os.path.join(cs, "pods_liste"), "w") as f:
+                f.write("".join(x + "\n" for x in pods_liste))
+        for nom, m in (metrics_pods or {}).items():
+            with open(os.path.join(cs, "metrics_pod_" + nom), "w") as f:
+                f.write(m)
+        for nom in ko_pods:
+            open(os.path.join(cs, "ko_pod_" + nom), "w").close()
+        for drapeau, nom in ((sans_agent, "sans_agent"), (docker_ko, "docker_ko"), (match_expr, "match_expr"),
+                             (sel_hostile, "sel_hostile"), (hub_ko, "hub_ko")):
+            if drapeau:
+                open(os.path.join(cs, nom), "w").close()
         spool = tempfile.mkdtemp(dir=d, prefix="spool-")
         env = {"PATH": self.bin, "PLUME_CSCLI": self.fake, "FAKE_CS_DIR": cs,
                "PLUME_SPOOL": spool, "PLUME_STATE": etat or os.path.join(d, "etat"),
@@ -342,6 +500,25 @@ class Bac:
             env["FAKE_CSCLI"] = self.fake
             if not kube_et_cscli:
                 del env["PLUME_CSCLI"]
+        # Mode Docker : un faux `docker` dans le PATH, `PLUME_CSCLI` pointé sur l'exécution dans le conteneur.
+        if docker:
+            env["PATH"] = self.docker + ":" + self.bin
+            env["FAKE_CSCLI"] = self.fake
+            env["PLUME_CSCLI"] = "docker exec crowdsec cscli"
+        # Hôte k3s : un faux `k3s` seul dans le PATH (pas de `kubectl`), ni `PLUME_CSCLI` ni `cscli` local.
+        if k3s:
+            env["PATH"] = self.k3s + ":" + self.bin
+            env["FAKE_CSCLI"] = self.fake
+            env["FAKE_KUBECTL"] = os.path.join(self.kube, "kubectl")
+            del env["PLUME_CSCLI"]
+        # `cscli` natif : un faux `cscli` dans le PATH, sans `PLUME_CSCLI`.
+        if natif:
+            env["PATH"] = self.natif + ":" + self.bin
+            del env["PLUME_CSCLI"]
+        # Commande réglée dont le premier mot est un chemin : `<répertoire inventé>/<nom> exec crowdsec cscli`.
+        if commande is not None:
+            env["FAKE_CSCLI"] = self.fake
+            env["PLUME_CSCLI"] = " " + os.path.join(self.commande, commande) + " exec crowdsec cscli"
         env.update(env_sup or {})
         r = subprocess.run([os.path.join(self.bin, "sh"), self.capteur], env=env,
                            capture_output=True, text=True, timeout=60)
@@ -916,9 +1093,20 @@ SAIN2_CHAMPS = [
         {"source": S_OLD, "reads": 50, "parsed": 40, "unparsed": 10, "pour": 0, "whitelisted": 4,
          "reads_delta": 0, "parsed_delta": 0, "unparsed_delta": 0, "pour_delta": 0, "whitelisted_delta": 0}]),
 ]
-PODS_LUS_SUR = "— acquisition : {lus} pod de l'agent lu sur {n} : les compteurs ne sont pas ceux du cluster"
-PODS_NON_LUS = ("— acquisition : {lus} pod de l'agent lu, nombre de pods de l'agent non lu : les compteurs ne sont pas "
-                "ceux du cluster")
+# Liste des pods illisible (droit `list` absent, sélecteur à expressions) : un seul pod lu, par la ressource.
+PODS_LUS_SUR = ("— acquisition : {lus} pod {nom} lu sur {n} (liste des pods illisible : un seul lu, par la ressource) : "
+                "les compteurs ne sont pas ceux du cluster")
+PODS_NON_LUS = ("— acquisition : {lus} pod {nom} lu, nombre de pods {nom} non lu (liste des pods illisible : un seul lu, "
+                "par la ressource) : les compteurs ne sont pas ceux du cluster")
+# Liste des pods lue : chaque pod est lu, dans la borne du capteur (16).
+BORNE_PODS = 16
+PODS_PARTIELS = ("— acquisition : {lus} pod(s) {nom} lu(s) sur {n} ({ko} en échec, {nl} non lu(s), au plus 16 lus par "
+                 "passage) : les compteurs ne sont pas ceux du cluster")
+# Sorties lues dont le calcul échoue : aucun pod retenu, les sorties dites « lues mais illisibles ».
+PODS_ILLISIBLES = ("— acquisition : 0 pod(s) {nom} lu(s) sur {n} ({ko} en échec, {ill} lu(s) mais illisible(s), {nl} non "
+                   "lu(s), au plus 16 lus par passage) : les compteurs ne sont pas ceux du cluster")
+AGENT = "de l'agent"
+LAPI = "de la LAPI"
 
 
 def sans_config(scen, evs):
@@ -1068,18 +1256,28 @@ def sources_non_analysees(capteur, nom_awk, awk, declares):
             elif phrase not in msg:
                 faute(s, f"{phrase!r} absent du message : {msg!r}")
 
+        # Liste des pods ILLISIBLE (aucun fichier `pods_liste`) : un seul pod est lu, par la ressource, comme avant la
+        # lecture de chaque pod ; c'est dit, et la sévérité monte à 1 dès que des pods existent sans être lus.
         for nom, kw, n, lus, phrase in (
-                ("ds/trois_pods", {"pods": "3"}, 3, 1, PODS_LUS_SUR.format(lus=1, n=3)),
+                ("ds/trois_pods", {"pods": "3"}, 3, 1, PODS_LUS_SUR.format(lus=1, n=3, nom=AGENT)),
                 ("ds/un_pod", {"pods": "1"}, 1, 1, None),
-                ("ds/nombre_illisible", {}, -1, 1, PODS_NON_LUS.format(lus=1)),
-                ("ds/nombre_mal_forme", {"pods": "2x"}, -1, 1, PODS_NON_LUS.format(lus=1)),
-                ("deploy/deux_replicas", {"pods": "2", "agent_deploy": True}, 2, 1, PODS_LUS_SUR.format(lus=1, n=2))):
-            s = t("k3s/" + nom)
+                ("ds/nombre_illisible", {}, -1, 1, PODS_NON_LUS.format(lus=1, nom=AGENT)),
+                ("ds/nombre_mal_forme", {"pods": "2x"}, -1, 1, PODS_NON_LUS.format(lus=1, nom=AGENT)),
+                ("deploy/deux_replicas", {"pods": "2", "agent_deploy": True}, 2, 1,
+                 PODS_LUS_SUR.format(lus=1, n=2, nom=AGENT))):
+            s = t("k3s/liste_illisible/" + nom)
             d = bac.scenario()
             r, evs = bac.passage(d, M1, kube=True, **kw)
             hb = battement(s, r, evs, declares)
             if hb:
-                attendre_sans_refus(s, hb, evs, "premier_passage")
+                egal(s, hb["fields"], "acq_verdict", "premier_passage")
+                if aveux_acquisition(evs):
+                    faute(s, "aveu d'acquisition émis alors que le moteur lit")
+                # La réserve sur les pods s'écrit « acquisition : » en minuscules ; « ACQUISITION » est le mot d'un
+                # refus, et le moteur lit.
+                if "ACQUISITION" in (hb.get("message") or ""):
+                    faute(s, f"le message du battement annonce un refus d'acquisition sur un moteur qui lit : {hb.get('message')!r}")
+                egal(s, hb, "severity", 0 if phrase is None else 1)
                 egal(s, hb["fields"], "acq_reads", 1050)
                 pods(s, hb, n, lus, phrase)
             ref = "deploy/crowdsec-agent" if kw.get("agent_deploy") else "ds/crowdsec-agent"
@@ -1089,13 +1287,13 @@ def sources_non_analysees(capteur, nom_awk, awk, declares):
                 faute(s, f"compteurs non lus par exec dans {ref} : {journal!r}")
         # Compteurs non lus (cscli metrics en échec) : 0 pod lu, dit même quand la ressource n'en a qu'un.
         for nom, nb in (("ds/trois_pods_lecture_ratee", "3"), ("ds/un_pod_lecture_ratee", "1")):
-            s = t("k3s/" + nom)
+            s = t("k3s/liste_illisible/" + nom)
             d = bac.scenario()
             r, evs = bac.passage(d, M1, ko=True, kube=True, pods=nb)
             hb = battement(s, r, evs, declares)
             if hb:
                 attendre_refus(s, hb, evs, "illisible", "source_illisible")
-                pods(s, hb, int(nb), 0, PODS_LUS_SUR.format(lus=0, n=int(nb)))
+                pods(s, hb, int(nb), 0, PODS_LUS_SUR.format(lus=0, n=int(nb), nom=AGENT))
         # Compteurs LUS mais zéro source d'acquisition (`{"acquisition":{}}`) : le pod a bien été lu (1 lu), le refus
         # `aucune_source` vient de ce qu'il dit, pas d'une lecture ratée — « 0 pod lu » serait faux.
         s = t("k3s/ds/un_pod_zero_source")
@@ -1115,6 +1313,542 @@ def sources_non_analysees(capteur, nom_awk, awk, declares):
             attendre_sans_refus(s, hb, evs, "premier_passage")
             if {"acq_agent_pods", "acq_agent_pods_read"} & set(hb["fields"]) or "pod de l'agent" in (hb.get("message") or ""):
                 faute(s, f"pods dits alors que l'agent est lu par le cscli local : {hb['fields']} {hb.get('message')!r}")
+    finally:
+        bac.nettoyer()
+    return bac.n
+
+
+# --- P10.32-g, restes : chaque pod de l'agent lu, le repli sur la LAPI qui dit ce qu'il lit, Docker joué -------------
+def pods_agent(**kw):
+    return {nom: acq(srcs) for nom, srcs in kw.items()}
+
+
+C_A1 = {"reads": 1000, "parsed": 900, "unparsed": 100, "pour": 7, "whitelisted": 88}
+C_A2 = {"reads": 1300, "parsed": 1150, "unparsed": 150, "pour": 9, "whitelisted": 112}
+C_A3 = {"reads": 1400, "parsed": 1240, "unparsed": 160, "pour": 9, "whitelisted": 120}
+C_B = {"reads": 400, "parsed": 350, "unparsed": 50, "pour": 2, "whitelisted": 30}
+C_B_SEULE = {"reads": 20, "parsed": 18, "unparsed": 2}
+C_C = {"reads": 300, "parsed": 280, "unparsed": 20, "pour": 1, "whitelisted": 20}
+TROIS = ["agent-a", "agent-b", "agent-c"]
+# Trois pods : S_A existe sur chacun, S_B sur le seul agent-b. Au second passage, SEUL agent-a lit (S_A, +300).
+P3_1 = {"agent-a": acq({S_A: C_A1}), "agent-b": acq({S_A: C_B, S_B: C_B_SEULE}), "agent-c": acq({S_A: C_C})}
+P3_2 = dict(P3_1, **{"agent-a": acq({S_A: C_A2})})
+P3_3 = dict(P3_1, **{"agent-a": acq({S_A: C_A3})})
+# Le battement d'UN pod lu par la liste, M1 puis M2, tel que le rend le capteur d'avant (un seul pod lu par la
+# ressource, relevé sur lui) : il doit rester le même à l'octet.
+K1_CHAMPS = ([("scenarios_broken", 0) if k == "scenarios_broken" else (k, v) for k, v in SAIN2_CHAMPS]
+             + [("acq_agent_pods", 1), ("acq_agent_pods_read", 1)])
+K1_MESSAGE = "CrowdSec santé: 2 scénarios, 0 erreur de chargement — liste blanche : 9 % des lignes analysées"
+
+
+# Le chemin pris, nommé dans l'aveu d'une lecture en échec (LAPI et agent, en kube par `kubectl`).
+ACCES_KUBE = "(acces : LAPI par exec kube dans deploy/crowdsec-lapi, agent par exec kube dans ds/crowdsec-agent)"
+
+
+def avec_wl(srcs, noeuds):
+    """Sortie de `cscli metrics -o json` d'un pod : l'acquisition ET la répartition par liste blanche."""
+    return json.dumps({"acquisition": srcs, "whitelists": json.loads(wl(noeuds))["whitelists"]})
+
+
+def etat_json(bac, d, nom="crowdsec-acquisition.json"):
+    try:
+        return json.loads(bac.etat(d, nom) or "null")
+    except ValueError:
+        return None
+
+
+def execs_par_pod(d):
+    """Exécutions `exec pod/<nom>` du journal du faux kubectl, par pod."""
+    with open(os.path.join(d, "cs", "kubectl.log")) as fh:
+        lignes = fh.read().splitlines()
+    n = {}
+    for x in lignes:
+        m = re.match(r"-n crowdsec exec pod/(\S+) ", x)
+        if m:
+            n.setdefault(m.group(1), []).append(x)
+    return n
+
+
+def aveux_pods(evs):
+    return [e for e in evs if e.get("category") == "config"
+            and "acquisition/pods" in ((e.get("fields") or {}).get("detail") or "")]
+
+
+def champs_pods(s, hb, n, lus, phrase, severite):
+    f = hb["fields"]
+    if list(f)[-2:] != ["acq_agent_pods", "acq_agent_pods_read"]:
+        faute(s, f"champs de pods absents ou hors fin d'objet : {list(f)[-3:]}")
+    egal(s, f, "acq_agent_pods", n)
+    egal(s, f, "acq_agent_pods_read", lus)
+    msg = hb.get("message") or ""
+    if phrase is None:
+        if "pod" in msg:
+            faute(s, f"le message parle des pods alors que tous sont lus : {msg!r}")
+    elif phrase not in msg:
+        faute(s, f"{phrase!r} absent du message : {msg!r}")
+    egal(s, hb, "severity", severite)
+
+
+def pods_et_docker(capteur, declares):
+    bac = Bac(capteur)
+    try:
+        # B1 — trois pods de l'agent, tous lus ; au second passage SEUL agent-a lit. Les compteurs sont ceux des
+        # trois pods, agrégés par source ; S_A, qui lit dans un pod et rien dans les deux autres, n'est pas figée ;
+        # S_B, muette dans le seul pod qui la porte, l'est. Une exécution par pod et par passage.
+        s = "pods/trois_un_seul_lit"
+        d = bac.scenario()
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        hb = battement(s + "/1", r, evs, declares)
+        if hb:
+            attendre_sans_refus(s + "/1", hb, evs, "premier_passage")
+            f = hb["fields"]
+            for k, v in (("acq_sources", 2), ("acq_reads", 1720), ("acq_parsed", 1548), ("acq_unparsed", 172),
+                         ("acq_pour", 10), ("acq_whitelisted", 138)):
+                egal(s + "/1", f, k, v)
+            champs_pods(s + "/1", hb, 3, 3, None, 0)
+            # Au premier passage, le détail par source dit la différence « inconnue » du capteur (-1), jamais une
+            # somme de -1 sur les pods qui portent la source.
+            for src, lus in ((S_A, 1700), (S_B, 20)):
+                x = detail_de(f, src) or {}
+                if x.get("reads") != lus or any(x.get(k + "_delta") != -1
+                                                for k in ("reads", "parsed", "unparsed", "pour", "whitelisted")):
+                    faute(s + "/1", f"détail de {src} au premier passage : différences attendues -1, lu {x}")
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_2)
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            attendre_sans_refus(s + "/2", hb, evs, "lit")
+            f = hb["fields"]
+            for k, v in (("acq_reads", 2020), ("acq_reads_delta", 300), ("acq_parsed_delta", 250),
+                         ("acq_unparsed_delta", 50), ("acq_pour_delta", 2), ("acq_whitelisted_delta", 24)):
+                egal(s + "/2", f, k, v)
+            egal(s + "/2", f, "acq_frozen_sources", [S_B])
+            a = detail_de(f, S_A) or {}
+            if (a.get("reads"), a.get("reads_delta")) != (2000, 300):
+                faute(s + "/2", f"détail de S_A non agrégé sur les trois pods : {a}")
+            champs_pods(s + "/2", hb, 3, 3, None, 0)
+        ex = execs_par_pod(d)
+        if sorted(ex) != TROIS or any(len(v) != 2 for v in ex.values()):
+            faute(s, f"attendu UNE exécution par pod et par passage (2 passages) : {ex}")
+        for v in ex.values():
+            for x in v:
+                if not x.endswith(" -c crowdsec-agent -- cscli metrics -o json"):
+                    faute(s, f"exécution inattendue dans un pod : {x!r}")
+        if lus_dans_etat(bac.etat(d), "agent-a " + S_A) != 1300 or lus_dans_etat(bac.etat(d), "agent-b " + S_B) != 20:
+            faute(s, f"état non tenu par pod : {bac.etat(d)!r}")
+
+        # B2 — une source muette dans TOUS les pods lus : refus, comme avant.
+        s = "pods/muette_partout"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_refus(s, hb, evs, "aucune_lecture", "source_absente")
+            egal(s, hb["fields"], "acq_agent_pods_read", 3)
+
+        # B3 — un pod en échec : les deux autres sont lus et comptés, l'échec est dit (message, sévérité, aveu) ; au
+        # passage suivant, le pod revenu ne verse pas ses compteurs d'avant comme des lignes de l'intervalle.
+        s = "pods/un_en_echec"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_2, ko_pods=["agent-b"])
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            f = hb["fields"]
+            egal(s + "/2", f, "acq_verdict", "lit")
+            egal(s + "/2", f, "acq_reads", 1600)
+            egal(s + "/2", f, "acq_reads_delta", 300)
+            champs_pods(s + "/2", hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1)
+            if len(aveux_pods(evs)) != 1:
+                faute(s + "/2", f"le pod en échec n'est pas avoué : {[(e.get('fields') or {}).get('detail') for e in evs]}")
+            elif ACCES_KUBE not in aveux_pods(evs)[0]["fields"]["detail"]:
+                faute(s + "/2", f"aveu sans le chemin kube nommé ({ACCES_KUBE!r}) : {aveux_pods(evs)[0]['fields']['detail']!r}")
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_3)
+        hb = battement(s + "/3", r, evs, declares)
+        if hb:
+            attendre_sans_refus(s + "/3", hb, evs, "lit")
+            egal(s + "/3", hb["fields"], "acq_reads_delta", 100)
+            egal(s + "/3", hb["fields"], "acq_frozen_sources", [S_B])
+            champs_pods(s + "/3", hb, 3, 3, None, 0)
+
+        # B4 — tous les pods en échec : rien n'est lu, refus `illisible`, dit.
+        s = "pods/tous_en_echec"
+        d = bac.scenario()
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1, ko_pods=TROIS)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_refus(s, hb, evs, "illisible", "source_illisible")
+            champs_pods(s, hb, 3, 0, PODS_PARTIELS.format(lus=0, n=3, ko=3, nl=0, nom=AGENT), 3)
+
+        # B5 — au-delà de la borne : vingt pods, seize lus (seize exécutions), quatre comptés non lus, dit.
+        s = "pods/au_dela_de_la_borne"
+        d = bac.scenario()
+        vingt = [f"agent-{i:02d}" for i in range(20)]
+        r, evs = bac.passage(d, kube=True, pods="20", pods_liste=vingt,
+                             metrics_pods={p: acq({S_A: {"reads": 10, "parsed": 9, "unparsed": 1}}) for p in vingt})
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "premier_passage")
+            egal(s, hb["fields"], "acq_reads", 10 * BORNE_PODS)
+            champs_pods(s, hb, 20, BORNE_PODS, PODS_PARTIELS.format(lus=BORNE_PODS, n=20, ko=0, nl=20 - BORNE_PODS,
+                                                                     nom=AGENT), 1)
+        if sum(len(v) for v in execs_par_pod(d).values()) != BORNE_PODS:
+            faute(s, f"exécutions hors borne : {execs_par_pod(d)}")
+
+        # B6 — la ressource annonce plus de pods que la liste n'en rend : le reste est compté non lu.
+        s = "pods/statut_plus_que_liste"
+        d = bac.scenario()
+        r, evs = bac.passage(d, kube=True, pods="4", pods_liste=TROIS, metrics_pods=P3_1)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            champs_pods(s, hb, 4, 3, PODS_PARTIELS.format(lus=3, n=4, ko=0, nl=1, nom=AGENT), 1)
+
+        # B7 — un pod terminé (`Succeeded`/`Failed`) n'est pas un agent : ni compté, ni exécuté.
+        s = "pods/pod_termine_ignore"
+        d = bac.scenario()
+        r, evs = bac.passage(d, kube=True, pods="2",
+                             pods_liste=["agent-a", "agent-b Succeeded", "agent-c", "agent-d Failed"],
+                             metrics_pods=dict(P3_1, **{"agent-d": acq({S_A: C_A2})}))
+        hb = battement(s, r, evs, declares)
+        if hb:
+            champs_pods(s, hb, 2, 2, None, 0)
+            egal(s, hb["fields"], "acq_reads", 1300)
+        if sorted(execs_par_pod(d)) != ["agent-a", "agent-c"]:
+            faute(s, f"pod terminé exécuté (Succeeded ou Failed) : {execs_par_pod(d)}")
+
+        # B8 — trois pods ; au second passage SEUL agent-c, le DERNIER par ordre de nom, lit : la différence est la
+        # SOMME des différences des pods (garder celle du premier pod rendrait `aucune_lecture`).
+        s = "pods/seul_le_dernier_lit"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=dict(P3_1, **{
+            "agent-c": acq({S_A: {"reads": 600, "parsed": 560, "unparsed": 40, "pour": 3, "whitelisted": 25}})}))
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_sans_refus(s, hb, evs, "lit")
+            f = hb["fields"]
+            for k, v in (("acq_reads", 2020), ("acq_reads_delta", 300), ("acq_parsed_delta", 280),
+                         ("acq_unparsed_delta", 20), ("acq_pour_delta", 2), ("acq_whitelisted_delta", 5),
+                         ("acq_counters_reset", False)):
+                egal(s, f, k, v)
+            egal(s, f, "acq_frozen_sources", [S_B])
+            a = detail_de(f, S_A) or {}
+            if (a.get("reads"), a.get("reads_delta")) != (2000, 300):
+                faute(s, f"détail de S_A : différence non sommée sur les trois pods : {a}")
+
+        # B9 — un pod AUTRE que le premier redémarre (ses compteurs baissent) : `acq_counters_reset` vrai, sa différence
+        # vaut sa valeur courante, ajoutée à celle des autres pods.
+        s = "pods/redemarrage_d_un_autre_pod"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=dict(P3_2, **{
+            "agent-c": acq({S_A: {"reads": 50, "parsed": 45, "unparsed": 5}})}))
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_sans_refus(s, hb, evs, "lit")
+            egal(s, hb["fields"], "acq_counters_reset", True)
+            egal(s, hb["fields"], "acq_reads_delta", 350)
+            a = detail_de(hb["fields"], S_A) or {}
+            if a.get("reads_delta") != 350:
+                faute(s, f"détail de S_A après redémarrage d'agent-c : {a}")
+
+        # B10 — production k3s : UN pod lu par la liste, tout part en liste blanche. La répartition vient de la sortie
+        # de ce pod (section `whitelists`), et la cause mandataire est dite.
+        s = "pods/un_pod_liste_blanche"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="1", pods_liste=["agent-a"],
+                    metrics_pods={"agent-a": avec_wl({S_A: C_A1}, {PRIVEE: 80})})
+        r, evs = bac.passage(d, kube=True, pods="1", pods_liste=["agent-a"], env_sup=IMMEDIAT, metrics_pods={
+            "agent-a": avec_wl({S_A: {"reads": 1100, "parsed": 900, "unparsed": 100, "pour": 7, "whitelisted": 188}},
+                               {PRIVEE: 180})})
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_refus(s, hb, evs, "tout_en_liste_blanche", "forme_inconnue")
+            msg = hb.get("message") or ""
+            for m in (REP_FENETRE + " " + PRIVEE + " : 100", PHRASE_MANDATAIRE):
+                if m not in msg:
+                    faute(s, f"{m!r} absent du message : {msg!r}")
+            champs_pods(s, hb, 1, 1, None, 3)
+
+        # B11 — répartition par liste blanche sur trois pods lus par la liste : sommée par nœud sur les pods lus, état
+        # tenu par pod (`<pod> <nœud>`), entrées du pod en échec GARDÉES, celles d'un pod disparu de la liste OUBLIÉES
+        # (acquisition et listes blanches).
+        s = "pods/liste_blanche_par_pod"
+        d = bac.scenario()
+        quatre = TROIS + ["agent-d"]
+        avant = avec_wl({S_A: {"reads": 1000, "parsed": 900, "unparsed": 100, "pour": 5, "whitelisted": 50}}, {PRIVEE: 50})
+        apres = avec_wl({S_A: {"reads": 1100, "parsed": 1000, "unparsed": 100, "pour": 6, "whitelisted": 150}},
+                        {PRIVEE: 150})
+        bac.passage(d, kube=True, pods="4", pods_liste=quatre, metrics_pods={p: avant for p in quatre})
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, ko_pods=["agent-c"],
+                             metrics_pods={p: apres for p in TROIS})
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "surtout_liste_blanche")
+            msg = hb.get("message") or ""
+            if REP_FENETRE + " " + PRIVEE + " : 200" not in msg:
+                faute(s, f"répartition non sommée par nœud sur les pods lus : {msg!r}")
+            champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 2)
+        voulu_wl = {"agent-a " + PRIVEE: 150, "agent-b " + PRIVEE: 150, "agent-c " + PRIVEE: 50}
+        if etat_json(bac, d, WL_ETAT) != voulu_wl:
+            faute(s, f"état des listes blanches : attendu {voulu_wl}, lu {bac.etat(d, WL_ETAT)!r}")
+        e = etat_json(bac, d) or {}
+        if sorted(e) != sorted("agent-" + x + " " + S_A for x in "abc") or lus_dans_etat(bac.etat(d), "agent-c " + S_A) != 1000:
+            faute(s, f"état d'acquisition : pod en échec gardé, pod disparu oublié, attendu ; lu {bac.etat(d)!r}")
+
+        # B12 — statut de la ressource illisible, trois pods listés : trois pods existent (le plus grand des deux).
+        s = "pods/statut_illisible_liste_lue"
+        d = bac.scenario()
+        r, evs = bac.passage(d, kube=True, pods_liste=TROIS, metrics_pods=P3_1)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            champs_pods(s, hb, 3, 3, None, 0)
+
+        # B13 — la sortie d'UN pod n'est pas un objet JSON (texte d'un cscli ancien, deux objets à la suite, un tableau
+        # JSON, nu ou qui enveloppe un objet) : ce pod est en échec, les deux autres sont lus et comptés ; l'acquisition
+        # n'est pas illisible pour autant.
+        texte = "Acquisition Metrics:\n+--------+-------+\n| Source | Lines |\n+--------+-------+\n"
+        for nom, sortie in (("sortie_texte", texte), ("deux_objets", acq({S_A: C_B}) + acq({S_A: C_B})),
+                            ("tableau_json", "[1,2]"), ("tableau_d_un_objet", "[" + acq({S_A: C_B}) + "]")):
+            s = "pods/" + nom
+            d = bac.scenario()
+            r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=dict(P3_1, **{"agent-b": sortie}))
+            hb = battement(s, r, evs, declares)
+            if hb:
+                egal(s, hb["fields"], "acq_verdict", "premier_passage")
+                egal(s, hb["fields"], "acq_reads", 1300)
+                champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1)
+                if len(aveux_pods(evs)) != 1:
+                    faute(s, "pod à la sortie illisible non avoué")
+
+        # B14 — sorties lues, calcul en échec (un compteur non numérique dans un pod) : refus `illisible`, aucun pod
+        # dit lu, les sorties dites « lues mais illisibles ».
+        s = "pods/calcul_en_echec"
+        d = bac.scenario()
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS,
+                             metrics_pods=dict(P3_1, **{"agent-b": acq({S_A: {"reads": "beaucoup"}})}))
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_refus(s, hb, evs, "illisible", "forme_inconnue")
+            champs_pods(s, hb, 3, 0, PODS_ILLISIBLES.format(ko=0, ill=3, nl=0, n=3, nom=AGENT), 3)
+
+        # B15 — sélecteur que la liste ne sait pas suivre (`matchExpressions`, ou valeur d'étiquette hors forme) ; nom
+        # de pod hors forme : la liste est illisible, UN pod est lu par la ressource, et c'est dit.
+        for nom, kw in (("selecteur_match_expressions", {"match_expr": True, "pods": "3", "pods_liste": TROIS}),
+                        ("selecteur_hors_forme", {"sel_hostile": True, "pods": "3", "pods_liste": TROIS}),
+                        ("nom_de_pod_hors_forme", {"pods": "3", "pods_liste": ["agent-a", "Agent-B", "agent-c"]})):
+            s = "pods/" + nom
+            d = bac.scenario()
+            r, evs = bac.passage(d, M1, kube=True, metrics_pods=P3_1, **kw)
+            hb = battement(s, r, evs, declares)
+            if hb:
+                egal(s, hb["fields"], "acq_reads", 1050)
+                champs_pods(s, hb, 3, 1, PODS_LUS_SUR.format(lus=1, n=3, nom=AGENT), 1)
+            if execs_par_pod(d):
+                faute(s, f"pods exécutés malgré une liste illisible : {execs_par_pod(d)}")
+
+        # D — UN pod, lu par la liste : battement IDENTIQUE à l'octet à celui du capteur d'avant (un pod lu par la
+        # ressource), et l'état garde sa forme d'avant (clé = source).
+        s = "pods/un_seul_octet"
+        d = bac.scenario()
+        bac.passage(d, M1, kube=True, pods="1", pods_liste=["agent-a"], metrics_pods={"agent-a": M1})
+        r, evs = bac.passage(d, M2, kube=True, pods="1", pods_liste=["agent-a"], metrics_pods={"agent-a": M2})
+        hb = battement(s, r, evs, declares)
+        if hb:
+            if list(hb["fields"].items()) != K1_CHAMPS:
+                faute(s, f"champs du battement changés : {list(hb['fields'].items())}")
+            egal(s, hb, "message", K1_MESSAGE)
+            egal(s, hb, "severity", 0)
+            sans_config(s, evs)
+        if lus_dans_etat(bac.etat(d), S_A) != 1300:
+            faute(s, f"état d'un seul pod hors de sa forme d'avant : {bac.etat(d)!r}")
+
+        # C — repli sur la LAPI (aucune ressource d'agent) : la LAPI porte l'acquisition, ses pods sont lus et dits
+        # sous les mêmes champs.
+        deux = ["lapi-a", "lapi-b"]
+        lapi = {"lapi-a": acq({S_A: C_A1}), "lapi-b": acq({S_A: C_C})}
+        for nom, kw, lus, phrase, sev in (
+                ("deux_lus", {}, 2, None, 0),
+                ("un_en_echec", {"ko_pods": ["lapi-b"]}, 1, PODS_PARTIELS.format(lus=1, n=2, ko=1, nl=0, nom=LAPI), 1)):
+            s = "repli_lapi/" + nom
+            d = bac.scenario()
+            r, evs = bac.passage(d, kube=True, sans_agent=True, pods="2", pods_liste=deux, metrics_pods=lapi, **kw)
+            hb = battement(s, r, evs, declares)
+            if hb:
+                egal(s, hb["fields"], "acq_verdict", "premier_passage")
+                egal(s, hb["fields"], "acq_reads", 1300 if lus == 2 else 1000)
+                champs_pods(s, hb, 2, lus, phrase, sev)
+            ex = execs_par_pod(d)
+            if sorted(ex) != deux or any(v != [f"-n crowdsec exec pod/{p} -- cscli metrics -o json"] for p, v in ex.items()):
+                faute(s, f"pods de la LAPI non lus un par un : {ex}")
+        # Repli sur la LAPI, liste illisible : UN pod lu par le Deployment, et il le dit — jamais « complet ».
+        s = "repli_lapi/liste_illisible"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, kube=True, sans_agent=True, pods="2")
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_reads", 1050)
+            champs_pods(s, hb, 2, 1, PODS_LUS_SUR.format(lus=1, n=2, nom=LAPI), 1)
+
+        # A — Docker : `PLUME_CSCLI="docker exec crowdsec cscli"` contre un faux `docker`. Le battement porte les
+        # compteurs du conteneur, sans champ de pods ; un conteneur arrêté est un aveu nommé, jamais un battement calme.
+        s = "docker/sain"
+        d = bac.scenario()
+        bac.passage(d, M1, docker=True)
+        r, evs = bac.passage(d, M2, docker=True)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            if list(hb["fields"].items()) != SAIN2_CHAMPS:
+                faute(s, f"battement Docker différent de celui d'un cscli local : {list(hb['fields'].items())}")
+            egal(s, hb, "message", SAIN2_MESSAGE)
+            sans_config(s, evs)
+        with open(os.path.join(d, "cs", "docker.log")) as fh:
+            journal = fh.read()
+        if "exec crowdsec cscli metrics show acquisition -o json" not in journal:
+            faute(s, f"compteurs non lus dans le conteneur : {journal!r}")
+        s = "docker/conteneur_arrete"
+        d = bac.scenario()
+        bac.passage(d, M1, docker=True)
+        r, evs = bac.passage(d, M2, docker=True, docker_ko=True)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_refus(s, hb, evs, "illisible", "source_illisible")
+            if "INJOIGNABLE" not in (hb.get("message") or ""):
+                faute(s, f"conteneur arrêté sans « INJOIGNABLE » : {hb.get('message')!r}")
+            egal(s, hb["fields"], "agent_ready", False)
+            egal(s, hb["fields"], "lapi_ok", False)
+            ko = [e for e in evs if e.get("category") == "config"
+                  and "hub/agent" in ((e.get("fields") or {}).get("detail") or "")]
+            if len(ko) != 1 or "commande PLUME_CSCLI (docker)" not in ko[0]["fields"]["detail"]:
+                faute(s, f"échec de la commande Docker non avoué sous son nom : {[(e.get('fields') or {}).get('detail') for e in evs]}")
+    finally:
+        bac.nettoyer()
+    return bac.n
+
+
+# L'aveu d'un repli sur la LAPI : pas d'agent distinct, l'agent est lu par le même chemin que la LAPI.
+ACCES_KUBE_REPLI = "(acces : LAPI par exec kube dans deploy/crowdsec-lapi, agent par exec kube dans deploy/crowdsec-lapi)"
+ACCES_NATIF = "(acces : LAPI par cscli local, agent par cscli local)"
+
+
+def journal_k3s(d):
+    p = os.path.join(d, "cs", "k3s.log")
+    if not os.path.exists(p):
+        return []
+    with open(p) as fh:
+        return fh.read().splitlines()
+
+
+def aveux_hub(evs):
+    return [e for e in evs if e.get("category") == "config"
+            and "hub/agent" in ((e.get("fields") or {}).get("detail") or "")]
+
+
+def hote_k3s_commande_et_ordre(capteur, declares):
+    bac = Bac(capteur)
+    try:
+        # H1 — hôte k3s (`k3s kubectl`, pas de `kubectl`), repli sur la LAPI : chaque pod du Deployment de la LAPI est
+        # lu, par `k3s`, et dit sous les champs de pods ; un pod en échec est dit, et l'aveu nomme le chemin kube.
+        deux = ["lapi-a", "lapi-b"]
+        lapi = {"lapi-a": acq({S_A: C_A1}), "lapi-b": acq({S_A: C_C})}
+        for nom, kw, lus, phrase, sev in (
+                ("deux_lus", {}, 2, None, 0),
+                ("un_en_echec", {"ko_pods": ["lapi-b"]}, 1, PODS_PARTIELS.format(lus=1, n=2, ko=1, nl=0, nom=LAPI), 1)):
+            s = "k3s/repli_lapi/" + nom
+            d = bac.scenario()
+            r, evs = bac.passage(d, k3s=True, sans_agent=True, pods="2", pods_liste=deux, metrics_pods=lapi, **kw)
+            hb = battement(s, r, evs, declares)
+            if hb:
+                egal(s, hb["fields"], "acq_verdict", "premier_passage")
+                egal(s, hb["fields"], "acq_reads", 1300 if lus == 2 else 1000)
+                champs_pods(s, hb, 2, lus, phrase, sev)
+                if lus < 2:
+                    av = aveux_pods(evs)
+                    if len(av) != 1 or ACCES_KUBE_REPLI not in av[0]["fields"]["detail"]:
+                        faute(s, f"pod de la LAPI en échec non avoué sous le chemin kube {ACCES_KUBE_REPLI!r} : "
+                                 f"{[(e.get('fields') or {}).get('detail') for e in evs]}")
+            k3s = journal_k3s(d)
+            for p in deux:
+                if f"kubectl -n crowdsec exec pod/{p} -- cscli metrics -o json" not in k3s:
+                    faute(s, f"pod {p} de la LAPI non lu par `k3s kubectl` : {k3s}")
+            ex = execs_par_pod(d)
+            if sorted(ex) != deux or any(len(v) != 1 for v in ex.values()):
+                faute(s, f"pods de la LAPI non lus un par un : {ex}")
+
+        # H2 — hôte k3s, agent en DaemonSet : chaque pod de l'agent est lu par `k3s`, un pod en échec est dit et avoué
+        # sous le chemin kube.
+        s = "k3s/pods/un_en_echec"
+        d = bac.scenario()
+        r, evs = bac.passage(d, k3s=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1, ko_pods=["agent-b"])
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "premier_passage")
+            egal(s, hb["fields"], "acq_reads", 1300)
+            champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1)
+            av = aveux_pods(evs)
+            if len(av) != 1 or ACCES_KUBE not in av[0]["fields"]["detail"]:
+                faute(s, f"pod de l'agent en échec non avoué sous le chemin kube {ACCES_KUBE!r} : "
+                         f"{[(e.get('fields') or {}).get('detail') for e in evs]}")
+        k3s = journal_k3s(d)
+        for p in TROIS:
+            if f"kubectl -n crowdsec exec pod/{p} -c crowdsec-agent -- cscli metrics -o json" not in k3s:
+                faute(s, f"pod {p} de l'agent non lu par `k3s kubectl` : {k3s}")
+
+        # H3 — premier mot de `PLUME_CSCLI` porteur d'un chemin (répertoire inventé du bac) : l'aveu d'une commande en
+        # échec ne dit que le NOM de fichier, assaini (un caractère hors nom le rend `?`) ; le répertoire n'apparaît
+        # nulle part dans ce que le capteur émet.
+        for nom, dit in ((NOM_COMMANDE_PROPRE, NOM_COMMANDE_PROPRE), (NOM_COMMANDE_HORS_NOM, "?")):
+            s = "commande_reglee/chemin/" + nom
+            d = bac.scenario()
+            r, evs = bac.passage(d, M1, commande=nom, docker_ko=True)
+            hb = battement(s, r, evs, declares)
+            if hb:
+                av = aveux_hub(evs)
+                acces = f"(acces : LAPI par commande PLUME_CSCLI ({dit}), agent par commande PLUME_CSCLI ({dit}))"
+                if len(av) != 1 or acces not in av[0]["fields"]["detail"]:
+                    faute(s, f"commande en échec non avouée sous {acces!r} : "
+                             f"{[(e.get('fields') or {}).get('detail') for e in evs]}")
+            emis = json.dumps(evs, ensure_ascii=False)
+            for morceau in (REP_COMMANDE.split("/")[0], bac.racine) + ((NOM_COMMANDE_HORS_NOM,) if dit == "?" else ()):
+                if morceau in emis:
+                    faute(s, f"{morceau!r} émis par le capteur : le chemin ou le nom brut de la commande sort")
+
+        # H4 — `cscli` natif (dans le PATH, sans `PLUME_CSCLI`) : une lecture en échec est avouée sous « cscli local ».
+        s = "cscli_natif/aveu_nomme"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, natif=True, hub_ko=True)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            if {"acq_agent_pods", "acq_agent_pods_read"} & set(hb["fields"]):
+                faute(s, f"champs de pods sur un cscli natif : {hb['fields']}")
+            av = aveux_hub(evs)
+            if len(av) != 1 or ACCES_NATIF not in av[0]["fields"]["detail"]:
+                faute(s, f"lecture en échec non avouée sous {ACCES_NATIF!r} : "
+                         f"{[(e.get('fields') or {}).get('detail') for e in evs]}")
+
+        # H5 — l'API rend les noms de pods dans le DÉSORDRE, et dans un ordre différent d'un passage à l'autre : les pods
+        # lus dans la borne sont les mêmes à chaque passage (les seize premiers par nom), et la différence ne compte
+        # pas comme lignes de l'intervalle le cumul d'un pod qui n'était pas lu au passage précédent.
+        s = "pods/ordre_de_l_api"
+        d = bac.scenario()
+        vingt = [f"agent-{i:02d}" for i in range(20)]
+        seize = vingt[:BORNE_PODS]
+        avant = {p: acq({S_A: {"reads": 10, "parsed": 9, "unparsed": 1}}) for p in vingt}
+        apres = dict(avant, **{"agent-00": acq({S_A: {"reads": 17, "parsed": 15, "unparsed": 2}})})
+        bac.passage(d, kube=True, pods="20", pods_liste=vingt[::-1], metrics_pods=avant)
+        ex1 = execs_par_pod(d)
+        r, evs = bac.passage(d, kube=True, pods="20", pods_liste=vingt[1::2] + vingt[::2], metrics_pods=apres)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "lit")
+            egal(s, hb["fields"], "acq_reads_delta", 7)
+            champs_pods(s, hb, 20, BORNE_PODS, PODS_PARTIELS.format(lus=BORNE_PODS, n=20, ko=0, nl=20 - BORNE_PODS,
+                                                                     nom=AGENT), 1)
+        if sorted(ex1) != seize:
+            faute(s, f"premier passage : pods lus hors des seize premiers par nom : {sorted(ex1)}")
+        ex = execs_par_pod(d)
+        if sorted(ex) != seize or any(len(v) != 2 for v in ex.values()):
+            faute(s, f"second passage : pods lus hors des seize premiers par nom : {sorted(ex)}")
     finally:
         bac.nettoyer()
     return bac.n
@@ -1535,6 +2269,8 @@ def main():
     for nom, p in awks:
         joues += sources_non_analysees(capteur, nom, p, declares)
     print(f"check_crowdsec_sensor_says_what_it_reads : awk joués {[n for n, _ in awks]}")
+    joues += pods_et_docker(capteur, declares)
+    joues += hote_k3s_commande_et_ordre(capteur, declares)
 
     if fautes:
         for x in fautes:

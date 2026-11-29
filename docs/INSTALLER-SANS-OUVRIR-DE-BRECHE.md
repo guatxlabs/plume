@@ -590,7 +590,9 @@ cluster's administration permissions.** To reduce this:
   `kube-state` and `kube-rbac`; `pods/log` on Traefik's namespace for `web`; `pods/exec` — reading
   a log or running `mc`/`cscli` **inside** the pod — on the targeted namespace only for `mail`, `minio`,
   `bans`, `crowdsec` and the responder. `pods/exec` amounts to executing code in that pod: grant it
-  nowhere else;
+  nowhere else. `crowdsec` also needs, on its namespace only, `get` on the DaemonSet or Deployment that
+  carries the acquisition and `list` on `pods`: it runs `cscli` in EACH of their pods. Without `list`, it
+  reads only one, and its heartbeat says so;
 - only enable the sensors whose output you read. *This split has not been tested here: check
   each sensor with its proof query after the change.*
 

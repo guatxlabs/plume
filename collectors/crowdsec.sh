@@ -15,10 +15,17 @@ NS="${PLUME_CROWDSEC_NS:-crowdsec}"; LAPI="${PLUME_CROWDSEC_LAPI:-crowdsec-lapi}
 AGENT="${PLUME_CROWDSEC_AGENT:-crowdsec-agent}"   # le HUB (scénarios) vit sur l'AGENT, pas la LAPI
 # Commande cscli selon le MODE de déploiement : PLUME_CSCLI explicite > cscli sur l'hôte > k3s (exec dans
 # le pod LAPI : en k3s CrowdSec tourne en pod, pas de cscli sur l'hôte) > skip. # shellcheck disable=SC2086
+# `CS_ACCES` nomme le chemin pris, pour qu'une lecture en échec soit avouée SOUS SON NOM (en Docker, la commande
+# configurée, par exemple `docker exec <conteneur> cscli` : seul son premier mot est dit, le nom du conteneur reste à
+# l'installation). `CS_LAPI_KUBE` : l'outil kube par lequel `cscli` atteint la LAPI, vide hors de ce repli.
+CS_LAPI_KUBE=''
 if [ -n "${PLUME_CSCLI:-}" ]; then cscli_cmd() { $PLUME_CSCLI "$@"; }
-elif command -v cscli >/dev/null 2>&1; then cscli_cmd() { cscli "$@"; }
-elif command -v k3s >/dev/null 2>&1 && k3s kubectl -n "$NS" get deploy "$LAPI" >/dev/null 2>&1; then cscli_cmd() { k3s kubectl -n "$NS" exec "deploy/$LAPI" -- cscli "$@"; }
-elif command -v kubectl >/dev/null 2>&1 && kubectl -n "$NS" get deploy "$LAPI" >/dev/null 2>&1; then cscli_cmd() { kubectl -n "$NS" exec "deploy/$LAPI" -- cscli "$@"; }
+  _w=${PLUME_CSCLI#"${PLUME_CSCLI%%[! ]*}"}; _w=${_w%% *}; _w=${_w##*/}
+  case "$_w" in ''|*[!A-Za-z0-9._-]*) _w='?' ;; esac
+  CS_ACCES="commande PLUME_CSCLI ($_w)"
+elif command -v cscli >/dev/null 2>&1; then cscli_cmd() { cscli "$@"; }; CS_ACCES="cscli local"
+elif command -v k3s >/dev/null 2>&1 && k3s kubectl -n "$NS" get deploy "$LAPI" >/dev/null 2>&1; then cscli_cmd() { k3s kubectl -n "$NS" exec "deploy/$LAPI" -- cscli "$@"; }; CS_LAPI_KUBE="k3s kubectl"; CS_ACCES="exec kube dans deploy/$LAPI"
+elif command -v kubectl >/dev/null 2>&1 && kubectl -n "$NS" get deploy "$LAPI" >/dev/null 2>&1; then cscli_cmd() { kubectl -n "$NS" exec "deploy/$LAPI" -- cscli "$@"; }; CS_LAPI_KUBE="kubectl"; CS_ACCES="exec kube dans deploy/$LAPI"
 else plume_unavailable crowdsec missing-dependency "aucun acces a cscli (ni binaire local, ni deploiement LAPI joignable)"; fi
 # Résolution de l'AGENT (hub/scénarios + LOG) pour le battement de SANTÉ. L'agent CrowdSec est un DaemonSet
 # (ds/) — PAS un Deployment — donc on sonde ds/ puis deploy/ (jamais un nom de pod figé). host/explicite
@@ -27,7 +34,8 @@ KUBE=""
 if command -v k3s >/dev/null 2>&1; then KUBE="k3s kubectl"
 elif command -v kubectl >/dev/null 2>&1; then KUBE="kubectl"; fi
 AGENT_REF=""
-CS_AGENT_PAR_KUBE=0   # 1 = l'agent est lu par `exec` dans la ressource kube (un seul pod), pas par un cscli local
+CS_AGENT_PAR_KUBE=0   # 1 = l'agent est lu par `exec` dans la ressource kube (ses pods), pas par un cscli local
+CS_LAPI_PAR_KUBE=0    # 1 = repli : pas d'agent distinct, l'acquisition est lue par `exec` dans les pods de la LAPI
 _cs_ko=""    # lectures PRESENTES mais en echec ce passage, avouees en une fois a la fin
 # S36 — « JE N'AI PAS TROUVE L'AGENT » ET « JE N'AI PAS PU LE CHERCHER » RENDAIENT LE MEME MOT.
 # Quand aucun outil kube n'est la, `KUBE` est vide et il n'y a rien a chercher : c'est le mode hote,
@@ -45,10 +53,11 @@ if [ -n "$KUBE" ]; then
   else _cs_ko="$_cs_ko journal/agent"; fi
 fi
 ALOG_C="${PLUME_CROWDSEC_AGENT_CONTAINER:-crowdsec-agent}"   # conteneur agent (exec/logs ciblés)
-if [ -n "${PLUME_CSCLI:-}" ]; then cscli_agent() { $PLUME_CSCLI "$@"; }
-elif command -v cscli >/dev/null 2>&1; then cscli_agent() { cscli "$@"; }
-elif [ -n "$AGENT_REF" ]; then cscli_agent() { $KUBE -n "$NS" exec "$AGENT_REF" -c "$ALOG_C" -- cscli "$@"; }; CS_AGENT_PAR_KUBE=1
-else cscli_agent() { cscli_cmd "$@"; }   # repli : pas d'agent kube distinct -> la LAPI porte le hub
+if [ -n "${PLUME_CSCLI:-}" ]; then cscli_agent() { $PLUME_CSCLI "$@"; }; CS_ACCES_AGENT=$CS_ACCES
+elif command -v cscli >/dev/null 2>&1; then cscli_agent() { cscli "$@"; }; CS_ACCES_AGENT=$CS_ACCES
+elif [ -n "$AGENT_REF" ]; then cscli_agent() { $KUBE -n "$NS" exec "$AGENT_REF" -c "$ALOG_C" -- cscli "$@"; }; CS_AGENT_PAR_KUBE=1; CS_ACCES_AGENT="exec kube dans $AGENT_REF"
+else cscli_agent() { cscli_cmd "$@"; }; CS_ACCES_AGENT=$CS_ACCES   # repli : pas d'agent kube distinct -> la LAPI porte le hub
+  [ -z "$CS_LAPI_KUBE" ] || CS_LAPI_PAR_KUBE=1
 fi
 # Logs de l'AGENT pour DÉTECTER le deadlock moteur. DÉCISIF (validé crowdsec v1.7.8) : un scénario qui ÉCHOUE
 # à charger ses data-files reste status:"enabled" / tainted:null dans `hub list` -> le hub NE voit PAS la
@@ -160,16 +169,37 @@ fi
 # dans le même ordre (PLUME_CSCLI > cscli local > exec dans l'agent kube). En hôte natif (systemd) et
 # en Docker, agent et LAPI sont le MÊME processus : `cscli` local, ou `PLUME_CSCLI` (par exemple
 # `docker exec <conteneur> cscli` — le nom du conteneur est celui de l'installation, pas du dépôt).
-# LIMITE DITE : `exec ds/<agent>` vise UN pod du DaemonSet, choisi par kubectl et non nommé ici ; sur un parc
-# multi-nœuds, les autres agents ne sont pas lus par ce passage. Le battement le DIT quand l'agent est lu par
-# `exec` dans la ressource kube : `acq_agent_pods` (pods de la ressource, `status.currentNumberScheduled` d'un
-# DaemonSet, `status.replicas` d'un Deployment ; -1 si illisible) et `acq_agent_pods_read` (1 si les compteurs
-# de ce passage ont été lus, sinon 0) ; quand il en existe plus que de lus, ou que leur nombre n'a pas pu être
-# lu, le message dit que les compteurs ne sont pas ceux du cluster. Ces deux champs sont absents hors de ce
-# mode : en hôte natif, en Docker et sous `PLUME_CSCLI`, un seul processus porte l'acquisition ; et dans le
-# REPLI k3s où aucune ressource d'agent n'est trouvée (les compteurs sont alors lus par `exec` dans le
-# Deployment de la LAPI), UN pod est lu là aussi et RIEN n'en est dit — limite nommée. Lire TOUS les pods n'est
-# pas fait (une exécution par pod et par passage, droits `pods/exec` sur chacun) : reste nommé.
+# CHAQUE POD EST LU. `exec ds/<agent>` vise UN pod du DaemonSet, choisi par kubectl : sur un parc multi-nœuds,
+# les compteurs des autres agents n'étaient pas lus. Quand l'acquisition est lue par `exec` dans une ressource kube
+# (le DaemonSet ou le Deployment de l'agent ; à défaut d'agent distinct, le Deployment de la LAPI — le REPLI), le
+# capteur lit le sélecteur `matchLabels` de la ressource, liste ses pods (`get pods -l`, droit `list` sur les pods
+# du namespace), écarte ceux qui sont terminés (`Succeeded`, `Failed`), et exécute dans CHACUN, par ordre de nom,
+# UNE commande par passage, `cscli metrics -o json`, qui porte l'acquisition ET la répartition par liste blanche.
+# Au plus `CS_PODS_BORNE` pods sont lus par passage ; le reste est compté non lu. Les compteurs sont agrégés PAR
+# SOURCE (une source qui lit dans un pod et rien dans un autre lit ; muette dans tous les pods lus, elle est figée,
+# comme avant) ; l'état local est tenu PAR POD (clé `<pod> <source>`), si bien qu'un pod en échec ce passage ne
+# fait ni échouer les autres ni compter, au passage où il revient, ses lignes d'avant comme celles de l'intervalle :
+# ses entrées d'état sont gardées telles quelles. Un pod unique garde la clé d'avant (la source seule) : son
+# battement et son état sont ceux d'avant, à l'octet.
+# CE QUE LE BATTEMENT EN DIT : `acq_agent_pods` (pods existants : le plus grand de la liste et du statut de la
+# ressource, `status.currentNumberScheduled` d'un DaemonSet, `status.replicas` d'un Deployment ; -1 si ni l'un ni
+# l'autre n'est lisible) et `acq_agent_pods_read` (pods dont les compteurs ont été lus et retenus). Quand il en
+# existe plus que de lus, le message dit combien sont en échec et combien n'ont pas été lus (borne, ou pods
+# annoncés par le statut et absents de la liste), et que les compteurs ne sont pas ceux du cluster ; la sévérité
+# monte alors à 1 au moins (un pod non lu ne fait jamais descendre la sévérité), et un pod en échec est avoué
+# (`acquisition/pods`). Le nombre d'échecs n'a pas de champ propre : il est dit dans le message. Des sorties lues
+# dont le calcul échoue (un compteur non numérique dans l'une d'elles) ne retiennent rien : aucun pod n'est dit lu,
+# et le message les dit « lues mais illisibles ». Chaque sortie est validée seule : celle d'un pod qui n'est pas UN
+# objet JSON (texte d'un `cscli` ancien, deux objets à la suite) compte ce pod en échec, sans rendre les autres
+# illisibles.
+# LISTE ILLISIBLE (droit `list` absent, sélecteur à `matchExpressions`, aucun pod listé) : un seul pod est lu, par
+# la ressource, comme avant, et le message le dit. Ces deux champs sont absents hors de ces modes : en hôte natif,
+# en Docker et sous `PLUME_CSCLI`, un seul processus porte l'acquisition.
+# CE QUI N'EST PAS TENU : aucune exécution n'a de délai propre (le capteur n'en pose aucun, et `timeout` serait
+# une dépendance de plus) — un pod qui ne répond pas retient le passage ; un pod recréé (nom neuf) part de zéro
+# comme une source neuve, sans `acq_counters_reset` ; le passage de un à plusieurs pods (ou l'inverse) change la
+# forme des clés d'état, et ce passage-là compte comme neuves les lignes déjà lues ; le sélecteur peut désigner des
+# pods d'une autre charge portant les mêmes étiquettes.
 #
 # LA DIFFÉRENCE SE CALCULE CONTRE L'ÉTAT LOCAL DU CAPTEUR (`$STATE/crowdsec-acquisition.json`), mis en
 # attente et écrit APRÈS la publication, comme les filigranes des autres capteurs. Les compteurs
@@ -258,28 +288,95 @@ acq_verdict=illisible; acq_cause=source_illisible
 acq_n=-1; acq_r=-1; acq_p=-1; acq_u=-1; acq_po=-1; acq_w=-1
 acq_dr=-1; acq_dp=-1; acq_du=-1; acq_dpo=-1; acq_dw=-1
 acq_reset=false; acq_frozen='[]'; acq_unparsed='[]'; acq_detail='[]'; acq_etat=''; acq_part=-1
-if acq_raw=$(cscli_agent metrics show acquisition -o json 2>/dev/null) || acq_raw=$(cscli_agent metrics -o json 2>/dev/null); then
+# Une sortie de `cscli` est ramenée à UN objet JSON compact avant d'entrer dans l'objet `{"pods":{…}}` que lit le
+# calcul : deux valeurs à la suite, un tableau ou une sortie vide sont une forme inconnue, jamais une entrée de plus.
+cs_objet() { jq -c -s 'if length == 1 and (.[0] | type) == "object" then .[0] else error("forme") end' 2>/dev/null; }
+# Borne de pods lus par passage (une exécution chacun) : un ordre de grandeur de conception — un parc de quelques
+# nœuds est lu en entier, un grand parc ne fait pas d'un passage de cinq minutes une rafale d'exécutions.
+CS_PODS_BORNE=16
+cs_pods_ref=''; cs_pods_kube=''; cs_pods_c=''; cs_pods_de=''
+if [ "$CS_AGENT_PAR_KUBE" -eq 1 ]; then cs_pods_ref=$AGENT_REF; cs_pods_kube=$KUBE; cs_pods_c="-c $ALOG_C"; cs_pods_de="de l'agent"
+elif [ "$CS_LAPI_PAR_KUBE" -eq 1 ]; then cs_pods_ref="deploy/$LAPI"; cs_pods_kube=$CS_LAPI_KUBE; cs_pods_de="de la LAPI"
+fi
+cs_pods=-1; cs_pods_liste=0; cs_pods_lus=0; cs_pods_ko=0; cs_pods_noms=''; cs_pods_json=''; cs_pods_ko_json=''
+if [ -n "$cs_pods_ref" ]; then
+  case "$cs_pods_ref" in ds/*) _q='.status.currentNumberScheduled' ;; *) _q='.status.replicas' ;; esac
+  _sel=''
+  if _x=$($cs_pods_kube -n "$NS" get "$cs_pods_ref" -o json 2>/dev/null); then
+    _c=$(printf '%s' "$_x" | jq -r "$_q // empty" 2>/dev/null) || _c=''
+    case "$_c" in ''|*[!0-9]*) ;; *) cs_pods=$_c ;; esac
+    # shellcheck disable=SC2016
+    _sel=$(printf '%s' "$_x" | jq -r '.spec.selector | if ((.matchExpressions // []) | length) > 0 then empty
+        else (.matchLabels // {}) | to_entries | map("\(.key)=\(.value)") | join(",") end' 2>/dev/null) || _sel=''
+    case "$_sel" in *[!A-Za-z0-9._/=,-]*) _sel='' ;; esac
+  fi
+  if [ -n "$_sel" ] && _x=$($cs_pods_kube -n "$NS" get pods -l "$_sel" -o json 2>/dev/null); then
+    cs_pods_noms=$(printf '%s' "$_x" | jq -r '[.items[] | select(.status.phase != "Succeeded" and .status.phase != "Failed")
+        | .metadata.name | strings] | sort | .[]' 2>/dev/null) || cs_pods_noms=''
+    for _p in $cs_pods_noms; do
+      case "$_p" in *[!a-z0-9.-]*) cs_pods_noms=''; cs_pods_liste=0; break ;; esac
+      cs_pods_liste=$((cs_pods_liste + 1))
+    done
+  fi
+  # shellcheck disable=SC2086
+  if [ "$cs_pods_liste" -gt 0 ]; then
+    _i=0
+    for _p in $cs_pods_noms; do
+      _i=$((_i + 1))
+      [ "$_i" -le "$CS_PODS_BORNE" ] || break
+      if [ "$cs_pods_liste" -gt 1 ]; then _k=$_p; else _k=''; fi
+      if _r=$($cs_pods_kube -n "$NS" exec "pod/$_p" $cs_pods_c -- cscli metrics -o json 2>/dev/null) \
+         && _o=$(printf '%s' "$_r" | cs_objet) && [ -n "$_o" ]; then
+        cs_pods_lus=$((cs_pods_lus + 1)); cs_pods_json="$cs_pods_json${cs_pods_json:+,}\"$_k\":$_o"
+      else
+        cs_pods_ko=$((cs_pods_ko + 1)); cs_pods_ko_json="$cs_pods_ko_json${cs_pods_ko_json:+,}\"$_k\""
+      fi
+    done
+    [ "$cs_pods" -ge "$cs_pods_liste" ] || cs_pods=$cs_pods_liste
+    [ "$cs_pods_ko" -eq 0 ] || _cs_ko="$_cs_ko acquisition/pods"
+  fi
+fi
+acq_lu=0; acq_in=''
+if [ "$cs_pods_liste" -gt 0 ]; then
+  if [ "$cs_pods_lus" -gt 0 ]; then acq_lu=1; acq_in="{\"pods\":{$cs_pods_json}}"; fi
+elif acq_raw=$(cscli_agent metrics show acquisition -o json 2>/dev/null) || acq_raw=$(cscli_agent metrics -o json 2>/dev/null); then
+  acq_lu=1
+  if _o=$(printf '%s' "$acq_raw" | cs_objet) && [ -n "$_o" ]; then acq_in="{\"pods\":{\"\":$_o}}"; fi
+fi
+if [ "$acq_lu" -eq 1 ]; then
   acq_prev=null
   if [ -r "$ACQ_STATE" ]; then
     acq_prev=$(jq -c 'if type == "object" and all(.[]; type == "object" and all(.[]; type == "number")) then . else null end' "$ACQ_STATE" 2>/dev/null) || acq_prev=null
     [ -n "$acq_prev" ] || acq_prev=null
   fi
+  # Entrée : `{"pods": {<pod>: <sortie de cscli>}}`, la clé de pod vide quand un seul processus est lu. Les
+  # différences se calculent PAR POD et par source (clé d'état `<pod> <source>`, ou la source seule), puis
+  # s'agrègent par source, dans l'ordre où les sources apparaissent ; l'état garde les entrées des pods en échec.
   # shellcheck disable=SC2016
-  if acq_out=$(printf '%s' "$acq_raw" | jq -c --argjson prev "$acq_prev" --argjson seuil "$CS_WL_SEUIL" '
+  if [ -n "$acq_in" ] && acq_out=$(printf '%s' "$acq_in" | jq -c --argjson prev "$acq_prev" --argjson seuil "$CS_WL_SEUIL" --argjson ko "[$cs_pods_ko_json]" '
       def n: if . == null then 0 elif type == "number" then . else error("compteur non numerique") end;
       ["reads","parsed","unparsed","pour","whitelisted"] as $K
-      | if type != "object" then error("forme") else . end
-      | (.acquisition // {}) as $a
-      | if ($a | type) != "object" then error("forme") else . end
+      | if type != "object" or (.pods | type) != "object" then error("forme") else . end
       | ($prev | type == "object") as $has
-      | [ $a | to_entries[]
+      | [ .pods | to_entries[] | .key as $pod | .value
+          | if type != "object" then error("forme") else . end
+          | (.acquisition // {}) as $a
+          | if ($a | type) != "object" then error("forme") else . end
+          | $a | to_entries[]
           | if (.value | type) != "object" then error("forme") else . end
           | .key as $s | .value as $v
+          | (if $pod == "" then $s else "\($pod) \($s)" end) as $cle
           | (reduce $K[] as $k ({}; .[$k] = ($v[$k] | n))) as $c
-          | (if $has then ($prev[$s] // {}) else null end) as $p
+          | (if $has then ($prev[$cle] // {}) else null end) as $p
           | ($p != null and any($K[]; $c[.] < ($p[.] // 0))) as $reset
-          | {source: $s, c: $c, reset: $reset,
-             d: (reduce $K[] as $k ({}; .[$k] = (if $p == null then -1 elif $reset then $c[$k] else $c[$k] - ($p[$k] // 0) end)))} ] as $src
+          | {cle: $cle, source: $s, c: $c, reset: $reset,
+             d: (reduce $K[] as $k ({}; .[$k] = (if $p == null then -1 elif $reset then $c[$k] else $c[$k] - ($p[$k] // 0) end)))} ] as $e
+      | (reduce $e[] as $x ({o: [], v: {}};
+           if .v[$x.source] == null then .o += [$x.source] | .v[$x.source] = ($x | {source, c, d, reset})
+           else .v[$x.source] |= (.c = (reduce $K[] as $k (.c; .[$k] += $x.c[$k]))
+                                  | .d = (if $has then (reduce $K[] as $k (.d; .[$k] += $x.d[$k])) else .d end)
+                                  | .reset = (.reset or $x.reset)) end)) as $g
+      | [ $g.o[] | $g.v[.] ] as $src
       | (reduce $K[] as $k ({}; .[$k] = ([$src[].c[$k]] | add // 0))) as $tot
       | (reduce $K[] as $k ({}; .[$k] = (if $has then ([$src[].d[$k]] | add // 0) else -1 end))) as $dtot
       | (if $has then $dtot else $tot end) as $b
@@ -308,7 +405,10 @@ if acq_raw=$(cscli_agent metrics show acquisition -o json 2>/dev/null) || acq_ra
                             | select($x.reads > 0 and $x.parsed == 0 and $x.whitelisted == 0) | .source ][:100]
                      else [] end),
           detail: [ $src[:100][] | {source} + .c + (.d | with_entries(.key += "_delta")) ],
-          etat: (reduce $src[] as $x ({}; .[$x.source] = $x.c)) }' 2>/dev/null); then
+          etat: ((if $has then ($prev | with_entries(select((.key | contains(" "))
+                                                         and ((.key | split(" ")[0]) as $pp | any($ko[]; . == $pp)))))
+                  else {} end)
+                 + (reduce $e[] as $x ({}; .[$x.cle] = $x.c))) }' 2>/dev/null); then
     # Chaque morceau est RE-VALIDÉ avant d'entrer dans le battement : un `jq` qui rend 0 sans rien
     # écrire (bouchon, binaire tronqué) ne doit ni faire tomber le capteur sous `set -u` ni publier
     # un JSON cassé — c'est une lecture illisible, et elle se dit comme telle.
@@ -377,12 +477,17 @@ fi
 WL_STATE="$STATE/crowdsec-whitelists.json"
 TS_STATE="$STATE/crowdsec-scenarios-atteints.ts"
 wl_total=-1; wl_prive=false; wl_base=''; wl_rep=''; wl_etat=null
+# Lecture par pod : la répartition vient de la MÊME sortie que l'acquisition (une exécution par pod), clé d'état
+# `<pod> <nœud>` au-delà d'un pod, entrées des pods en échec gardées ; un pod lu dont la sortie n'a pas de section
+# `whitelists` rend la répartition inconnue.
 if [ -n "$acq_etat" ]; then
-  wl_raw=''
-  if _x=$(cscli_agent metrics show whitelists -o json 2>/dev/null) && printf '%s' "$_x" | jq -e '(.whitelists | type) == "object"' >/dev/null 2>&1; then
-    wl_raw=$_x
+  wl_in=''
+  if [ "$cs_pods_liste" -gt 0 ]; then
+    wl_in=$acq_in
+  elif _x=$(cscli_agent metrics show whitelists -o json 2>/dev/null) && printf '%s' "$_x" | jq -e '(.whitelists | type) == "object"' >/dev/null 2>&1; then
+    if _o=$(printf '%s' "$_x" | cs_objet) && [ -n "$_o" ]; then wl_in="{\"pods\":{\"\":$_o}}"; fi
   elif _x=$(cscli_agent metrics -o json 2>/dev/null); then
-    wl_raw=$_x
+    if _o=$(printf '%s' "$_x" | cs_objet) && [ -n "$_o" ]; then wl_in="{\"pods\":{\"\":$_o}}"; fi
   fi
   wl_prev=null
   if [ -r "$WL_STATE" ]; then
@@ -390,22 +495,28 @@ if [ -n "$acq_etat" ]; then
     [ -n "$wl_prev" ] || wl_prev=null
   fi
   # shellcheck disable=SC2016
-  if [ -n "$wl_raw" ] && wl_out=$(printf '%s' "$wl_raw" | jq -c --argjson prev "$wl_prev" '
+  if [ -n "$wl_in" ] && wl_out=$(printf '%s' "$wl_in" | jq -c --argjson prev "$wl_prev" --argjson ko "[$cs_pods_ko_json]" '
       def n: if . == null then 0 elif type == "number" and . >= 0 then floor else error("compteur") end;
-      if type != "object" or (.whitelists | type) != "object" then error("forme") else . end
-      | [ .whitelists | to_entries[]
+      if type != "object" or (.pods | type) != "object" then error("forme") else . end
+      | [ .pods | to_entries[] | .key as $pod | .value
+          | if type != "object" or (.whitelists | type) != "object" then error("forme") else . end
+          | .whitelists | to_entries[]
           | if (.value | type) != "object" then error("forme") else . end
-          | {nom: .key, c: ([ .value[] | if type != "object" then error("forme") else (.whitelisted | n) end ] | add // 0)} ] as $l
+          | {cle: (if $pod == "" then .key else "\($pod) \(.key)" end), nom: .key,
+             c: ([ .value[] | if type != "object" then error("forme") else (.whitelisted | n) end ] | add // 0)} ] as $l
       | ($prev | type == "object") as $has
-      | [ $l[] | (if $has then $prev[.nom] else null end) as $p
+      | [ $l[] | (if $has then $prev[.cle] else null end) as $p
           | . + {d: (if $p == null or .c < $p then .c else .c - $p end)} ] as $x
-      | ([ $x[] | select(.d > 0) ] | sort_by(-.d, .nom)) as $nz
+      | ([ $x | group_by(.nom)[] | {nom: .[0].nom, d: (map(.d) | add)} | select(.d > 0) ] | sort_by(-.d, .nom)) as $nz
       | { total: ([ $nz[].d ] | add // 0),
           prive: (($nz | length) > 0 and all($nz[]; .nom == "crowdsecurity/whitelists")),
           base: (if $has then "fenetre" else "demarrage" end),
           rep: ([ $nz[:10][] | "\(.nom | gsub("[^A-Za-z0-9/_.:@-]"; "?") | .[:80]) : \(.d)" ] | join(", ")
                 + (if ($nz | length) > 10 then ", +\(($nz | length) - 10) autre(s)" else "" end)),
-          etat: (reduce $l[] as $e ({}; .[$e.nom] = $e.c)) }' 2>/dev/null); then
+          etat: ((if $has then ($prev | with_entries(select((.key | contains(" "))
+                                                         and ((.key | split(" ")[0]) as $pp | any($ko[]; . == $pp)))))
+                  else {} end)
+                 + (reduce $l[] as $e ({}; .[$e.cle] = $e.c))) }' 2>/dev/null); then
     _wt=$(printf '%s' "$wl_out" | jq -r '.total' 2>/dev/null) || _wt=''
     _wp=$(printf '%s' "$wl_out" | jq -r '.prive' 2>/dev/null) || _wp=''
     _wb=$(printf '%s' "$wl_out" | jq -r '.base' 2>/dev/null) || _wb=''
@@ -560,22 +671,31 @@ if [ "$acq_unparsed" != '[]' ]; then
   hmsg="$hmsg — acquisition : une source au moins lit sans rien analyser (parseur cassé ou format de journal changé), ses lignes n'atteignent pas les scénarios (acq_unparsed_sources)"
   hfields_lisent_sans_analyser="{\"acq_unparsed_sources\":$acq_unparsed}"
 fi
-# P10.32-g — combien de pods de l'agent existent, combien ont été lus (2 bis, LIMITE DITE) : seulement quand
-# l'agent est lu par `exec` dans la ressource kube.
+# P10.32-g — combien de pods de la ressource lue existent, combien ont été lus (2 bis) : seulement quand
+# l'acquisition est lue par `exec` dans une ressource kube (agent, ou LAPI en repli).
 hfields_pods_de_l_agent=''
-if [ "$CS_AGENT_PAR_KUBE" -eq 1 ]; then
-  case "$AGENT_REF" in
-    ds/*) _q='{.status.currentNumberScheduled}' ;;
-    *) _q='{.status.replicas}' ;;
-  esac
-  cs_pods=-1
-  _x=$($KUBE -n "$NS" get "$AGENT_REF" -o "jsonpath=$_q" 2>/dev/null) || _x=''
-  case "$_x" in ''|*[!0-9]*) ;; *) cs_pods=$_x ;; esac
-  cs_pods_lus=0; [ "$acq_n" -ge 0 ] && cs_pods_lus=1
-  if [ "$cs_pods" -lt 0 ]; then
-    hmsg="$hmsg — acquisition : $cs_pods_lus pod de l'agent lu, nombre de pods de l'agent non lu : les compteurs ne sont pas ceux du cluster"
-  elif [ "$cs_pods" -gt "$cs_pods_lus" ]; then
-    hmsg="$hmsg — acquisition : $cs_pods_lus pod de l'agent lu sur $cs_pods : les compteurs ne sont pas ceux du cluster"
+if [ -n "$cs_pods_ref" ]; then
+  if [ "$cs_pods_liste" -gt 0 ]; then
+    # Des sorties lues mais un calcul qui échoue : rien n'est retenu, aucun pod n'est dit lu, et les sorties lues
+    # sont dites illisibles (elles ne sont ni « en échec » ni « non lues »).
+    _ill=0; _ill_txt=''
+    if [ "$acq_n" -lt 0 ] && [ "$cs_pods_lus" -gt 0 ]; then
+      _ill=$cs_pods_lus; cs_pods_lus=0; _ill_txt=", $_ill lu(s) mais illisible(s)"
+    fi
+    if [ "$cs_pods_lus" -lt "$cs_pods" ]; then
+      hmsg="$hmsg — acquisition : $cs_pods_lus pod(s) $cs_pods_de lu(s) sur $cs_pods ($cs_pods_ko en échec$_ill_txt, $((cs_pods - _ill - cs_pods_lus - cs_pods_ko)) non lu(s), au plus $CS_PODS_BORNE lus par passage) : les compteurs ne sont pas ceux du cluster"
+    fi
+  else
+    cs_pods_lus=0; [ "$acq_n" -ge 0 ] && cs_pods_lus=1
+    if [ "$cs_pods" -lt 0 ]; then
+      hmsg="$hmsg — acquisition : $cs_pods_lus pod $cs_pods_de lu, nombre de pods $cs_pods_de non lu (liste des pods illisible : un seul lu, par la ressource) : les compteurs ne sont pas ceux du cluster"
+    elif [ "$cs_pods" -gt "$cs_pods_lus" ]; then
+      hmsg="$hmsg — acquisition : $cs_pods_lus pod $cs_pods_de lu sur $cs_pods (liste des pods illisible : un seul lu, par la ressource) : les compteurs ne sont pas ceux du cluster"
+    fi
+  fi
+  # Un pod non lu ne fait jamais descendre la sévérité : une vue partielle est une réserve.
+  if [ "$cs_pods" -lt 0 ] || [ "$cs_pods_lus" -lt "$cs_pods" ]; then
+    if [ "$hsev" -lt 1 ]; then hsev=1; fi
   fi
   hfields_pods_de_l_agent="{\"acq_agent_pods\":$cs_pods,\"acq_agent_pods_read\":$cs_pods_lus}"
 fi
@@ -592,7 +712,7 @@ events="$events${events:+,}$(heartbeat crowdsec "$hmsg" "$hfields" "$hsev")"
 # `crowdsec-acquisition.json` (P10.32-g), n'est mis en attente que sur une acquisition lue — elle
 # nomme la lecture ratee, et `de-collector-unavailable` (severite 2) alerte dessus.
 if [ -n "$_cs_ko" ]; then
-  plume_lecture_partielle crowdsec source_illisible "lecture(s) CrowdSec en echec ce passage :$_cs_ko. Les alertes et l'etat du moteur de cette portee ne sont PAS observes ; l'absence d'attaque ne peut PAS en etre conclue."
+  plume_lecture_partielle crowdsec source_illisible "lecture(s) CrowdSec en echec ce passage :$_cs_ko (acces : LAPI par $CS_ACCES, agent par $CS_ACCES_AGENT). Les alertes et l'etat du moteur de cette portee ne sont PAS observes ; l'absence d'attaque ne peut PAS en etre conclue."
 fi
 # P10.32-g — aveu DISTINCT (cause propre, donc enveloppe propre) : ce que le moteur LIT n'est pas établi.
 # LA CLÉ DE DÉDOUBLONNAGE NE PORTE PAS LES COMPTES. Le détail en porte (lignes lues, analysées) et,

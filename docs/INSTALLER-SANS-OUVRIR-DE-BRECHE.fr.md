@@ -590,7 +590,9 @@ droits d'administration du cluster.** Pour réduire :
   `kube-state` et `kube-rbac` ; `pods/log` sur le namespace de Traefik pour `web` ; `pods/exec` — lire
   un journal ou lancer `mc`/`cscli` **dans** le pod — sur le seul namespace visé pour `mail`, `minio`,
   `bans`, `crowdsec` et le responder. `pods/exec` revient à exécuter du code dans ce pod : ne l'accordez
-  nulle part ailleurs ;
+  nulle part ailleurs. `crowdsec` demande aussi, sur son seul namespace, `get` sur le DaemonSet ou le
+  Deployment qui porte l'acquisition et `list` sur `pods` : il exécute `cscli` dans CHACUN de leurs pods.
+  Sans `list`, il n'en lit qu'un, et son battement le dit ;
 - n'activez que les capteurs dont vous lisez la sortie. *Ce découpage n'a pas été joué ici : vérifiez
   chaque capteur par sa requête de preuve après le changement.*
 

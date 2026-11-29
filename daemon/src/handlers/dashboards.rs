@@ -131,8 +131,8 @@ impl DroitDuTableau {
     /// panneau du tableau (`porte_et_portee_du_tableau`, `panneau_editable`), le rattacher à une vue ou l'en retirer
     /// (`view_dashboards_add`, `view_dashboard_remove`), en capturer un instantané (`snapshot_create`). Vague CH : il le
     /// TROUVE dans la liste (`dash_list`) et le lit (`dash_get`), les champs illisibles servis vides
-    /// (`texte_servi_d_une_colonne_de_droit`), et il le RETIRE (`dash_delete`, avec ses panneaux) : c'est la réparation,
-    /// aucune route n'écrit `owner`. `dash_update` d'un tableau dont la visibilité est de type inattendu la juge « pas
+    /// (`texte_servi_d_une_colonne_de_droit`), et il le RETIRE (`dash_delete`, avec ses panneaux), ou réécrit son
+    /// propriétaire en texte (`dash_owner_set`, `POST /api/dashboard/{id}/owner`). `dash_update` d'un tableau dont la visibilité est de type inattendu la juge « pas
     /// encore commune » : un corps qui publie rend le 409 de la porte de partage et n'écrit rien, tout autre corps
     /// s'applique (poser `private` répare la colonne) ; un tableau dont seul le propriétaire est de type inattendu se
     /// modifie comme avant. Vague CI : il lit les données d'un panneau du tableau (`panel_access`), comme celles d'un
@@ -951,8 +951,8 @@ pub(crate) async fn dash_delete(State(st): State<AppState>, Extension(au): Exten
     // compris) : il ne dit rien qu'il ne voie déjà.
     // `P11.25-f` (vague CH) — le droit se lit en `DroitDuTableau` : un propriétaire ou une visibilité de type inattendu
     // est, pour tout compte sauf l'administrateur, le 404 nu d'un identifiant absent, rien n'est supprimé ; l'administrateur
-    // le lit sous un propriétaire vide, a l'autorité de propriétaire, et le RETIRE avec ses panneaux — c'est la réparation
-    // de la ligne, qu'aucune route n'écrit. La lecture en `String` d'avant servait le 503 d'une lecture ratée à tous.
+    // le lit sous un propriétaire vide, a l'autorité de propriétaire, et le RETIRE avec ses panneaux ; il peut aussi réécrire
+    // le propriétaire en texte sans rien retirer (`dash_owner_set`). La lecture en `String` d'avant servait le 503 d'une lecture ratée à tous.
     let lecture = conn
         .query_row("SELECT COALESCE(owner,''),COALESCE(visibility,'shared') FROM dashboard WHERE id=?1", params![id], |r| {
             DroitDuTableau::de_la_ligne(r, 0, 1)
@@ -1014,6 +1014,409 @@ pub(crate) async fn dash_delete(State(st): State<AppState>, Extension(au): Exten
             panneau_avoue::cache_invalider_panneau(&conn, *pid);
         }
         StatusCode::NO_CONTENT.into_response()
+    })
+}
+
+/// `P11.25-f` — le corps de `POST /api/dashboard/{id}/owner` ne porte pas le nom d'une identité : champ `owner` absent,
+/// d'un autre type que le texte, vide, ou un nom qu'aucune identité ne peut porter — hors de la forme d'un nom présenté
+/// par l'en-tête du SSO ([`nom_qu_un_en_tete_d_annuaire_peut_porter`]) ET inconnu du démon dans l'étendue de l'appelant
+/// ([`EtendueDeLaConnaissance`]). Rien n'est écrit.
+pub(crate) const CAUSE_PROPRIETAIRE_INVALIDE: &str = "PROPRIÉTAIRE INVALIDE : `owner` vaut le nom d'une identité, un \
+     texte non vide de caractères ASCII imprimables (espace et tabulation compris, en tête et en fin aussi : la forme \
+     d'un nom que l'en-tête du SSO peut présenter), ou un nom que le démon connaît déjà (compte ou inventaire des accès de ce tenant, \
+     droit sur ce tenant ; et, pour l'exploitant de l'installation, son administrateur) — rien n'est écrit.";
+/// `P11.25-f` — le nom est hors de la forme d'un nom présenté par l'en-tête du SSO, et la connaissance du compte n'a pas
+/// pu être lue : il n'est ni admis ni refusé comme invalide.
+pub(crate) const CAUSE_PROPRIETAIRE_NON_ECRIT_NOM_NON_JUGE: &str = "PROPRIÉTAIRE NON ÉCRIT, NOM NON JUGÉ : ce nom n'a \
+     pas la forme d'un nom que l'en-tête du SSO peut présenter, et la table des comptes, l'inventaire des accès ou le \
+     plan de contrôle n'a pas pu être lu pour dire si le démon le connaît — ce n'est PAS « nom invalide ». RIEN n'est \
+     écrit. Réessayez ; si le refus persiste, ces tables sont illisibles.";
+/// `P11.25-f` — le propriétaire courant du tableau n'a pas été lu : rien n'est jugé ni écrit. Ne nomme pas une transaction
+/// annulée : c'est la lecture qui manque.
+pub(crate) const CAUSE_PROPRIETAIRE_NON_ECRIT_TABLEAU_NON_LU: &str = "PROPRIÉTAIRE NON ÉCRIT, TABLEAU DE BORD NON LU : la \
+     base n'a pas rendu ce tableau de bord (son propriétaire) — ce n'est PAS une absence, c'est une lecture qui n'a pas eu \
+     lieu. RIEN n'est écrit : le propriétaire est celui d'avant. Réessayez ; si le refus persiste, la table des tableaux de \
+     bord est illisible.";
+/// `P11.25-f` — l'écriture du propriétaire, le compte de ses panneaux privés ou sa trace d'audit refusé, ou une écriture
+/// sans effet, ou le `COMMIT` refusé : la transaction est annulée (`OUVERTURE_DE_L_ECRITURE_NON_PRISE`, web/core.js).
+pub(crate) const CAUSE_PROPRIETAIRE_INCHANGE: &str = "PROPRIÉTAIRE INCHANGÉ : la base n'a pas pris l'écriture du \
+     propriétaire, le compte de ses panneaux privés ou sa trace d'audit, et la transaction est annulée — le propriétaire \
+     est celui d'avant et aucune trace n'est écrite : pas de changement de droit sans trace. Réessayez ; si le refus \
+     persiste, la base est en lecture seule, pleine ou verrouillée.";
+/// `P11.25-f` — le `BEGIN` de ce geste refusé (`OUVERTURE_DE_LA_TRANSACTION_NON_PRISE`, web/core.js).
+pub(crate) const CAUSE_PROPRIETAIRE_INCHANGE_TRANSACTION_NON_OUVERTE: &str = "PROPRIÉTAIRE INCHANGÉ : la base n'a pas pris \
+     la transaction du changement de propriétaire (BEGIN refusé : verrou tenu, ou transaction d'un autre geste pendante \
+     sur l'écrivain) — RIEN n'est écrit. Réessayez ; s'il est refusé encore, l'écrivain est occupé ou bloqué.";
+/// `P11.25-f` — servie sous `previous_owner_cause` quand l'ancien propriétaire est d'un type inattendu (BLOB, texte qui
+/// n'est pas de l'UTF-8) : sa valeur n'est jamais recopiée, `previous_owner` vaut `null`.
+pub(crate) const PHRASE_PROPRIETAIRE_PRECEDENT_NON_ETABLI: &str = "propriétaire précédent non établi : la colonne portait \
+     une valeur d'un type inattendu, qui n'est pas recopiée ; elle est remplacée par le nom écrit.";
+/// `P11.25-f` — servie sous `owner_known_cause` quand la connaissance du compte n'a pas pu être lue : `owner_known` vaut
+/// `null`, ce n'est pas « inconnu ».
+pub(crate) const PHRASE_CONNAISSANCE_DU_COMPTE_NON_ETABLIE: &str = "connaissance du compte non établie : la table des \
+     comptes, l'inventaire des accès ou le plan de contrôle n'a pas pu être lu — ce n'est PAS « compte inconnu ». Le \
+     propriétaire est écrit.";
+/// `P11.25-f` — servie sous `consequence` à chaque changement écrit : ce que le geste fait des panneaux privés.
+pub(crate) const PHRASE_DES_PANNEAUX_PRIVES_TRANSMIS: &str = "les panneaux privés (`private_panels`) et les requêtes \
+     privées (`private_query_panels`) de ce tableau de bord sont désormais servis au nouveau propriétaire, et ne le sont \
+     plus à l'ancien.";
+/// `P11.25-f` — servie sous `account_consequence` quand le nouveau propriétaire n'a pas de ligne dans la table des
+/// comptes (`name_held_without_account`, la lecture de `users_lookups::ce_que_le_nom_tient_sans_compte`, celle-là même
+/// que jugent la création d'un compte local et la fédération), que ce nom a la forme d'un compte local et qu'aucun plan
+/// de contrôle ne tient les identités : c'est alors ce qu'il tient qui refuse sa création (`user_create`, 409 et le
+/// détail `ce_que_le_nom_tient`). Un nom réservé (administrateur de configuration, identité de la démonstration) y est
+/// refusé avant, pour sa propre cause : la phrase le dit sans juger si ce nom l'est, ce que l'administrateur d'un tenant
+/// n'apprend pas par cette route ([`EtendueDeLaConnaissance`]).
+pub(crate) const PHRASE_NOM_TENU_SANS_COMPTE: &str = "ce nom n'a pas de ligne dans la table des comptes et tient \
+     désormais ce tableau de bord (`name_held_without_account`) : tant qu'il tient des lignes sans compte, la création \
+     d'un compte local de ce nom est refusée (409, détail `ce_que_le_nom_tient`) — un nom réservé, administrateur de \
+     configuration ou identité de la démonstration, l'est de toute façon, pour sa propre cause —, et sa fédération \
+     (OIDC, SAML, LDAP) aussi, sauf si l'annuaire l'a déjà présenté par les en-têtes (`vu_par_l_annuaire`).";
+/// `P11.25-f` — servie sous `account_consequence` à la place de [`PHRASE_NOM_TENU_SANS_COMPTE`] quand le nom est hors de
+/// la forme d'un compte local (`users_lookups::forme_d_un_nom_de_compte_local`) ou porte le préfixe réservé aux
+/// accréditations d'engagement : `user_create` ne crée jamais de compte de ce nom, qu'il tienne des lignes ou non.
+pub(crate) const PHRASE_NOM_TENU_SANS_COMPTE_HORS_FORME_LOCALE: &str = "ce nom n'a pas de ligne dans la table des \
+     comptes et tient désormais ce tableau de bord (`name_held_without_account`). Aucun compte local de ce nom ne se \
+     crée, avec ou sans ce tableau : il est hors de la forme d'un compte local (lettres et chiffres ASCII, `.`, `_`, `-`, \
+     sans le préfixe réservé `eng-cred-`). Tant qu'il tient des lignes sans compte, sa fédération (OIDC, SAML, LDAP) est \
+     refusée, sauf si l'annuaire l'a déjà présenté par les en-têtes (`vu_par_l_annuaire`).";
+/// `P11.25-f` — servie sous `account_consequence` à la place de [`PHRASE_NOM_TENU_SANS_COMPTE`] quand un plan de contrôle
+/// tient les identités (mode multi-tenant) et que le nom a la forme d'un compte local : `user_create` y refuse toute
+/// création (409, identité de plateforme), qu'il tienne des lignes ou non. Un nom réservé (administrateur de
+/// configuration, identité de la démonstration) y est refusé avant le plan, pour sa propre cause (son propre 409) : la
+/// phrase le dit sans juger si ce nom l'est, ce que l'administrateur d'un tenant n'apprend pas par cette route
+/// ([`EtendueDeLaConnaissance`]).
+pub(crate) const PHRASE_NOM_TENU_SANS_COMPTE_SOUS_PLAN_DE_CONTROLE: &str = "ce nom n'a pas de ligne dans la table des \
+     comptes et tient désormais ce tableau de bord (`name_held_without_account`). Aucun compte local ne se crée dans ce \
+     tenant, avec ou sans ce tableau : sa création est refusée, l'identité vit dans le plan de contrôle (409, identité \
+     de plateforme) — un nom réservé, administrateur de configuration ou identité de la démonstration, l'est de toute \
+     façon, pour sa propre cause. Tant qu'il tient des lignes sans compte, sa fédération (OIDC, SAML, LDAP) est \
+     refusée, sauf si l'annuaire l'a déjà présenté par les en-têtes (`vu_par_l_annuaire`).";
+
+/// `P11.25-f` — la phrase de `account_consequence` d'un nom sans compte, choisie dans l'ordre des refus de
+/// `user_create` (forme, puis plan de contrôle, puis ce que le nom tient) sur des faits que l'appelant connaît déjà : le
+/// nom lui-même et le mode de l'installation.
+fn phrase_de_la_creation_d_un_nom_tenu(st: &AppState, nom: &str) -> &'static str {
+    if !crate::handlers::users_lookups::forme_d_un_nom_de_compte_local(nom) || nom.starts_with(crate::handlers::engagement::ENG_CRED_PREFIX) {
+        PHRASE_NOM_TENU_SANS_COMPTE_HORS_FORME_LOCALE
+    } else if st.tenants.control.is_some() {
+        PHRASE_NOM_TENU_SANS_COMPTE_SOUS_PLAN_DE_CONTROLE
+    } else {
+        PHRASE_NOM_TENU_SANS_COMPTE
+    }
+}
+/// `P11.25-f` — servie sous `name_held_without_account_cause` quand cette lecture n'a pas eu lieu : la valeur est `null`,
+/// ce n'est pas « rien de tenu ».
+pub(crate) const PHRASE_NOM_TENU_NON_ETABLI: &str = "ce que le nom tient sans compte n'est pas établi : la table des \
+     comptes, l'inventaire des accès ou une table d'objets n'a pas pu être lu — ce n'est PAS « rien de tenu ». S'il n'a \
+     pas de compte, la création d'un compte local de ce nom et sa fédération peuvent être refusées. Le propriétaire est \
+     écrit.";
+
+/// `P11.25-f` — LA FORME LA PLUS LARGE D'UN NOM QU'UNE IDENTITÉ ENCORE JAMAIS VUE PEUT PORTER : celle que l'en-tête du SSO
+/// présente (`auth.rs`, `HeaderValue::to_str` puis non vide, sans autre forme : caractères ASCII imprimables, espace et
+/// tabulation), BLANC EN TÊTE ET EN FIN COMPRIS. En HTTP/1.1, l'analyseur retire l'espace et la tabulation qui ouvrent et
+/// ferment la valeur d'un en-tête (httparse) ; en HTTP/2 rien ne les retire (h2 construit la valeur par
+/// `HeaderValue::from_bytes`, `auth.rs` ne la rogne pas), et le démon parle HTTP/2 : en TLS natif, où h2 est annoncé en
+/// premier, et en clair par h2c. Une identité SSO peut donc porter un nom entouré de blancs ; refuser cette forme lui
+/// retirerait son tableau dès que l'inventaire des accès, plafonné, l'a perdu. Elle contient la forme des comptes locaux et fédérés (lettres et chiffres ASCII, `.`, `_`, `-`), et celle des
+/// identités de forme courriel que présentent les mandataires d'authentification. Un nom hors de cette forme n'est admis
+/// que si l'appelant peut apprendre que le démon le connaît ([`connaissance_du_compte`]) : une ligne de compte de sa base,
+/// ou, pour l'exploitant de l'installation, l'administrateur de configuration, dont le nom n'a pas de forme imposée.
+pub(crate) fn nom_qu_un_en_tete_d_annuaire_peut_porter(nom: &str) -> bool {
+    !nom.is_empty() && nom.chars().all(|c| c == '\t' || (' '..='~').contains(&c))
+}
+
+/// `P11.25-f` — ce que la lecture de `users_lookups::ce_que_le_nom_tient_sans_compte` rend, en valeur servie : `false`
+/// (le nom a un compte, ou ne tient rien), le détail (`vu_par_l_annuaire`, `lignes`), ou `null` quand elle n'a pas eu
+/// lieu.
+fn ce_que_tient_le_nouveau_proprietaire(conn: &Connection, nom: &str) -> Value {
+    match crate::handlers::users_lookups::ce_que_le_nom_tient_sans_compte(conn, nom) {
+        Ok(None) => json!(false),
+        Ok(Some(tenue)) => tenue,
+        Err(e) => {
+            eprintln!("[dashboards] WARN ce que le nouveau propriétaire tient sans compte n'est pas lu, il est dit non établi : {e}");
+            Value::Null
+        }
+    }
+}
+
+/// `P11.25-f` — les mots de l'audit pour [`ce_que_tient_le_nouveau_proprietaire`] : rien quand le nom a un compte.
+fn tenue_au_registre(tenue: &Value) -> &'static str {
+    match tenue {
+        Value::Null => " ; ce que le nom tient sans compte non établi",
+        Value::Object(o) if o.get("vu_par_l_annuaire") == Some(&json!(true)) => {
+            " ; nom sans compte, déjà présenté par l'annuaire : création d'un compte local de ce nom refusée"
+        }
+        Value::Object(_) => " ; nom sans compte, jamais présenté par l'annuaire : création d'un compte local de ce nom et fédération refusées",
+        _ => "",
+    }
+}
+
+/// `P11.25-f` — CE QUE LE DÉMON SAIT DU COMPTE QU'ON POSE PROPRIÉTAIRE, en trois issues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConnaissanceDuCompte {
+    /// Une lecture l'a trouvé (voir [`connaissance_du_compte`]).
+    Connu,
+    /// Toutes les lectures ont eu lieu et aucune ne l'a trouvé.
+    Inconnu,
+    /// Aucune lecture ne l'a trouvé et au moins une n'a pas eu lieu : ni connu ni inconnu.
+    NonEtablie,
+}
+
+impl ConnaissanceDuCompte {
+    /// La valeur servie sous `owner_known` : `true`, `false`, ou `null` quand elle n'est pas établie.
+    fn servie(self) -> Value {
+        match self {
+            Self::Connu => json!(true),
+            Self::Inconnu => json!(false),
+            Self::NonEtablie => Value::Null,
+        }
+    }
+
+    /// Les mots de l'audit.
+    fn au_registre(self) -> &'static str {
+        match self {
+            Self::Connu => "connu du démon",
+            Self::Inconnu => "inconnu du démon",
+            Self::NonEtablie => "connaissance non établie",
+        }
+    }
+}
+
+/// `P11.25-f` — LES FAITS QUE LA ROUTE CONSULTE POUR DIRE À L'APPELANT SI UN NOM EST CONNU : tout ce qu'elle rend ou écrit
+/// sur ce nom (`owner_known`, le 400 d'un nom hors de la forme d'un en-tête, les phrases, l'audit du tenant) n'en dépend
+/// que de ceux-là.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EtendueDeLaConnaissance {
+    /// Hors mode multi-tenant (l'administrateur est l'exploitant de l'installation), ou un super-administrateur de la
+    /// plateforme appelant : les noms tenus hors de la table, la base de l'appelant, et le plan de contrôle (un droit sur
+    /// ce tenant, ou le super-administrateur de la plateforme).
+    Installation,
+    /// L'administrateur d'un tenant en mode multi-tenant (plan de contrôle ouvert ou dégradé) : les comptes et les accès
+    /// observés de la base de son tenant, et les droits accordés SUR ce tenant ; rien d'autre. Un nom qui n'est que
+    /// super-administrateur, un nom tenu hors de la table, un nom qui n'existe que dans un autre tenant lui sont un nom
+    /// inconnu.
+    Tenant,
+}
+
+impl EtendueDeLaConnaissance {
+    /// Jugée sur `multi_tenant`, non sur la présence du plan de contrôle : en mode dégradé, l'administrateur d'un tenant
+    /// n'est pas plus l'exploitant de l'installation.
+    fn de_l_appelant(st: &AppState, au: &AuthUser) -> Self {
+        if st.multi_tenant && !au.is_superadmin { Self::Tenant } else { Self::Installation }
+    }
+}
+
+/// Ce que le plan de contrôle dit d'un nom pour un tenant : `None` sans plan de contrôle (mode mono-tenant, ou
+/// multi-tenant dégradé), sinon une identité de la plateforme qui a un droit sur ce tenant, ou — étendue
+/// `Installation` seulement — qui est super-administrateur ; pour l'administrateur d'un tenant, la disjonction n'est pas
+/// lue. Lu AVANT de prendre la connexion du tenant : aucun verrou du plan de contrôle n'est pris sous celui de l'écrivain
+/// du tenant.
+fn compte_au_plan_de_controle(st: &AppState, tenant: &str, nom: &str, etendue: EtendueDeLaConnaissance) -> Option<rusqlite::Result<bool>> {
+    let cp = st.tenants.control.as_ref()?;
+    let c = cp.conn.lock();
+    let sql = match etendue {
+        EtendueDeLaConnaissance::Installation => {
+            "SELECT EXISTS(SELECT 1 FROM platform_user p WHERE p.name=?1 AND (p.is_superadmin=1 \
+                 OR EXISTS(SELECT 1 FROM \"grant\" g WHERE g.user_id=p.id AND g.tenant_id=?2)))"
+        }
+        EtendueDeLaConnaissance::Tenant => {
+            "SELECT EXISTS(SELECT 1 FROM platform_user p WHERE p.name=?1 \
+                 AND EXISTS(SELECT 1 FROM \"grant\" g WHERE g.user_id=p.id AND g.tenant_id=?2))"
+        }
+    };
+    Some(c.query_row(sql, params![nom, tenant], |r| r.get::<_, bool>(0)))
+}
+
+/// `P11.25-f` — LE DÉMON CONNAÎT-IL CE COMPTE, DANS L'ÉTENDUE DE L'APPELANT ? Un nom est CONNU quand le démon peut
+/// l'authentifier ou l'a vu s'authentifier : une ligne de la table des comptes de la base de l'appelant (compte local ou
+/// fédéré), une ligne de l'inventaire des accès de cette base (`acces_observe`, toute méthode : l'identité SSO d'en-têtes
+/// n'a jamais de ligne de compte), sous plan de contrôle `plan` (voir [`compte_au_plan_de_controle`]), et — étendue
+/// `Installation` seulement — l'administrateur de configuration ou celui de l'assistant (hors de la table,
+/// `auth::NomsTenusHorsDeLaTable`, que l'administrateur d'un tenant ne lit pas). Une lecture qui le trouve l'emporte sur
+/// une lecture qui a manqué ; sans elle, une lecture manquée rend `NonEtablie`, jamais `Inconnu`. L'inventaire est
+/// plafonné : un nom vu il y a longtemps peut en être sorti, et il est alors dit inconnu s'il n'a pas de compte.
+pub(crate) fn connaissance_du_compte(
+    st: &AppState,
+    conn: &Connection,
+    nom: &str,
+    plan: Option<rusqlite::Result<bool>>,
+    etendue: EtendueDeLaConnaissance,
+) -> ConnaissanceDuCompte {
+    if etendue == EtendueDeLaConnaissance::Installation {
+        let hors_table = crate::auth::NomsTenusHorsDeLaTable::de(st);
+        if hors_table.administrateur_de_configuration == Some(nom) || hors_table.administrateur_de_l_assistant.as_deref() == Some(nom) {
+            return ConnaissanceDuCompte::Connu;
+        }
+    }
+    let lectures = [
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM user WHERE name=?1)", params![nom], |r| r.get::<_, bool>(0)),
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM acces_observe WHERE nom=?1)", params![nom], |r| r.get::<_, bool>(0)),
+    ];
+    let mut manquees = 0;
+    for lecture in lectures.into_iter().chain(plan) {
+        match lecture {
+            Ok(true) => return ConnaissanceDuCompte::Connu,
+            Ok(false) => {}
+            Err(_) => manquees += 1,
+        }
+    }
+    if manquees > 0 { ConnaissanceDuCompte::NonEtablie } else { ConnaissanceDuCompte::Inconnu }
+}
+
+/// `P11.25-f` — `POST /api/dashboard/{id}/owner`, corps `{"owner": "<compte>"}` : L'ADMINISTRATEUR RÉÉCRIT LE PROPRIÉTAIRE
+/// D'UN TABLEAU DE BORD. Sans elle, un tableau dont le propriétaire a quitté l'installation, ou dont la colonne porte une
+/// valeur d'un type inattendu, ne se réparait qu'en le supprimant (la suppression d'un compte local réattribue ses tableaux
+/// à l'administrateur qui le supprime, `P10.24-p`, mais ni une identité de l'annuaire, qui n'a pas de ligne de compte, ni
+/// une colonne d'un type inattendu).
+///
+/// DEUX PORTES : la table des rôles (`route_min_role`, réservé à l'administrateur) et ce gestionnaire (`require_admin`),
+/// AVANT toute lecture du corps jugé ou de la ligne : le refus d'un autre rôle est le même que le tableau existe ou non,
+/// qu'il le lise ou non. La route agit dans la base du tenant de l'appelant (`req_conn!`).
+///
+/// LE COMPTE : tout nom qu'une identité peut porter, et rien d'autre. Un corps sans `owner`, d'un autre type ou vide rend
+/// le 400 `CAUSE_PROPRIETAIRE_INVALIDE`. Un nom de la forme que l'en-tête du SSO peut présenter
+/// ([`nom_qu_un_en_tete_d_annuaire_peut_porter`], qui contient celle des comptes locaux et fédérés et les noms de forme
+/// courriel) est admis ; hors de cette forme, il l'est si le démon le connaît, sinon 400, et 503
+/// `CAUSE_PROPRIETAIRE_NON_ECRIT_NOM_NON_JUGE` quand la connaissance n'a pas pu être lue. Il n'est PAS exigé que la table
+/// des comptes le connaisse : une identité SSO d'en-têtes n'y a jamais de ligne. Tout tableau qu'une identité a créé
+/// (son propriétaire est le nom de l'appelant) peut donc lui être rendu. La réponse et l'audit disent ce que le démon en
+/// sait (`owner_known`, [`connaissance_du_compte`]) dans l'étendue de l'appelant ([`EtendueDeLaConnaissance`]) : en mode
+/// multi-tenant, l'administrateur d'un tenant n'apprend d'un nom que les comptes et les accès observés de son tenant et les
+/// droits accordés sur lui — jamais qu'un nom est super-administrateur de la plateforme, administrateur de l'installation
+/// ou compte d'un autre tenant, ce que la réponse, le 400 d'un nom hors forme et l'audit lui rendent à l'octet comme pour
+/// un nom inconnu. Ils disent aussi ce que le nom tient sans compte une fois écrit, lu dans la seule base de l'appelant
+/// (`name_held_without_account`, la lecture de `users_lookups::ce_que_le_nom_tient_sans_compte` que jugent la création
+/// d'un compte local et la fédération) : sans ligne de compte, la création d'un compte local de ce nom est refusée, et sa
+/// fédération aussi tant que l'annuaire ne l'a pas présenté — la réponse le dit sous `account_consequence`.
+///
+/// TROIS ISSUES à la lecture de la ligne, dans la transaction du geste : absente, 404 `dashboard introuvable` ; non lue,
+/// 503 `CAUSE_PROPRIETAIRE_NON_ECRIT_TABLEAU_NON_LU` ; lue, le propriétaire est écrit en TEXTE, ce qui répare une colonne
+/// d'un type inattendu (la visibilité n'est pas touchée ; `dash_update` la répare). Un propriétaire inchangé rend
+/// `changed: false`, sans écriture ni audit.
+///
+/// ÉCRITURE ET AUDIT DANS LA MÊME TRANSACTION (`audit_config_change` : registre et événement `plume-config`, sévérité trois)
+/// : acteur, tableau, ancien propriétaire (`null` et « non établi » pour un type inattendu, jamais sa valeur), nouveau,
+/// `owner_known`, ce que le nom tient sans compte, et le nombre de panneaux privés et de requêtes privées du tableau. Une
+/// trace refusée, ou une écriture refusée ou sans effet (aucune ligne touchée), annule le geste (503
+/// `CAUSE_PROPRIETAIRE_INCHANGE`).
+///
+/// CE QUE LE GESTE CHANGE : tout ce qui dépend du propriétaire le relit à chaque demande (`dash_get`, `dash_list`,
+/// `panel_access`, les portes d'écriture) — l'ancien propriétaire perd ce qu'il voyait à ce titre, le
+/// nouveau le reçoit, panneaux privés et texte des requêtes privées compris, ce que la réponse dit (`consequence`, et les
+/// deux comptes). Le cache des panneaux n'est pas purgé : il ne dépend pas du lecteur (clé panneau et plage), et l'accès
+/// est jugé avant toute lecture du cache. Les instantanés déjà capturés appartiennent à qui les a capturés et ne
+/// changent pas.
+pub(crate) async fn dash_owner_set(State(st): State<AppState>, Extension(au): Extension<AuthUser>, Path(id): Path<i64>, Json(b): Json<Value>) -> Response {
+    if let Err(refus) = require_admin(&au) {
+        return refus;
+    }
+    let nouveau = match b.get("owner") {
+        Some(Value::String(nom)) if !nom.is_empty() => nom.clone(),
+        _ => return err_json(StatusCode::BAD_REQUEST, CAUSE_PROPRIETAIRE_INVALIDE),
+    };
+    let etendue = EtendueDeLaConnaissance::de_l_appelant(&st, &au);
+    let plan = compte_au_plan_de_controle(&st, &au.tenant, &nouveau, etendue);
+    crate::req_conn!(st, au, conn);
+    let connu = connaissance_du_compte(&st, &conn, &nouveau, plan, etendue);
+    if !nom_qu_un_en_tete_d_annuaire_peut_porter(&nouveau) {
+        match connu {
+            ConnaissanceDuCompte::Connu => {}
+            ConnaissanceDuCompte::Inconnu => return err_json(StatusCode::BAD_REQUEST, CAUSE_PROPRIETAIRE_INVALIDE),
+            ConnaissanceDuCompte::NonEtablie => {
+                let (cid, refus) = crate::err_json_et_identifiant(StatusCode::SERVICE_UNAVAILABLE, CAUSE_PROPRIETAIRE_NON_ECRIT_NOM_NON_JUGE);
+                eprintln!("[dashboards] WARN propriétaire du tableau de bord #{id} NON écrit : nom hors de la forme d'un en-tête, connaissance non lue ({})", cid.unwrap_or_default());
+                return refus;
+            }
+        }
+    }
+    let geste = format!("changement de propriétaire du tableau de bord #{id}");
+    let tx = match ouvrir_le_garde_du_geste(&conn, "dashboards", &geste, CAUSE_PROPRIETAIRE_INCHANGE_TRANSACTION_NON_OUVERTE) {
+        Ok(t) => t,
+        Err(refus) => return refus,
+    };
+    let lecture = conn
+        .query_row("SELECT owner FROM dashboard WHERE id=?1", params![id], |r| Ok(texte_d_une_colonne_de_droit(r.get_ref(0)?, "")))
+        .optional();
+    let ancien: Option<String> = match lecture {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            drop(tx); // Drop -> ROLLBACK : rien n'a été écrit.
+            return (StatusCode::NOT_FOUND, "dashboard introuvable").into_response();
+        }
+        Err(e) => {
+            drop(tx); // Drop -> ROLLBACK : rien n'a été écrit.
+            let (cid, refus) = crate::err_json_et_identifiant(StatusCode::SERVICE_UNAVAILABLE, CAUSE_PROPRIETAIRE_NON_ECRIT_TABLEAU_NON_LU);
+            eprintln!("[dashboards] WARN tableau de bord #{id} NON lu pour changer son propriétaire, rien n'est écrit ({}) : {e}", cid.unwrap_or_default());
+            return refus;
+        }
+    };
+    if ancien.as_deref() == Some(nouveau.as_str()) {
+        drop(tx); // Drop -> ROLLBACK : rien n'a été écrit.
+        return Json(json!({ "id": id, "owner": nouveau, "changed": false })).into_response();
+    }
+    let ecrit: Result<(i64, i64, Value), String> = (|| {
+        let (requetes_privees, panneaux_prives): (i64, i64) = conn
+            .query_row(
+                "SELECT COALESCE(SUM(COALESCE(query_private,0)<>0),0), COALESCE(SUM(COALESCE(visibility,'shared') IS NOT 'shared'),0) \
+                 FROM panel WHERE dashboard_id=?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| format!("compte des panneaux privés : {e}"))?;
+        une_seule_ligne(conn.execute("UPDATE dashboard SET owner=?1 WHERE id=?2", params![nouveau, id]), "propriétaire")?;
+        // Lu APRÈS l'écriture, dans la transaction : ce que la création d'un compte et la fédération liront ensuite.
+        let tenue = ce_que_tient_le_nouveau_proprietaire(&conn, &nouveau);
+        let de = match &ancien {
+            Some(a) => format!("'{a}'"),
+            None => "non établi".to_string(),
+        };
+        let tenue_dite = tenue_au_registre(&tenue);
+        audit_config_change(
+            &conn,
+            "config.dashboard.owner_change",
+            &format!(
+                "tableau de bord #{id} : propriétaire {de} -> '{nouveau}' par {} ({}) ; {requetes_privees} requête(s) privée(s), {panneaux_prives} panneau(x) privé(s){tenue_dite}",
+                au.name,
+                connu.au_registre()
+            ),
+            3,
+            &format!("propriétaire du tableau de bord #{id} modifié ({de} -> '{nouveau}', {}) par {}{tenue_dite}", connu.au_registre(), au.name),
+            &json!({
+                "action": "config.dashboard.owner_change", "kind": "dashboard", "target": id,
+                "from": ancien, "to": nouveau, "owner_known": connu.servie(), "held_without_account": tenue,
+                "private_query_panels": requetes_privees, "private_panels": panneaux_prives, "actor": au.name,
+            })
+            .to_string(),
+        )
+        .map_err(|e| format!("trace d'audit : {e}"))?;
+        Ok((requetes_privees, panneaux_prives, tenue))
+    })();
+    let (requetes_privees, panneaux_prives, tenue) = match ecrit {
+        Ok(comptes) => comptes,
+        Err(cause) => {
+            drop(tx); // Drop -> ROLLBACK : le propriétaire est celui d'avant, aucune trace n'est écrite.
+            return refuser_le_retrait_non_pris(&geste, &cause, CAUSE_PROPRIETAIRE_INCHANGE);
+        }
+    };
+    rendre_apres_validation_du_garde(tx, &conn, "dashboards", &geste, CAUSE_PROPRIETAIRE_INCHANGE, || {
+        let mut corps = json!({
+            "id": id, "owner": nouveau, "previous_owner": ancien, "changed": true, "owner_known": connu.servie(),
+            "private_query_panels": requetes_privees, "private_panels": panneaux_prives,
+            "consequence": PHRASE_DES_PANNEAUX_PRIVES_TRANSMIS, "name_held_without_account": tenue,
+        });
+        match &corps["name_held_without_account"] {
+            Value::Object(_) => corps["account_consequence"] = json!(phrase_de_la_creation_d_un_nom_tenu(&st, &nouveau)),
+            Value::Null => corps["name_held_without_account_cause"] = json!(PHRASE_NOM_TENU_NON_ETABLI),
+            _ => {}
+        }
+        if ancien.is_none() {
+            corps["previous_owner_cause"] = json!(PHRASE_PROPRIETAIRE_PRECEDENT_NON_ETABLI);
+        }
+        if connu == ConnaissanceDuCompte::NonEtablie {
+            corps["owner_known_cause"] = json!(PHRASE_CONNAISSANCE_DU_COMPTE_NON_ETABLIE);
+        }
+        Json(corps).into_response()
     })
 }
 

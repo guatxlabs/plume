@@ -391,6 +391,7 @@ pub(crate) fn route_min_role(path: &str, mutating: bool) -> MinRole {
         // #51 DAY-2 OPS — bundle de diagnostic (support hand-off) : GET admin-only (résumé de config +
         // échantillon d'events opérationnels). Allowlist non-secret dans le handler + re-check require_admin.
         || path == "/api/system/diag"
+        || (path.starts_with("/api/dashboard/") && path.ends_with("/owner")) // `P11.25-f` réécrire le propriétaire d'un tableau : ADMIN (re-check `require_admin` dans le handler)
     {
         return MinRole::Admin;
     }

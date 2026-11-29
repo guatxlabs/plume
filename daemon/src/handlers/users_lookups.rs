@@ -86,6 +86,13 @@ pub(crate) fn servir_l_echec_de_la_transaction_d_audit(journal: &str, geste: &st
     r
 }
 
+/// La forme qu'admet `user_create` pour le nom d'un compte local (non vide ; lettres et chiffres ASCII, `.`, `_`, `-`),
+/// jugée sur le nom après rognage du corps. `P11.25-f` — lue aussi par `dashboards::dash_owner_set` pour dire, d'un nom
+/// sans compte posé propriétaire, si sa création locale est refusée par ce qu'il tient ou par sa forme.
+pub(crate) fn forme_d_un_nom_de_compte_local(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
 pub(crate) async fn user_create(
     State(st): State<AppState>,
     secret_des_gestes: crate::secret_des_gestes::SecretDesGestesPresente,
@@ -99,7 +106,7 @@ pub(crate) async fn user_create(
         Some("viewer") => "viewer",
         _ => "editor",
     };
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.') {
+    if !forme_d_un_nom_de_compte_local(&name) {
         return (StatusCode::BAD_REQUEST, "nom invalide (alphanumérique, . _ - uniquement)").into_response();
     }
     // MODE ENGAGEMENT : le préfixe `eng-cred-` est RÉSERVÉ aux credentials mintés par le provisioning

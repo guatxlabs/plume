@@ -105,6 +105,9 @@ fn dashboards_panels_routes() -> Router<AppState> {
         .route("/api/views/{id}/dashboards/{dashboard_id}", delete(view_dashboard_remove))
         .route("/api/dashboards", get(dash_list).post(dash_create))
         .route("/api/dashboard/{id}", get(dash_get).post(dash_update).delete(dash_delete))
+        // `P11.25-f` — réécrire le propriétaire d'un tableau : administrateur seul, par la table des rôles (`route_min_role`)
+        // ET par le gestionnaire ; écriture et audit dans la même transaction.
+        .route("/api/dashboard/{id}/owner", post(dash_owner_set))
         .route("/api/panels", post(panel_create))
         .route("/api/panels/{id}", post(panel_update).delete(panel_delete))
         .route("/api/panels/{id}/data", get(panel_data))

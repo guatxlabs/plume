@@ -33892,6 +33892,405 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   if (echecs.length !== echecsAvant185) console.log(`(185) EN ÉCHEC — ${echecs.length - echecsAvant185} écart(s), dits ci-dessus`);
   else console.log("(185) OK — `P11.25-g` (console) : la ligne d'une règle et son formulaire peignent la requête de preuves servie par `/api/rules` dans quatre états, dans les deux langues — présente (son texte à l'octet, blancs et retours de bord compris, du texte et jamais du balisage, en lecture seule, avec d'où elle vient), aucune (clé absente, vide ou faite de blancs : rien), NON LUE (`null` : la cause relue dans detection.rs, ou « non servie », jamais une absence) et forme inconnue (dite avec son type, rien n'en est montré, sans la phrase d'origine) ; le formulaire la montre dépliée dans un hôte unique posé avant la ligne d'actions et n'offre aucun champ pour elle ; l'enregistrement ne la nomme pas et renvoie la requête et le type de la règle à l'octet, blancs de bord compris, ce que `rule_update` (relu) compare à la ligne d'avant pour la garder ; un événement `submit` sur `#rule-form` voit son envoi par défaut empêché et fait partir ce même enregistrement, un seul POST vers la route de la règle, corps à l'octet. Ce qu'il NE tient PAS : la route elle-même (témoins Rust), la mise en page, un navigateur réel.");
 }
+// ---------------------------------------------------------------------------------------------
+// (186) (187) (188) `P11.25-f` (console) — L'ADMINISTRATEUR RÉÉCRIT LE PROPRIÉTAIRE D'UN TABLEAU DE BORD DEPUIS LA CONSOLE.
+// CE QUI ÉTAIT FAUX (base 30292e89) : le démon sert `POST /api/dashboard/{id}/owner` (réservé à l'administrateur), mais
+// aucun chemin de `web/` n'appelait la route et aucune tuile ne montrait le propriétaire, à aucun rôle : un tableau dont le
+// propriétaire est parti, ou illisible, ne se réparait que par un appel à la main.
+// (186) le propriétaire et le geste sur la tuile, à l'administrateur seul, dans les deux langues, le texte servi en texte ;
+// un rôle inconnu ne voit rien ; un seul site de `web/` appelle la route. (187) le geste réel — un clic sur le bouton de
+// la tuile, puis un événement `submit` sur la fenêtre de confirmation, qui dit l'état actuel et la conséquence — fait
+// partir UN appel à la route du tableau, corps à l'octet (blancs de bord compris) ; un nom vide ou une annulation n'envoie rien. (188) chaque forme de
+// la réponse est peinte, un `null` jamais lu comme une absence, une forme inconnue jamais peinte comme un succès, la liste
+// relue après la réponse ; chaque refus (400, 403 texte et JSON, 404, quatre 503, réseau coupé, passerelle) est peint
+// avec sa cause et ne laisse rien d'écrit à l'écran.
+// La route, sa borne de rôle, la forme de sa réponse et de ses refus et chacune de ses phrases sont RELUES dans l'arbre du
+// démon (groupes_de_routes.rs, rbac.rs, dashboards.rs), jamais recopiées : si l'une n'y est plus, ce témoin REFUSE DE
+// CONCLURE. Adresses : aucune. CE QU'IL NE TIENT PAS : la route elle-même (témoins Rust), la mise en page, un navigateur réel.
+// ---------------------------------------------------------------------------------------------
+{
+  const url186 = (f) => pathToFileURL(path.join(WEB, f)).href;
+  const m186 = await import(url186("dashboards.js"));
+  const mEn186 = await import(adresseSousLaLangue("dashboards.js"));
+  const { S: S186 } = await import(url186("state.js"));
+  const { S: SEn186 } = await import(adresseSousLaLangue("state.js"));
+  const srcTdb186 = readFileSync(path.join(RACINE, "daemon", "src", "handlers", "dashboards.rs"), "utf8");
+  const srcRoutes186 = readFileSync(path.join(RACINE, "daemon", "src", "server", "groupes_de_routes.rs"), "utf8");
+  const srcRbac186 = readFileSync(path.join(RACINE, "daemon", "src", "rbac.rs"), "utf8");
+  const instrument186 = (vrai, quoi) => exiger(vrai, `(186-instrument) ${quoi} : ce témoin REFUSE DE CONCLURE`);
+  const phrase186 = (nom) => { const r = srcTdb186.match(new RegExp(`const ${nom}: &str = "([\\s\\S]*?)";`)); return r ? r[1].replace(/\\\r?\n\s*/g, "") : ""; };
+  const corps186 = (() => { const i = srcTdb186.indexOf("pub(crate) async fn dash_owner_set("); if (i < 0) return ""; const j = srcTdb186.indexOf("\npub(crate) ", i + 10); return srcTdb186.slice(i, j < 0 ? undefined : j); })();
+  instrument186(/\.route\("\/api\/dashboard\/\{id\}\/owner", post\(dash_owner_set\)\)/.test(srcRoutes186), "la route `POST /api/dashboard/{id}/owner` -> `dash_owner_set` ne se lit plus dans groupes_de_routes.rs");
+  instrument186(/\(path\.starts_with\("\/api\/dashboard\/"\) && path\.ends_with\("\/owner"\)\)/.test(srcRbac186) && /return Err\(\(StatusCode::FORBIDDEN, "réservé à l'administrateur"\)\);/.test(srcRbac186),
+    "la borne d'administrateur de la route, ou le texte du refus de rôle, ne se lit plus dans rbac.rs");
+  instrument186(/if let Err\(refus\) = require_admin\(&au\) \{\s*return refus;\s*\}/.test(corps186)
+    && /return \(StatusCode::NOT_FOUND, "dashboard introuvable"\)\.into_response\(\);/.test(corps186)
+    && /return Json\(json!\(\{ "id": id, "owner": nouveau, "changed": false \}\)\)\.into_response\(\);/.test(corps186)
+    && /"id": id, "owner": nouveau, "previous_owner": ancien, "changed": true, "owner_known": connu\.servie\(\),\s*"private_query_panels": requetes_privees, "private_panels": panneaux_prives,\s*"consequence": PHRASE_DES_PANNEAUX_PRIVES_TRANSMIS, "name_held_without_account": tenue,/.test(corps186)
+    && /Value::Object\(_\) => corps\["account_consequence"\] = json!\(phrase_de_la_creation_d_un_nom_tenu\(&st, &nouveau\)\),\s*Value::Null => corps\["name_held_without_account_cause"\] = json!\(PHRASE_NOM_TENU_NON_ETABLI\),/.test(corps186)
+    && /corps\["previous_owner_cause"\] = json!\(PHRASE_PROPRIETAIRE_PRECEDENT_NON_ETABLI\);/.test(corps186)
+    && /corps\["owner_known_cause"\] = json!\(PHRASE_CONNAISSANCE_DU_COMPTE_NON_ETABLIE\);/.test(corps186),
+    "la forme de la réponse ou des refus de `dash_owner_set` ne se lit plus dans dashboards.rs");
+  instrument186(/Ok\(None\) => json!\(false\),\s*Ok\(Some\(tenue\)\) => tenue,/.test(srcTdb186), "ce que le nom tient sans compte (`false` / objet / `null`) ne se lit plus dans dashboards.rs");
+  const P186 = {};
+  for (const nom of ["CAUSE_PROPRIETAIRE_INVALIDE", "CAUSE_PROPRIETAIRE_NON_ECRIT_NOM_NON_JUGE", "CAUSE_PROPRIETAIRE_NON_ECRIT_TABLEAU_NON_LU", "CAUSE_PROPRIETAIRE_INCHANGE",
+    "CAUSE_PROPRIETAIRE_INCHANGE_TRANSACTION_NON_OUVERTE", "PHRASE_PROPRIETAIRE_PRECEDENT_NON_ETABLI", "PHRASE_CONNAISSANCE_DU_COMPTE_NON_ETABLIE", "PHRASE_DES_PANNEAUX_PRIVES_TRANSMIS",
+    "PHRASE_NOM_TENU_SANS_COMPTE", "PHRASE_NOM_TENU_NON_ETABLI"]) {
+    P186[nom] = phrase186(nom);
+    instrument186(P186[nom].length > 40 && corps186.length > 0, `\`${nom}\` n'est plus lisible dans dashboards.rs`);
+  }
+  const cueillir186 = (el, pred, acc = []) => { if (el && pred(el)) acc.push(el); ((el && el.children) || []).forEach((c) => cueillir186(c, pred, acc)); return acc; };
+  const nu186 = (el) => String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  const aClasse186 = (e, c) => !!(e && e.classList && e.classList.contains(c));
+  const parAttribut186 = (el, a) => cueillir186(el, (e) => typeof e.getAttribute === "function" && e.getAttribute(a) !== null);
+  const balises186 = (el, ...t) => cueillir186(el, (e) => t.includes(e.tagName)).length;
+  const laisser186 = async (n = 40) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const vue186 = document.querySelector("#dashview");
+  instrument186(!!vue186 && !!vue186.parentNode, "#dashview absent du balisage chargé, ou sans parent");
+  const puits186 = () => (vue186 && vue186.parentNode ? (vue186.parentNode.children || []).find((n) => n.getAttribute && n.getAttribute("data-puits-du-refus-d-un-geste") === "tableaux_de_bord") || null : null);
+  const bilan186 = () => (vue186 && vue186.parentNode ? (vue186.parentNode.children || []).find((n) => n.getAttribute && n.getAttribute("data-bilan-du-proprietaire") !== null) || null : null);
+  const fenetre186 = () => document.body.children.filter((c) => aClasse186(c, "modal-ov") && !aClasse186(c, "out")).at(-1) || null;
+  const formulaire186 = () => { const ov = fenetre186(); return ov ? cueillir186(ov, (e) => e.tagName === "FORM")[0] || null : null; };
+  const fermer186 = () => document.body.children.filter((c) => aClasse186(c, "modal-ov")).forEach((c) => c.remove());
+  const MOTS186 = {
+    fr: { geste: "Changer le propriétaire du dashboard", servi: (q) => `propriétaire : ${q}`, non_etabli: "propriétaire non établi", titre: (n) => `Changer le propriétaire de « ${n} »`,
+      actuel: (q) => `Propriétaire actuel : « ${q} ». Le nom saisi est envoyé tel quel, blancs de bord compris.`,
+      actuel_non_etabli: "Propriétaire actuel non établi : le démon sert une valeur vide ou illisible. Le nom saisi est envoyé tel quel, blancs de bord compris.", aucune: "aucune",
+      consequence: "Les panneaux privés et les requêtes privées de ce tableau de bord seront servis au nouveau propriétaire, et ne le seront plus à l'ancien.",
+      vide: "Nom vide : rien n'est envoyé.", champ: "Nouveau propriétaire", ok: "Changer le propriétaire",
+      change: (n, a, q) => `Propriétaire du tableau « ${n} » changé : ${a} → « ${q} ».`, precedent: (q) => `« ${q} »`, precedent_non_etabli: (c) => `ancien propriétaire non établi (${c})`,
+      connu: (e) => `Compte connu du démon : ${e}`, oui: "oui", non: "non", non_etabli_cause: (c) => `non établi (${c})`, cause_non_servie: "cause non servie", non_servi: "non servi",
+      lecteurs: (p, q) => `Changent de lecteur : ${p} panneau(x) privé(s), ${q} requête(s) privée(s).`, tenu: (e) => `Ce que le nom tient sans compte : ${e}`, rien: "rien",
+      detail: (v, l) => `déjà présenté par l'annuaire : ${v} ; lignes : ${l}`,
+      inchange: (n, q) => `Propriétaire INCHANGÉ du tableau « ${n} » : « ${q} » l'était déjà — rien n'est écrit.`,
+      forme_inconnue: "Réponse du démon d'une forme que cette console ne sait pas lire : rien ici n'établit que le propriétaire a changé. La liste est relue.",
+      refus_nomme: "Le démon a refusé ce geste et en nomme la cause —" },
+    en: { geste: "Change the dashboard owner", servi: (q) => `owner: ${q}`, non_etabli: "owner not established", titre: (n) => `Change the owner of “${n}”`,
+      actuel: (q) => `Current owner: “${q}”. The name typed is sent as is, leading and trailing blanks included.`,
+      actuel_non_etabli: "Current owner not established: the daemon serves an empty or unreadable value. The name typed is sent as is, leading and trailing blanks included.", aucune: "none",
+      consequence: "The private panels and private queries of this dashboard will be served to the new owner, and no longer to the previous one.",
+      vide: "Empty name: nothing is sent.", champ: "New owner", ok: "Change the owner",
+      change: (n, a, q) => `Owner of the dashboard “${n}” changed: ${a} → “${q}”.`, precedent: (q) => `“${q}”`, precedent_non_etabli: (c) => `previous owner not established (${c})`,
+      connu: (e) => `Account known to the daemon: ${e}`, oui: "yes", non: "no", non_etabli_cause: (c) => `not established (${c})`, cause_non_servie: "cause not served", non_servi: "not served",
+      lecteurs: (p, q) => `Change reader: ${p} private panel(s), ${q} private query(ies).`, tenu: (e) => `What the name holds without an account: ${e}`, rien: "nothing",
+      detail: (v, l) => `already presented by the directory: ${v}; rows: ${l}`,
+      inchange: (n, q) => `Owner UNCHANGED for the dashboard “${n}”: “${q}” already was — nothing is written.`,
+      forme_inconnue: "Daemon answer in a form this console cannot read: nothing here establishes that the owner changed. The list is read again.",
+      refus_nomme: "The daemon refused this action and names the cause —" },
+  };
+  const LANGUES186 = [["fr", m186], ["en", mEn186]];
+  const TDB186 = (id, extra = {}) => ({ id, name: "T" + id, owner: "analyste1", visibility: "shared", view_id: null, panels: 0, cols: 2, height: 0, collapsed: true, position: id, editable: true, all_views: false, view_ids: [], ...extra });
+  const ABSENT186 = Symbol("absent");
+  const avecProprietaire186 = (o, v) => { const c = { ...o }; if (v === ABSENT186) delete c.owner; else c.owner = v; return c; };
+  const poserRole186 = (role) => { for (const s of [S186, SEn186]) { s.AUTH = { user: "analyste1", role, auth_method: "cookie" }; s.isAdmin = role === "admin"; } };
+  const appels186 = [];
+  let servi186 = {}, reseauCoupe186 = false;
+  const RELU186 = "relu-par-le-demon";
+  const fetchOrigine186 = globalThis.fetch, minuterieOrigine186 = globalThis.setTimeout;
+  const etatOrigine186 = { fr: { auth: S186.AUTH, admin: S186.isAdmin, liste: S186.dashList }, en: { auth: SEn186.AUTH, admin: SEn186.isAdmin, liste: SEn186.dashList } };
+  const reponse186 = (r) => {
+    const statut = r.statut || 200, texte = r.texte !== undefined ? r.texte : JSON.stringify(r.corps ?? {});
+    return { ok: statut >= 200 && statut < 300, status: statut, headers: { get: () => null }, text: async () => texte, json: async () => JSON.parse(texte) };
+  };
+  const ecarts186 = [], ecarts187 = [], ecarts188 = [];
+  const echecsAvant186 = echecs.length;
+  let echecsAvant187 = echecs.length, echecsAvant188 = echecs.length;
+  try {
+    globalThis.setTimeout = (fn, ms, ...a) => (ms >= 1000 ? 0 : minuterieOrigine186(fn, ms, ...a));
+    globalThis.fetch = async (u, o = {}) => {
+      const url = String(u), methode = String(o.method || "GET").toUpperCase();
+      appels186.push({ methode, url, brut: o.body });
+      if (reseauCoupe186 && methode === "POST") throw new TypeError("Failed to fetch");
+      return reponse186(servi186[`${methode} ${url}`] || servi186[`${methode} ${url.split("?")[0]}`] || { statut: 200, corps: {} });
+    };
+
+    // ══ (186) LE PROPRIÉTAIRE ET LE GESTE, À L'ADMINISTRATEUR SEUL ═══════════════════════════════════════════════
+    for (const [langue, mod] of LANGUES186) {
+      const M = MOTS186[langue];
+      for (const role of ["admin", "editor", "viewer"]) {
+        poserRole186(role);
+        const tuile = mod.renderDashboard(TDB186(1860));
+        const gestes = parAttribut186(tuile, "data-geste-du-proprietaire"), proprio = parAttribut186(tuile, "data-proprietaire-du-tableau");
+        if (role === "admin") {
+          const b = gestes[0];
+          if (gestes.length !== 1 || b.tagName !== "BUTTON" || b.type !== "button" || !aClasse186(b, "picon") || b.title !== M.geste)
+            ecarts186.push(`${langue}/administrateur : geste ${gestes.length} fois (${gestes.map((g) => g.tagName + "/" + g.type + "/" + g.className + "/" + g.title).join(" | ")}) au lieu d'un bouton habillé « ${M.geste} »`);
+          if (proprio.length !== 1 || proprio[0].textContent !== M.servi("analyste1")) ecarts186.push(`${langue}/administrateur : propriétaire peint « ${proprio.map((p) => p.textContent).join(" | ")} » au lieu de « ${M.servi("analyste1")} »`);
+        } else if (gestes.length || proprio.length) {
+          ecarts186.push(`${langue}/${role} : le geste (${gestes.length}) ou le propriétaire (${proprio.length}) est offert à un autre rôle que l'administrateur`);
+        }
+      }
+      // Un rôle INCONNU — ni administrateur, ni éditeur, ni lecteur : chaîne inventée, casse changée, vide, absente — ne
+      // voit ni le propriétaire ni le geste. Les classes de rôle du corps de page (repli de lecture du rôle) sont retirées
+      // le temps de ces cas, pour que seul le rôle servi décide.
+      {
+        const corps = document.body, classesDeRole = ["role-admin", "role-editor", "role-viewer"].filter((c) => corps.classList.contains(c));
+        corps.classList.remove("role-admin", "role-editor", "role-viewer");
+        try {
+          for (const [quoi, role] of [["inventé", "superviseur"], ["casse changée", "Admin"], ["vide", ""], ["absent", ABSENT186]]) {
+            for (const s of [S186, SEn186]) { s.AUTH = { user: "analyste1", auth_method: "cookie" }; if (role !== ABSENT186) s.AUTH.role = role; s.isAdmin = false; }
+            const tuile = mod.renderDashboard(TDB186(1862));
+            const gestes = parAttribut186(tuile, "data-geste-du-proprietaire"), proprio = parAttribut186(tuile, "data-proprietaire-du-tableau");
+            if (gestes.length || proprio.length) ecarts186.push(`${langue}/rôle ${quoi} (${role === ABSENT186 ? "absent" : JSON.stringify(role)}) : le geste (${gestes.length}) ou le propriétaire (${proprio.length}) est offert à un rôle qui n'est pas l'administrateur`);
+          }
+        } finally {
+          corps.classList.add(...classesDeRole);
+        }
+      }
+      poserRole186("admin");
+      for (const [v, attendu] of [["", M.non_etabli], [ABSENT186, M.non_etabli], [42, M.non_etabli], [null, M.non_etabli], ["  chef\t", M.servi("  chef\t")], ["<img src=x onerror=1>", M.servi("<img src=x onerror=1>")]]) {
+        const tuile = mod.renderDashboard(avecProprietaire186(TDB186(1861), v));
+        const proprio = parAttribut186(tuile, "data-proprietaire-du-tableau");
+        const lu = proprio.length === 1 ? proprio[0].textContent : null;
+        if (lu !== attendu) ecarts186.push(`${langue}/administrateur, propriétaire servi ${v === ABSENT186 ? "absent" : JSON.stringify(v)} : « ${lu} » au lieu de « ${attendu} »`);
+        if (balises186(tuile, "IMG")) ecarts186.push(`${langue}/administrateur : le propriétaire servi est devenu du balisage`);
+      }
+    }
+    // Un seul site de `web/` appelle la route, et c'est le geste de dashboards.js.
+    {
+      const sites = [];
+      for (const f of readdirSync(WEB).filter((n) => n.endsWith(".js"))) {
+        const src = readFileSync(path.join(WEB, f), "utf8");
+        for (const x of src.matchAll(/(?:apiSend|fetch)\(\s*(`[^`]*`|'[^']*'|"[^"]*"|[^,)]*)/g)) if (/\/owner\b/.test(x[1])) sites.push(`${f}: ${x[0].slice(0, 80)}`);
+      }
+      if (sites.length !== 1 || !sites[0].startsWith("dashboards.js: apiSend(`/dashboard/${d.id}/owner`")) ecarts186.push(`sites de web/ qui appellent la route du propriétaire : ${JSON.stringify(sites)} au lieu du seul geste de dashboards.js`);
+    }
+    exiger(ecarts186.length === 0, `(186) \`P11.25-f\` (console) — LE PROPRIÉTAIRE D'UN TABLEAU ET LE GESTE QUI LE RÉÉCRIT NE SONT PAS OFFERTS À L'ADMINISTRATEUR SEUL, OU AUCUN CHEMIN N'APPELLE LA ROUTE : ${JSON.stringify(ecarts186)}`);
+    if (echecs.length !== echecsAvant186) console.log(`(186) EN ÉCHEC — ${echecs.length - echecsAvant186} écart(s), dits ci-dessus`);
+    else console.log("(186) OK — `P11.25-f` (console) : la tuile d'un tableau porte, pour l'administrateur seul, le propriétaire servi par la liste (non établi pour une valeur vide, absente, nulle ou d'un autre type ; blancs de bord gardés ; du texte, jamais du balisage) et un bouton habillé qui ouvre le geste, dans les deux langues ; un éditeur, un lecteur et un rôle inconnu (inventé, casse changée, vide, absent) ne voient ni l'un ni l'autre ; un seul site de web/ appelle `POST /api/dashboard/{id}/owner` (route et borne de rôle relues dans le démon).");
+
+    // ══ (187) LE GESTE RÉEL : CLIC, CONFIRMATION, UN APPEL EXACT ═════════════════════════════════════════════════
+    echecsAvant187 = echecs.length;
+    poserRole186("admin");
+    const ouvrir187 = async (mod, d) => {
+      fermer186();
+      const tuile = mod.renderDashboard(d);
+      const b = parAttribut186(tuile, "data-geste-du-proprietaire")[0];
+      if (!b) return null;
+      b.click(); await laisser186();
+      const form = formulaire186(); if (!form) return null;
+      const champ = cueillir186(form, (e) => typeof e.getAttribute === "function" && e.getAttribute("data-n") === "owner")[0] || null;
+      return { form, champ, ov: fenetre186() };
+    };
+    // Ce que la fenêtre montre AVANT toute saisie : le libellé du champ (le `<label>` qui l'enveloppe), le texte du bouton
+    // de validation (celui du geste, jamais le texte par défaut de la confirmation partagée) et la valeur INITIALE du
+    // champ — attribut `value` du balisage ET propriété — vide, même quand le tableau a un propriétaire établi.
+    const avantSaisie187 = (o, M, quoi) => {
+      const ecarts = [];
+      let lab = o.champ.parentNode;
+      while (lab && lab.tagName !== "LABEL" && lab.tagName !== "FORM") lab = lab.parentNode;
+      const libelle = lab && lab.tagName === "LABEL" ? nu186(lab) : null;
+      if (libelle !== M.champ) ecarts.push(`${quoi} : libellé du champ « ${libelle} » au lieu de « ${M.champ} »`);
+      const valider = cueillir186(o.form, (e) => e.tagName === "BUTTON" && e.type === "submit");
+      if (valider.length !== 1 || nu186(valider[0]) !== M.ok) ecarts.push(`${quoi} : bouton de validation ${JSON.stringify(valider.map(nu186))} au lieu du seul « ${M.ok} »`);
+      const initiale = o.champ.getAttribute("value");
+      if ((initiale !== null && initiale !== "") || o.champ.value !== "") ecarts.push(`${quoi} : champ prérempli (attribut ${JSON.stringify(initiale)}, valeur ${JSON.stringify(o.champ.value)}) au lieu d'un champ vide`);
+      return ecarts;
+    };
+    const soumettre187 = async (form) => {
+      const ev = new Evenement("submit", { bubbles: true, cancelable: true });
+      const rendu = form.dispatchEvent(ev); await laisser186();
+      return { prevenu: ev.defaultPrevented === true && rendu === false };
+    };
+    servi186["GET /api/dashboards"] = { corps: { dashboards: [TDB186(1870, { owner: RELU186 })], total: 1, me: "analyste1", role: "admin" } };
+    for (const [langue, mod] of LANGUES186) {
+      const M = MOTS186[langue];
+      const id = langue === "fr" ? 1870 : 1871;
+      servi186[`POST /api/dashboard/${id}/owner`] = { corps: { id, owner: "x", changed: false } };
+      const envois = () => appels186.filter((a) => a.methode === "POST" && a.url === `/api/dashboard/${id}/owner`);
+      for (const nom of ["  ops-lead\t ", "analyste2", "   "]) {
+        appels186.length = 0;
+        const o = await ouvrir187(mod, TDB186(id, { owner: "<b>gras</b>" }));
+        if (!o || !o.champ) { ecarts187.push(`${langue}/« ${nom} » : le geste n'ouvre pas de fenêtre avec le champ du nom`); continue; }
+        const titre = cueillir186(o.ov, (e) => e.tagName === "H3")[0], msg = cueillir186(o.ov, (e) => aClasse186(e, "modal-msg"))[0], cons = cueillir186(o.ov, (e) => aClasse186(e, "modal-consequence"))[0];
+        if (nu186(titre) !== M.titre("T" + id) || nu186(msg) !== M.actuel("<b>gras</b>") || nu186(cons) !== M.consequence)
+          ecarts187.push(`${langue}/fenêtre : titre « ${nu186(titre)} », message « ${nu186(msg)} », conséquence « ${nu186(cons)} »`);
+        if (balises186(o.ov, "B")) ecarts187.push(`${langue}/fenêtre : le propriétaire servi est devenu du balisage`);
+        if (envois().length) ecarts187.push(`${langue}/« ${nom} » : ${envois().length} appel(s) parti(s) avant la confirmation`);
+        ecarts187.push(...avantSaisie187(o, M, `${langue}/« ${JSON.stringify(nom)} », propriétaire établi « <b>gras</b> »`));
+        o.champ.value = nom;
+        const { prevenu } = await soumettre187(o.form);
+        if (!prevenu) ecarts187.push(`${langue}/« ${nom} » : l'envoi par défaut du formulaire n'est pas empêché`);
+        const e = envois(), attendu = JSON.stringify({ owner: nom });
+        if (e.length !== 1 || e[0].brut !== attendu) ecarts187.push(`${langue}/« ${JSON.stringify(nom)} » : ${e.length} appel(s), corps ${JSON.stringify(e.map((x) => x.brut))} au lieu de ${attendu}`);
+        const autres = appels186.filter((a) => a.methode !== "GET" && a.url !== `/api/dashboard/${id}/owner`);
+        if (autres.length) ecarts187.push(`${langue}/« ${nom} » : appels inattendus ${JSON.stringify(autres.map((a) => a.methode + " " + a.url))}`);
+      }
+      // Un nom vide n'est pas envoyé : la fenêtre le dit et reste ouverte ; l'annuler n'envoie rien.
+      {
+        appels186.length = 0;
+        const o = await ouvrir187(mod, TDB186(id));
+        if (!o || !o.champ) ecarts187.push(`${langue}/nom vide : le geste n'ouvre pas de fenêtre`);
+        else {
+          ecarts187.push(...avantSaisie187(o, M, `${langue}/nom vide, propriétaire établi « analyste1 »`));
+          o.champ.value = "";
+          await soumettre187(o.form);
+          const err = cueillir186(o.form, (e) => aClasse186(e, "modal-err"))[0];
+          if (envois().length || !err || err.hidden || nu186(err) !== M.vide || formulaire186() !== o.form) ecarts187.push(`${langue}/nom vide : ${envois().length} appel(s), erreur « ${nu186(err)} » (cachée : ${err && err.hidden}), fenêtre ${formulaire186() === o.form ? "ouverte" : "fermée"}`);
+          const annuler = cueillir186(o.form, (e) => aClasse186(e, "m-cancel"))[0];
+          if (annuler) annuler.click(); await laisser186();
+          if (envois().length || formulaire186()) ecarts187.push(`${langue}/annulation : ${envois().length} appel(s), fenêtre ${formulaire186() ? "ouverte" : "fermée"}`);
+        }
+      }
+      // Le cas de réparation : un propriétaire actuel illisible (vide, nul, absent, d'un autre type) se dit « non établi »,
+      // jamais « « null » », « «  » » ni la valeur d'un autre type ; le nom saisi part quand même.
+      for (const [quoi, valeur] of [["nul", null], ["vide", ""], ["absent", ABSENT186], ["numérique", 42]]) {
+        appels186.length = 0;
+        const o = await ouvrir187(mod, avecProprietaire186(TDB186(id), valeur));
+        if (!o || !o.champ) { ecarts187.push(`${langue}/propriétaire actuel ${quoi} : le geste n'ouvre pas de fenêtre`); continue; }
+        const msg = cueillir186(o.ov, (e) => aClasse186(e, "modal-msg"))[0];
+        if (nu186(msg) !== M.actuel_non_etabli) ecarts187.push(`${langue}/propriétaire actuel ${quoi} : message « ${nu186(msg)} » au lieu de « ${M.actuel_non_etabli} »`);
+        o.champ.value = "repreneur";
+        await soumettre187(o.form);
+        const e = envois();
+        if (e.length !== 1 || e[0].brut !== JSON.stringify({ owner: "repreneur" })) ecarts187.push(`${langue}/propriétaire actuel ${quoi} : ${e.length} appel(s), corps ${JSON.stringify(e.map((x) => x.brut))}`);
+      }
+      delete servi186[`POST /api/dashboard/${id}/owner`];
+    }
+    exiger(ecarts187.length === 0, `(187) \`P11.25-f\` (console) — LE GESTE DU PROPRIÉTAIRE N'ENVOIE PAS UN APPEL EXACT APRÈS CONFIRMATION : ${JSON.stringify(ecarts187)}`);
+    if (echecs.length !== echecsAvant187) console.log(`(187) EN ÉCHEC — ${echecs.length - echecsAvant187} écart(s), dits ci-dessus`);
+    else console.log("(187) OK — `P11.25-f` (console) : un clic sur le bouton de la tuile ouvre la confirmation partagée, qui nomme le tableau, dit le propriétaire actuel en texte et la conséquence (panneaux et requêtes privés qui changent de lecteur), libelle son champ, vide à l'ouverture même quand un propriétaire est établi, et porte sur son bouton de validation le texte du geste, dans les deux langues ; un événement `submit` voit son envoi par défaut empêché et fait partir UN appel `POST /api/dashboard/{id}/owner` du tableau de la tuile, corps à l'octet, le nom tel que saisi (blancs de bord et nom fait de blancs compris) ; un nom vide n'envoie rien et le dit, l'annulation n'envoie rien ; un propriétaire actuel nul, vide, absent ou d'un autre type se dit « non établi » (jamais « « null » ») et le nom saisi part quand même.");
+
+    // ══ (188) LA RÉPONSE LUE EN ENTIER ET CHAQUE REFUS PEINT ═════════════════════════════════════════════════════
+    echecsAvant188 = echecs.length;
+    poserRole186("admin");
+    const jouer188 = async (mod, id, reponse) => {
+      if (reponse === "reseau") { reseauCoupe186 = true; delete servi186[`POST /api/dashboard/${id}/owner`]; }
+      else { reseauCoupe186 = false; servi186[`POST /api/dashboard/${id}/owner`] = reponse; }
+      appels186.length = 0;
+      const o = await ouvrir187(mod, TDB186(id, { owner: "ancien1" }));
+      if (!o || !o.champ) return null;
+      o.champ.value = "nouveau";
+      await soumettre187(o.form);
+      reseauCoupe186 = false;
+      const iPost = appels186.findIndex((a) => a.methode === "POST" && a.url === `/api/dashboard/${id}/owner`);
+      const b = bilan186(), p = puits186();
+      return {
+        posts: appels186.filter((a) => a.methode === "POST").length,
+        relues: iPost < 0 ? 0 : appels186.slice(iPost + 1).filter((a) => a.methode === "GET" && a.url.startsWith("/api/dashboards?")).length,
+        lignes: b && !b.hidden ? b.children.map((c) => c.textContent) : [],
+        etat: b && !b.hidden ? b.getAttribute("data-bilan-du-proprietaire") : null,
+        classe: b ? b.className : "",
+        balises: b ? balises186(b, "IMG", "B", "I") : 0,
+        puits: p && !p.hidden ? nu186(p) : "", nature: p && !p.hidden ? p.getAttribute("data-refus-d-un-geste") : null,
+      };
+    };
+    const corpsChange188 = (id, extra = {}) => ({ id, owner: "nouveau", previous_owner: "ancien1", changed: true, owner_known: true, private_query_panels: 1, private_panels: 2, consequence: P186.PHRASE_DES_PANNEAUX_PRIVES_TRANSMIS, name_held_without_account: false, ...extra });
+    let id188 = 1880;
+    for (const [langue, mod] of LANGUES186) {
+      const M = MOTS186[langue];
+      const ligne1 = (id, a) => M.change("T" + id, a, "nouveau");
+      const reste = (connu, tenu, plus = []) => [M.connu(connu), M.lecteurs(2, 1), P186.PHRASE_DES_PANNEAUX_PRIVES_TRANSMIS, M.tenu(tenu), ...plus];
+      const sans = (o, ...cles) => { const c = { ...o }; cles.forEach((k) => delete c[k]); return c; };
+      const cas = [
+        ["complet", (id) => corpsChange188(id), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.oui, M.rien)]],
+        ["ancien propriétaire non établi, avec sa cause", (id) => corpsChange188(id, { previous_owner: null, previous_owner_cause: P186.PHRASE_PROPRIETAIRE_PRECEDENT_NON_ETABLI }), (id) => [ligne1(id, M.precedent_non_etabli(P186.PHRASE_PROPRIETAIRE_PRECEDENT_NON_ETABLI)), ...reste(M.oui, M.rien)]],
+        ["ancien propriétaire non établi, sans cause", (id) => corpsChange188(id, { previous_owner: null }), (id) => [ligne1(id, M.precedent_non_etabli(M.cause_non_servie)), ...reste(M.oui, M.rien)]],
+        ["ancien propriétaire vide", (id) => corpsChange188(id, { previous_owner: "" }), (id) => [ligne1(id, M.precedent("")), ...reste(M.oui, M.rien)]],
+        ["compte inconnu", (id) => corpsChange188(id, { owner_known: false }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.non, M.rien)]],
+        ["compte non établi, avec sa cause", (id) => corpsChange188(id, { owner_known: null, owner_known_cause: P186.PHRASE_CONNAISSANCE_DU_COMPTE_NON_ETABLIE }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.non_etabli_cause(P186.PHRASE_CONNAISSANCE_DU_COMPTE_NON_ETABLIE), M.rien)]],
+        ["compte non établi, sans cause", (id) => corpsChange188(id, { owner_known: null }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.non_etabli_cause(M.cause_non_servie), M.rien)]],
+        ["nom tenu sans compte, le détail et sa conséquence", (id) => corpsChange188(id, { owner_known: false, name_held_without_account: { vu_par_l_annuaire: false, lignes: { dashboard: 1, saved_query: 3 } }, account_consequence: P186.PHRASE_NOM_TENU_SANS_COMPTE }),
+          (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.non, M.detail(M.non, "dashboard (1), saved_query (3)"), [P186.PHRASE_NOM_TENU_SANS_COMPTE])]],
+        ["nom déjà présenté par l'annuaire", (id) => corpsChange188(id, { name_held_without_account: { vu_par_l_annuaire: true, lignes: {} } }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.oui, M.detail(M.oui, langue === "fr" ? "aucune" : "none"))]],
+        ["ce que le nom tient non établi, avec sa cause", (id) => corpsChange188(id, { name_held_without_account: null, name_held_without_account_cause: P186.PHRASE_NOM_TENU_NON_ETABLI }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.oui, M.non_etabli_cause(P186.PHRASE_NOM_TENU_NON_ETABLI))]],
+        ["ce que le nom tient non établi, sans cause", (id) => corpsChange188(id, { name_held_without_account: null }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.oui, M.non_etabli_cause(M.cause_non_servie))]],
+        ["champs non servis", (id) => sans(corpsChange188(id), "previous_owner", "owner_known", "private_panels", "private_query_panels", "consequence", "name_held_without_account"),
+          (id) => [ligne1(id, M.precedent_non_etabli(M.non_servi)), M.connu(M.non_servi), M.lecteurs(M.non_servi, M.non_servi), M.tenu(M.non_servi)]],
+        // Un champ absent ou mal typé est « non servi » à chaque niveau, jamais « non », « aucune », « rien » ni un nom vide.
+        ["nouveau propriétaire non servi", (id) => sans(corpsChange188(id), "owner"), (id) => [M.change("T" + id, M.precedent("ancien1"), M.non_servi), ...reste(M.oui, M.rien)]],
+        ["nouveau propriétaire d'un autre type", (id) => corpsChange188(id, { owner: 7 }), (id) => [M.change("T" + id, M.precedent("ancien1"), M.non_servi), ...reste(M.oui, M.rien)]],
+        ["détail du nom tenu sans ses champs", (id) => corpsChange188(id, { name_held_without_account: {} }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.oui, M.detail(M.non_servi, M.non_servi))]],
+        ["détail du nom tenu mal typé", (id) => corpsChange188(id, { name_held_without_account: { vu_par_l_annuaire: "false", lignes: [] } }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.oui, M.detail(M.non_servi, M.non_servi))]],
+        ["nom tenu servi en liste", (id) => corpsChange188(id, { name_held_without_account: [] }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.oui, M.non_servi)]],
+        ["comptes négatifs, fractionnaires ou textuels", (id) => corpsChange188(id, { private_panels: -1, private_query_panels: 1.5, name_held_without_account: { vu_par_l_annuaire: true, lignes: { dashboard: -2, saved_query: "3", rule: 2.5 } } }),
+          (id) => [ligne1(id, M.precedent("ancien1")), M.connu(M.oui), M.lecteurs(M.non_servi, M.non_servi), P186.PHRASE_DES_PANNEAUX_PRIVES_TRANSMIS, M.tenu(M.detail(M.oui, `dashboard (${M.non_servi}), saved_query (${M.non_servi}), rule (${M.non_servi})`))]],
+        // Une chaîne servie VIDE n'est pas une cause : « cause non servie », jamais des parenthèses vides ; une conséquence
+        // servie vide n'ajoute aucune ligne au bilan.
+        ["ancien propriétaire non établi, cause servie vide", (id) => corpsChange188(id, { previous_owner: null, previous_owner_cause: "" }), (id) => [ligne1(id, M.precedent_non_etabli(M.cause_non_servie)), ...reste(M.oui, M.rien)]],
+        ["compte non établi, cause servie vide", (id) => corpsChange188(id, { owner_known: null, owner_known_cause: "" }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.non_etabli_cause(M.cause_non_servie), M.rien)]],
+        ["ce que le nom tient non établi, cause servie vide", (id) => corpsChange188(id, { name_held_without_account: null, name_held_without_account_cause: "" }), (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.oui, M.non_etabli_cause(M.cause_non_servie))]],
+        ["conséquence servie vide", (id) => corpsChange188(id, { consequence: "" }), (id) => [ligne1(id, M.precedent("ancien1")), M.connu(M.oui), M.lecteurs(2, 1), M.tenu(M.rien)]],
+        ["conséquence de compte servie vide", (id) => corpsChange188(id, { owner_known: false, name_held_without_account: { vu_par_l_annuaire: false, lignes: { dashboard: 1 } }, account_consequence: "" }),
+          (id) => [ligne1(id, M.precedent("ancien1")), ...reste(M.non, M.detail(M.non, "dashboard (1)"))]],
+      ];
+      for (const [nomCas, corps, attendu] of cas) {
+        const id = ++id188;
+        const r = await jouer188(mod, id, { corps: corps(id) });
+        if (!r) { ecarts188.push(`${langue}/${nomCas} : le geste n'a pas pu être joué`); continue; }
+        if (JSON.stringify(r.lignes) !== JSON.stringify(attendu(id)) || r.etat !== "change" || r.puits) ecarts188.push(`${langue}/${nomCas} : bilan ${JSON.stringify(r.lignes)} (état ${r.etat}, puits « ${r.puits.slice(0, 120)} ») au lieu de ${JSON.stringify(attendu(id))}`);
+        if (r.relues < 1) ecarts188.push(`${langue}/${nomCas} : la liste n'est pas relue après la réponse`);
+        if (/\bbad\b/.test(r.classe)) ecarts188.push(`${langue}/${nomCas} : un bilan de succès est peint dans la classe d'un refus (« ${r.classe} »)`);
+      }
+      // Inchangé : dit sans laisser croire à une écriture.
+      {
+        const id = ++id188;
+        const r = await jouer188(mod, id, { corps: { id, owner: "nouveau", changed: false } });
+        if (!r || JSON.stringify(r.lignes) !== JSON.stringify([M.inchange("T" + id, "nouveau")]) || r.etat !== "inchange" || r.puits || /\bbad\b/.test(r.classe)) ecarts188.push(`${langue}/inchangé : bilan ${JSON.stringify(r && r.lignes)} (état ${r && r.etat}, classe « ${r && r.classe} »)`);
+      }
+      // La liste relue montre le propriétaire que le démon sert, pas le nom envoyé.
+      {
+        const id = ++id188;
+        servi186["GET /api/dashboards"] = { corps: { dashboards: [TDB186(id, { owner: RELU186 })], total: 1, me: "analyste1", role: "admin" } };
+        vue186.replaceChildren();
+        const r = await jouer188(mod, id, { corps: corpsChange188(id) });
+        const tuile = (vue186.children || []).find((t) => t.getAttribute && t.getAttribute("data-id") === String(id));
+        const proprio = tuile ? parAttribut186(tuile, "data-proprietaire-du-tableau").map((p) => p.textContent) : [];
+        if (!r || r.relues < 1 || JSON.stringify(proprio) !== JSON.stringify([M.servi(RELU186)])) ecarts188.push(`${langue}/relecture : ${r ? r.relues : "?"} relecture(s), la tuile relue dit ${JSON.stringify(proprio)} au lieu de « ${M.servi(RELU186)} » (le propriétaire que la liste relue sert)`);
+      }
+      // Une forme que la console ne sait pas lire : dite telle, jamais peinte comme un succès.
+      for (const [nomCas, reponse] of [["corps vide", { statut: 204, texte: "" }], ["objet sans changed", { corps: {} }], ["changed textuel", { corps: { ...corpsChange188(0), changed: "true" } }], ["changed numérique", { corps: { ...corpsChange188(0), changed: 1 } }], ["liste", { corps: [corpsChange188(0)] }], ["null", { texte: "null" }]]) {
+        const r = await jouer188(mod, ++id188, reponse);
+        if (!r || JSON.stringify(r.lignes) !== JSON.stringify([M.forme_inconnue]) || r.etat !== "forme_inconnue" || !/\bbad\b/.test(r.classe) || r.puits) ecarts188.push(`${langue}/forme inconnue, ${nomCas} : bilan ${JSON.stringify(r && r.lignes)} (état ${r && r.etat}, classe « ${r && r.classe} »)`);
+      }
+      // Tout texte servi est du texte.
+      {
+        const id = ++id188;
+        const r = await jouer188(mod, id, { corps: corpsChange188(id, { owner: "<img src=x>", previous_owner: "<b>a</b>", consequence: "<i>c</i>", owner_known: null, owner_known_cause: "<img src=y>", account_consequence: "<b>z</b>", name_held_without_account: { vu_par_l_annuaire: false, lignes: { "<i>t</i>": 1 } } }) });
+        const texte = r ? r.lignes.join(" | ") : "";
+        if (!r || r.balises || !["<img src=x>", "<b>a</b>", "<i>c</i>", "<img src=y>", "<b>z</b>", "<i>t</i> (1)"].every((t) => texte.includes(t))) ecarts188.push(`${langue}/échappement : ${r ? r.balises : "?"} balise(s) créée(s), bilan « ${texte.slice(0, 300)} »`);
+      }
+      // Chaque refus : peint avec sa cause par la forme partagée ; le bilan d'un succès précédent est retiré ; rien n'est relu.
+      const refus = [
+        ["400 nommé", { statut: 400, corps: { error: P186.CAUSE_PROPRIETAIRE_INVALIDE } }, "refus_nomme", [P186.CAUSE_PROPRIETAIRE_INVALIDE]],
+        ["403 texte de la table des rôles", { statut: 403, texte: "réservé à l'administrateur" }, "refus_nomme", ["réservé à l'administrateur"]],
+        ["403 du gestionnaire", { statut: 403, corps: { error: "réservé à l'administrateur" } }, "refus_nomme", ["réservé à l'administrateur"]],
+        ["404", { statut: 404, texte: "dashboard introuvable" }, "refus_nomme", ["dashboard introuvable"]],
+        ["503 tableau non lu", { statut: 503, corps: { error: P186.CAUSE_PROPRIETAIRE_NON_ECRIT_TABLEAU_NON_LU, id: "plume-e188-1" } }, "refus_nomme", [P186.CAUSE_PROPRIETAIRE_NON_ECRIT_TABLEAU_NON_LU, "plume-e188-1"]],
+        ["503 nom non jugé", { statut: 503, corps: { error: P186.CAUSE_PROPRIETAIRE_NON_ECRIT_NOM_NON_JUGE, id: "plume-e188-2" } }, "refus_nomme", [P186.CAUSE_PROPRIETAIRE_NON_ECRIT_NOM_NON_JUGE, "plume-e188-2"]],
+        ["503 écriture annulée", { statut: 503, corps: { error: P186.CAUSE_PROPRIETAIRE_INCHANGE, id: "plume-e188-3" } }, "ecriture_non_prise", [P186.CAUSE_PROPRIETAIRE_INCHANGE, "plume-e188-3"]],
+        ["503 transaction non ouverte", { statut: 503, corps: { error: P186.CAUSE_PROPRIETAIRE_INCHANGE_TRANSACTION_NON_OUVERTE } }, "transaction_non_prise", [P186.CAUSE_PROPRIETAIRE_INCHANGE_TRANSACTION_NON_OUVERTE]],
+        ["réseau coupé", "reseau", "demande_non_aboutie", ["Failed to fetch"]],
+        ["page de passerelle en deux cents", { statut: 200, texte: "<html><body>no available server</body></html>" }, "reponse_hors_demon", []],
+        // Un refus servi en deux cents (`{error}`), même accompagné d'une forme de succès, est un refus, jamais un succès.
+        ["refus servi en deux cents", { statut: 200, corps: { id: 0, owner: "nouveau", previous_owner: "ancien1", changed: true, error: P186.CAUSE_PROPRIETAIRE_INVALIDE } }, "refus_nomme", [P186.CAUSE_PROPRIETAIRE_INVALIDE]],
+      ];
+      for (const [nomCas, reponse, nature, causes] of refus) {
+        const avant = ++id188;
+        const pre = await jouer188(mod, avant, { corps: corpsChange188(avant) });
+        if (!pre || pre.etat !== "change") { ecarts188.push(`${langue}/${nomCas} : le succès préalable n'a pas été peint`); continue; }
+        const r = await jouer188(mod, ++id188, reponse);
+        if (!r || r.posts !== 1 || r.nature !== nature || !causes.every((c) => r.puits.includes(c)) || r.lignes.length || r.etat !== null || r.relues)
+          ecarts188.push(`${langue}/${nomCas} : ${r ? r.posts : "?"} appel(s), nature « ${r && r.nature} » au lieu de « ${nature} », puits « ${r ? r.puits.slice(0, 200) : ""} », bilan ${JSON.stringify(r && r.lignes)}, ${r ? r.relues : "?"} relecture(s)`);
+        if (r && nature === "refus_nomme" && !r.puits.startsWith(M.refus_nomme)) ecarts188.push(`${langue}/${nomCas} : le puits ne s'ouvre pas sur « ${M.refus_nomme} » : « ${r.puits.slice(0, 120)} »`);
+      }
+    }
+    exiger(ecarts188.length === 0, `(188) \`P11.25-f\` (console) — LA RÉPONSE DU CHANGEMENT DE PROPRIÉTAIRE N'EST PAS LUE EN ENTIER, OU UN REFUS EST PEINT COMME UN SUCCÈS : ${JSON.stringify(ecarts188)}`);
+    if (echecs.length !== echecsAvant188) console.log(`(188) EN ÉCHEC — ${echecs.length - echecsAvant188} écart(s), dits ci-dessus`);
+    else console.log("(188) OK — `P11.25-f` (console) : la réponse de `POST /api/dashboard/{id}/owner` est peinte en entier, dans les deux langues — ancien propriétaire (texte, vide, ou non établi avec la cause servie ou « cause non servie »), compte connu (oui, non, non établi avec sa cause), les deux comptes de ce qui change de lecteur, la phrase de conséquence servie, ce que le nom tient sans compte (rien, le détail, non établi avec sa cause) et `account_consequence` ; une cause servie vide est « cause non servie », une conséquence servie vide n'ajoute aucune ligne ; un succès n'est jamais peint dans la classe d'un refus ; un champ absent ou mal typé est « non servi » à chaque niveau (nouveau propriétaire, comptes négatifs, fractionnaires ou textuels, détail du nom tenu sans ses champs ou mal typé, nom tenu servi en liste), jamais « non », « aucune », « rien » ni un nom vide ; `changed: false` dit « inchangé » ; une forme illisible (corps vide, `changed` qui n'est pas un booléen, liste, `null`) est dite telle, jamais peinte comme un succès ; tout texte servi reste du texte ; la liste est relue et la tuile montre le propriétaire que le démon sert ; chaque refus (400, 403 texte et JSON, 404, 503 non lu, non jugé, écriture annulée, transaction non ouverte, réseau coupé, passerelle en deux cents, refus `{error}` servi en deux cents même avec une forme de succès) est peint avec sa cause et son identifiant, retire le bilan d'avant et ne relit rien (phrases et formes relues dans le démon). Ce qu'il NE tient PAS : la route elle-même (témoins Rust), la mise en page, un navigateur réel.");
+  } catch (e) {
+    instrument186(false, `exception : ${e && e.stack}`);
+  } finally {
+    globalThis.fetch = fetchOrigine186; globalThis.setTimeout = minuterieOrigine186; reseauCoupe186 = false;
+    S186.AUTH = etatOrigine186.fr.auth; S186.isAdmin = etatOrigine186.fr.admin; S186.dashList = etatOrigine186.fr.liste;
+    SEn186.AUTH = etatOrigine186.en.auth; SEn186.isAdmin = etatOrigine186.en.admin; SEn186.dashList = etatOrigine186.en.liste;
+    S186.panelObserver = null; S186.tileObserver = null; S186.dashTotal = null;
+    if (vue186) vue186.replaceChildren();
+    const p = puits186(); if (p) { p.hidden = true; p.replaceChildren(); }
+    const b = bilan186(); if (b) b.remove();
+    fermer186();
+  }
+}
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;
 verdictRendu = true;
 if (echecs.length) {

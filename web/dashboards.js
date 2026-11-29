@@ -587,8 +587,22 @@ function renderDashboard(d, opts = {}) {
     ret.onclick = () => retirerLeTableauDeLaVue(d, vueCourante);
     tools.append(ret);
   }
+  // `P11.25-f` (console) — LE PROPRIÉTAIRE ET LE GESTE QUI LE RÉÉCRIT, À L'ADMINISTRATEUR SEUL : la route est réservée à
+  // l'administrateur (table des rôles et gestionnaire) ; un éditeur et un lecteur ne voient ni l'un ni l'autre, et leur
+  // tuile reste celle d'avant. La console ne juge pas le droit à la place du démon : son refus est peint tel quel.
+  let proprietaireDuTableau = null;
+  if (socIsAdmin()) {
+    proprietaireDuTableau = document.createElement('span'); proprietaireDuTableau.className = 'dashmeta'; proprietaireDuTableau.dataset.proprietaireDuTableau = '1';
+    proprietaireDuTableau.textContent = phraseDuProprietaireDuTableau(d);
+    const own = document.createElement('button'); own.type = 'button'; own.className = 'picon'; own.innerHTML = ic('user');
+    own.dataset.gesteDuProprietaire = '1';
+    own.title = PHRASES_DU_PROPRIETAIRE.geste();
+    own.onclick = () => changerLeProprietaireDuTableau(d);
+    tools.append(own);
+  }
   head.append(chev, grip, h, meta);
   if (phraseDesVues) head.append(vuesDuTableau);
+  if (proprietaireDuTableau) head.append(proprietaireDuTableau);
   head.append(tools);
   tile.appendChild(head);
   // --- corps : grille de panneaux ---
@@ -1439,6 +1453,139 @@ async function retirerLeTableauDeLaVue(d, viewId) {
   await loadDashboards(); await loadViews();
 }
 
+// `P11.25-f` (console) — L'ADMINISTRATEUR RÉÉCRIT LE PROPRIÉTAIRE D'UN TABLEAU (`POST /api/dashboard/{id}/owner`, corps
+// `{"owner": "<nom>"}`, `dash_owner_set`, daemon/src/handlers/dashboards.rs). Le nom saisi part TEL QUEL, à l'octet : le
+// démon admet des blancs de bord (un nom d'identité SSO peut en porter), et un nom rogné serait un autre nom ; un nom vide
+// ne part pas. La confirmation dit ce que le geste change avant l'envoi. La réponse est lue champ par champ : un `null`
+// est « non établi » avec la cause servie, jamais une absence ; `changed: false` dit « inchangé ». Un refus (400, 403,
+// 404, 503) est peint par la forme partagée du refus d'un geste et rien n'est dit écrit. Après une réponse, la liste se
+// RELIT : la tuile montre le propriétaire que le démon sert, jamais le nom gardé ici.
+const PHRASES_DU_PROPRIETAIRE = {
+  geste: (valeurs) => faceDansLaLangue({ fr: 'Changer le propriétaire du dashboard', en: 'Change the dashboard owner' }, valeurs),
+  servi: (valeurs) => faceDansLaLangue({ fr: 'propriétaire : {qui}', en: 'owner: {qui}' }, valeurs),
+  non_etabli: (valeurs) => faceDansLaLangue({ fr: 'propriétaire non établi', en: 'owner not established' }, valeurs),
+  titre: (valeurs) => faceDansLaLangue({ fr: 'Changer le propriétaire de « {nom} »', en: 'Change the owner of “{nom}”' }, valeurs),
+  actuel: (valeurs) => faceDansLaLangue({ fr: 'Propriétaire actuel : « {qui} ». Le nom saisi est envoyé tel quel, blancs de bord compris.', en: 'Current owner: “{qui}”. The name typed is sent as is, leading and trailing blanks included.' }, valeurs),
+  actuel_non_etabli: (valeurs) => faceDansLaLangue({ fr: 'Propriétaire actuel non établi : le démon sert une valeur vide ou illisible. Le nom saisi est envoyé tel quel, blancs de bord compris.', en: 'Current owner not established: the daemon serves an empty or unreadable value. The name typed is sent as is, leading and trailing blanks included.' }, valeurs),
+  consequence: (valeurs) => faceDansLaLangue({ fr: 'Les panneaux privés et les requêtes privées de ce tableau de bord seront servis au nouveau propriétaire, et ne le seront plus à l\'ancien.', en: 'The private panels and private queries of this dashboard will be served to the new owner, and no longer to the previous one.' }, valeurs),
+  champ: (valeurs) => faceDansLaLangue({ fr: 'Nouveau propriétaire', en: 'New owner' }, valeurs),
+  ok: (valeurs) => faceDansLaLangue({ fr: 'Changer le propriétaire', en: 'Change the owner' }, valeurs),
+  vide: (valeurs) => faceDansLaLangue({ fr: 'Nom vide : rien n\'est envoyé.', en: 'Empty name: nothing is sent.' }, valeurs),
+  inchange: (valeurs) => faceDansLaLangue({ fr: 'Propriétaire INCHANGÉ du tableau « {nom} » : « {qui} » l\'était déjà — rien n\'est écrit.', en: 'Owner UNCHANGED for the dashboard “{nom}”: “{qui}” already was — nothing is written.' }, valeurs),
+  change: (valeurs) => faceDansLaLangue({ fr: 'Propriétaire du tableau « {nom} » changé : {avant} → « {qui} ».', en: 'Owner of the dashboard “{nom}” changed: {avant} → “{qui}”.' }, valeurs),
+  precedent: (valeurs) => faceDansLaLangue({ fr: '« {qui} »', en: '“{qui}”' }, valeurs),
+  precedent_non_etabli: (valeurs) => faceDansLaLangue({ fr: 'ancien propriétaire non établi ({cause})', en: 'previous owner not established ({cause})' }, valeurs),
+  compte_connu: (valeurs) => faceDansLaLangue({ fr: 'Compte connu du démon : {etat}', en: 'Account known to the daemon: {etat}' }, valeurs),
+  oui: (valeurs) => faceDansLaLangue({ fr: 'oui', en: 'yes' }, valeurs),
+  non: (valeurs) => faceDansLaLangue({ fr: 'non', en: 'no' }, valeurs),
+  non_etabli_cause: (valeurs) => faceDansLaLangue({ fr: 'non établi ({cause})', en: 'not established ({cause})' }, valeurs),
+  lecteurs: (valeurs) => faceDansLaLangue({ fr: 'Changent de lecteur : {p} panneau(x) privé(s), {q} requête(s) privée(s).', en: 'Change reader: {p} private panel(s), {q} private query(ies).' }, valeurs),
+  tenu: (valeurs) => faceDansLaLangue({ fr: 'Ce que le nom tient sans compte : {etat}', en: 'What the name holds without an account: {etat}' }, valeurs),
+  rien: (valeurs) => faceDansLaLangue({ fr: 'rien', en: 'nothing' }, valeurs),
+  detail: (valeurs) => faceDansLaLangue({ fr: 'déjà présenté par l\'annuaire : {vu} ; lignes : {lignes}', en: 'already presented by the directory: {vu}; rows: {lignes}' }, valeurs),
+  aucune: (valeurs) => faceDansLaLangue({ fr: 'aucune', en: 'none' }, valeurs),
+  non_servi: (valeurs) => faceDansLaLangue({ fr: 'non servi', en: 'not served' }, valeurs),
+  cause_non_servie: (valeurs) => faceDansLaLangue({ fr: 'cause non servie', en: 'cause not served' }, valeurs),
+  forme_inconnue: (valeurs) => faceDansLaLangue({ fr: 'Réponse du démon d\'une forme que cette console ne sait pas lire : rien ici n\'établit que le propriétaire a changé. La liste est relue.', en: 'Daemon answer in a form this console cannot read: nothing here establishes that the owner changed. The list is read again.' }, valeurs),
+};
+// Le propriétaire que la liste sert : un texte non vide, ou `null` (vide, absent ou d'un autre type : la liste sert vide un
+// propriétaire illisible à l'administrateur, `texte_servi_d_une_colonne_de_droit`).
+function proprietaireServi(d) { return d && typeof d.owner === 'string' && d.owner !== '' ? d.owner : null; }
+function phraseDuProprietaireDuTableau(d) {
+  const qui = proprietaireServi(d);
+  return qui === null ? PHRASES_DU_PROPRIETAIRE.non_etabli() : PHRASES_DU_PROPRIETAIRE.servi({ qui });
+}
+// Le bilan d'un changement de propriétaire : à côté du puits des refus, hors de ce que `loadDashboards` repeint (la liste
+// se relit après une réponse, le bilan reste lisible).
+function bilanDuProprietaire() {
+  const grille = $('#dashview');
+  if (!grille || !grille.parentNode) return null;
+  const parent = grille.parentNode;
+  let bilan = [...parent.children].find(n => n.getAttribute && n.getAttribute('data-bilan-du-proprietaire') !== null) || null;
+  if (!bilan) {
+    bilan = document.createElement('div'); bilan.hidden = true; bilan.setAttribute('role', 'status');
+    bilan.style.cssText = 'margin:0 0 8px;font-size:12px';
+    bilan.dataset.bilanDuProprietaire = '';
+    parent.insertBefore(bilan, grille);
+  }
+  return bilan;
+}
+function effacerLeBilanDuProprietaire(bilan) {
+  if (!bilan) return;
+  bilan.hidden = true; bilan.replaceChildren(); bilan.dataset.bilanDuProprietaire = '';
+}
+const texteServi = v => typeof v === 'string' && v !== '';
+// Un état à trois issues (oui / non / non établi avec sa cause) ; toute autre valeur est « non servi », jamais « non ».
+function etatServi(v, cause) {
+  const M = PHRASES_DU_PROPRIETAIRE;
+  if (v === true) return M.oui();
+  if (v === false) return M.non();
+  if (v === null) return M.non_etabli_cause({ cause: texteServi(cause) ? cause : M.cause_non_servie() });
+  return M.non_servi();
+}
+const compteServi = v => (Number.isInteger(v) && v >= 0 ? String(v) : PHRASES_DU_PROPRIETAIRE.non_servi());
+// Ce que le nom tient sans compte : `false` rien ; un objet, le détail (`vu_par_l_annuaire`, `lignes`) ; `null`, non établi.
+function tenueServie(rep) {
+  const M = PHRASES_DU_PROPRIETAIRE, t = rep.name_held_without_account;
+  if (t === false) return M.rien();
+  if (t === null) return M.non_etabli_cause({ cause: texteServi(rep.name_held_without_account_cause) ? rep.name_held_without_account_cause : M.cause_non_servie() });
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return M.non_servi();
+  const vu = t.vu_par_l_annuaire === true ? M.oui() : t.vu_par_l_annuaire === false ? M.non() : M.non_servi();
+  const l = t.lignes;
+  const lignes = l && typeof l === 'object' && !Array.isArray(l)
+    ? (Object.keys(l).length ? Object.keys(l).map(k => k + ' (' + compteServi(l[k]) + ')').join(', ') : M.aucune())
+    : M.non_servi();
+  return M.detail({ vu, lignes });
+}
+// Les lignes du bilan d'une réponse de succès, ou `null` quand sa forme n'est pas lisible (pas un objet, `changed` qui
+// n'est pas un booléen) : elle n'est alors jamais peinte comme un succès.
+function lignesDuBilanDuProprietaire(d, rep) {
+  const M = PHRASES_DU_PROPRIETAIRE;
+  if (!rep || typeof rep !== 'object' || Array.isArray(rep) || typeof rep.changed !== 'boolean') return null;
+  const qui = typeof rep.owner === 'string' ? rep.owner : M.non_servi();
+  if (rep.changed === false) return [M.inchange({ nom: d.name, qui })];
+  const p = rep.previous_owner;
+  const avant = typeof p === 'string' ? M.precedent({ qui: p })
+    : p === null ? M.precedent_non_etabli({ cause: texteServi(rep.previous_owner_cause) ? rep.previous_owner_cause : M.cause_non_servie() })
+    : M.precedent_non_etabli({ cause: M.non_servi() });
+  const lignes = [
+    M.change({ nom: d.name, avant, qui }),
+    M.compte_connu({ etat: etatServi(rep.owner_known, rep.owner_known_cause) }),
+    M.lecteurs({ p: compteServi(rep.private_panels), q: compteServi(rep.private_query_panels) }),
+  ];
+  if (texteServi(rep.consequence)) lignes.push(rep.consequence);
+  lignes.push(M.tenu({ etat: tenueServie(rep) }));
+  if (texteServi(rep.account_consequence)) lignes.push(rep.account_consequence);
+  return lignes;
+}
+async function changerLeProprietaireDuTableau(d) {
+  const M = PHRASES_DU_PROPRIETAIRE;
+  const qui = proprietaireServi(d);
+  const geste = M.titre({ nom: d.name });
+  const consequence = M.consequence();
+  const r = await confirmWithConsequence(geste, consequence, {
+    message: qui === null ? M.actuel_non_etabli() : M.actuel({ qui }),
+    okText: M.ok(),
+    fields: [{ name: 'owner', label: M.champ(), value: '' }],
+    validate: v => (typeof v.owner !== 'string' || v.owner === '' ? M.vide() : null),
+  });
+  if (!r || typeof r.owner !== 'string' || r.owner === '') return;
+  const puits = puitsDesTableauxDeBord(); effacerLeRefusDUnGeste(puits);
+  const bilan = bilanDuProprietaire(); effacerLeBilanDuProprietaire(bilan);
+  let rep;
+  try { rep = await apiSend(`/dashboard/${d.id}/owner`, 'POST', { owner: r.owner }); } catch (e) { peindreLeRefusEtSesPieces(puits, e); return; }
+  const refusEnDeuxCents = unRefusServiEnDeuxCents(rep);
+  if (refusEnDeuxCents) { peindreLeRefusDUnGeste(puits, refusEnDeuxCents); return; }
+  const lignes = lignesDuBilanDuProprietaire(d, rep);
+  if (bilan) {
+    bilan.className = lignes ? 'muted' : 'bad';
+    bilan.dataset.bilanDuProprietaire = lignes ? (rep.changed ? 'change' : 'inchange') : 'forme_inconnue';
+    bilan.replaceChildren(...(lignes || [M.forme_inconnue()]).map(t => Object.assign(document.createElement('div'), { textContent: t })));
+    bilan.hidden = false;
+  }
+  await loadDashboards();
+}
+
 // ===================== #54 — INSTANTANÉ (snapshot partageable, lecture seule) =====================
 const MOTS_DE_L_INSTANTANE_DE_DASHBOARD = {
   titre: { fr: 'Instantané : {nom}', en: 'Snapshot: {nom}' },
@@ -1962,3 +2109,4 @@ export { prochaineRelanceDeLaChauffe, noeudDeLaChauffeSansFin };   // `P10.32-m`
 export { noeudDuRafraichissementEnEchec };   // `P10.32-o` : jugé par les témoins 159 et 160
 export { addDashboardFlow, corpsSansLigne, initDashboards, loadDashboard, loadDashboards, loadPanelsInto, loadViews, refreshPanels, renderDashboard, visibiliteCouranteNonLue };
 export { creerUneVue, renommerLaVue, retirerLeTableauDeLaVue, phraseDesVuesDuTableau };   // `P11.25-f` (console) : jouées par les témoins 177 à 182
+export { changerLeProprietaireDuTableau, phraseDuProprietaireDuTableau };   // `P11.25-f` (console) : jouées par les témoins 186 à 188

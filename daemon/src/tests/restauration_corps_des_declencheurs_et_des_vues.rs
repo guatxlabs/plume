@@ -611,4 +611,7 @@ mod ck2_restauration_corps_des_declencheurs_et_des_vues {
             refusee(&format!("ck2-a-voisine-{cas}"), &clair(fixture.racine().chemin(), &ddl), hors_liste("format ancien", ETRANGER));
         }
     }
+
+    // Les textes d'une version antérieure (`DECLENCHEURS_ET_VUES_HISTORIQUES`, `P10.34-t`) : module `cp2_textes_historiques`.
+    include!("restauration_textes_historiques_des_declencheurs_et_des_vues.rs");
 }

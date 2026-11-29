@@ -847,7 +847,7 @@ env:
   # `EXPECTED_AI_TESTS` (3769 -> 3850) ; +88 sur `EXPECTED_COLD_TESTS` (4091 -> 4179) : les sept de plus sont les
   # modules `froid` (`#[cfg(feature = "cold_tier")]`) des témoins de `P10.5-p`
   # (`horizon_des_panneaux_suit_les_politiques_par_index.rs` quatre, `politiques_non_lues_et_echec_anterieur_a_la_charge.rs` trois).
-  EXPECTED_TESTS: "4844"
+  EXPECTED_TESTS: "4852"
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -1323,7 +1323,7 @@ jobs:
           # `P10.33-i` (2026-10-28) : +1, le MÊME que sur `EXPECTED_TESTS` — écart INCHANGÉ.
           # Vagues AW, AX et AY (2026-10-28) : +88, soit les +81 d'`EXPECTED_TESTS` et sept témoins froids de `P10.5-p` —
           # écart 343 -> 350. La dérivation est écrite auprès d'`EXPECTED_TESTS`, une seule fois.
-          EXPECTED_COLD_TESTS: "5232"
+          EXPECTED_COLD_TESTS: "5240"
           EXPECTED_DEFAULT_TESTS: ${{ env.EXPECTED_TESTS }}
         run: |
           set -euo pipefail
@@ -1446,7 +1446,7 @@ jobs:
       - name: cargo test (daemon, --features ai) + assert the ai test count
         working-directory: daemon
         env:
-          EXPECTED_AI_TESTS: "4871"
+          EXPECTED_AI_TESTS: "4879"
           EXPECTED_DEFAULT_TESTS: ${{ env.EXPECTED_TESTS }}
         run: |
           set -euo pipefail
@@ -2518,6 +2518,16 @@ jobs:
         continue-on-error: true
         run: python3 .github/scripts/check_the_roadmap_summary_covers_every_phase.py
 
+      # `P10.34-t` — UN TEXTE DE DÉCLENCHEUR OU DE VUE PUBLIÉ NE DISPARAÎT JAMAIS SANS ÊTRE CONSIGNÉ. La
+      # restauration admet le texte de référence du binaire ou un texte de l'ensemble historique : la garde
+      # relit les deux listes dans CHAQUE révision de l'histoire (d'où `fetch-depth: 0` sur ce job) et
+      # rougit un texte qu'une révision a publié ou consigné et que l'arbre ne porte plus, ou une entrée
+      # historique qu'aucune révision n'a publiée. Sur un clone superficiel elle refuse de conclure.
+      - name: Un texte de declencheur ou de vue publie n est jamais perdu sans etre consigne (P10.34-t)
+        id: garde_90
+        continue-on-error: true
+        run: python3 .github/scripts/check_a_trigger_or_view_text_never_changes_without_its_old_text_consigned.py
+
       # `P11.18-z` — LA RECHERCHE D'UNE LISTE SURVIT AU RENDU QUI DÉTRUIT SON CHAMP. La garde tient que
       # chaque liste cherchable déclare l'identité stable sans laquelle la mémoire ne peut pas s'armer :
       # sans elle, le mécanisme est posé mais la vue se comporte comme avant, en silence.
@@ -3016,6 +3026,7 @@ jobs:
           total=$((total+1)); o="${{ steps.garde_87.outcome }}"; [ "$o" = success ] || { rouges=$((rouges+1)); rc=1; echo "::error::check_the_language_tools_pass_their_own_tests.py : $o"; }
           total=$((total+1)); o="${{ steps.garde_88.outcome }}"; [ "$o" = success ] || { rouges=$((rouges+1)); rc=1; echo "::error::check_the_heavy_work_token_never_silences_its_caller.py : $o"; }
           total=$((total+1)); o="${{ steps.garde_89.outcome }}"; [ "$o" = success ] || { rouges=$((rouges+1)); rc=1; echo "::error::check_the_roadmap_summary_covers_every_phase.py : $o"; }
+          total=$((total+1)); o="${{ steps.garde_90.outcome }}"; [ "$o" = success ] || { rouges=$((rouges+1)); rc=1; echo "::error::check_a_trigger_or_view_text_never_changes_without_its_old_text_consigned.py : $o"; }
           echo "gardes jouées : $total ; en échec : $rouges"
           exit $rc
 

@@ -124,6 +124,16 @@
 //! `sqlite_master.sql` de la base vivante tel quel, et l'export du format ancien recopie la ligne : ce que le démon a créé
 //! revient au texte exact de la référence. Tout autre corps, tout autre nom est refusé sous sa propre cause
 //! (`Cause::DeclencheurOuVueQueLeDemonNeCreePas`).
+//! LES TEXTES D'UNE VERSION ANTÉRIEURE : une archive porte les déclencheurs et les vues de la version qui l'a écrite. Le
+//! jour où une version change le texte de l'un d'eux, l'ancien texte entre dans un ENSEMBLE NOMMÉ consigné ici,
+//! `DECLENCHEURS_ET_VUES_HISTORIQUES` (couples nom et texte, à l'octet), que le jugement admet exactement comme un membre
+//! de l'ensemble de référence ; rien d'autre ne change pour lui (la chaîne passe sous la même liste, sous la même phase,
+//! et le moteur la prépare sous le même autoriseur). Cet ensemble est vide : aucun texte de déclencheur ni de vue n'a
+//! changé depuis que le corps est jugé. Une garde de source
+//! (`.github/scripts/check_a_trigger_or_view_text_never_changes_without_its_old_text_consigned.py`) rougit quand un texte
+//! publié ou consigné par une révision du dépôt n'est plus ni publié ni consigné, ou quand cet ensemble porte un texte
+//! qu'aucune révision n'a publié ; les textes publiés sont tenus égaux à l'ensemble de référence par un témoin
+//! (`restauration_textes_historiques_des_declencheurs_et_des_vues.rs`, `DECLENCHEURS_ET_VUES_PUBLIES`).
 //! Le jugement porte sur tous les déclencheurs et toutes les vues de la restauration À LA FOIS, une fois la dernière chaîne
 //! de l'archive jouée (`ListeFermee::juger_les_declencheurs_et_les_vues`) : au format courant après la sentinelle de fin et
 //! avant la validation, au format ancien après la comparaison des tables fantômes et avant l'export ; toute autre cause
@@ -173,6 +183,15 @@ const FONCTIONS_APPELEES_PAR_LES_MODULES: [&str; 2] = ["max", "coalesce"];
 /// de champ chaud (`maintenance::reconcile_expr_indexes_background`, créés par défaut en production). Admises pendant la
 /// création d'un index de la section 4 seulement.
 const FONCTIONS_DES_INDEX_EMIS: [&str; 1] = ["json_extract"];
+
+/// LES TEXTES HISTORIQUES DES DÉCLENCHEURS ET DES VUES : (nom, texte de `sqlite_master.sql`), à l'octet, que portait une
+/// version antérieure de ce binaire et que l'ensemble de référence ne porte plus. Le jugement du corps les admet
+/// exactement comme un membre de cet ensemble (`couple_admis`), et seulement eux.
+///
+/// VIDE, ET C'EST UNE MESURE : aucun texte de `db/schema.sql`, de la chaîne de migrations ni de l'entretien n'a changé
+/// depuis que le corps est jugé (relevé sur l'histoire de ces trois sources). Chaque entrée s'écrit
+/// `("<nom>", r#"<texte>"#)` : la garde de source qui tient cet ensemble ne lit que cette forme.
+const DECLENCHEURS_ET_VUES_HISTORIQUES: [(&str, &str); 0] = [];
 
 /// Les phases de la restauration, dans l'ordre où `restore_stream` les traverse. Les phases « archive » exécutent du
 /// texte lu dans le dump ; les phases « démon » n'exécutent que des instructions écrites dans `restore_stream`.
@@ -234,7 +253,8 @@ pub(super) enum Cause {
     /// créé après, la sienne (`admettre`, `prend_le_nom_d_une_table_fantome`).
     ObjetAuNomDUneTableFantome,
     /// Un déclencheur ou une vue dont la chaîne n'est pas, à l'octet, le texte d'un membre de l'ensemble de référence
-    /// portant son nom (`ListeFermee::juger_les_declencheurs_et_les_vues`).
+    /// ni d'un texte historique consigné (`DECLENCHEURS_ET_VUES_HISTORIQUES`) portant son nom
+    /// (`ListeFermee::juger_les_declencheurs_et_les_vues`).
     DeclencheurOuVueQueLeDemonNeCreePas,
 }
 
@@ -666,7 +686,8 @@ impl ListeFermee {
 
     /// LE CORPS DE CHAQUE DÉCLENCHEUR ET DE CHAQUE VUE DE CETTE RESTAURATION (cf. en-tête du module), jugé une fois la
     /// dernière chaîne de l'archive jouée : chacun doit être, nom passé par le moteur ET chaîne entière à l'octet, un
-    /// membre de l'ensemble de référence (`migrate::declencheurs_et_vues_de_reference`). Un seul autre refuse la
+    /// membre de l'ensemble de référence (`migrate::declencheurs_et_vues_de_reference`) ou un texte historique consigné
+    /// (`DECLENCHEURS_ET_VUES_HISTORIQUES`, `couple_admis`). Un seul autre refuse la
     /// restauration sous `Cause::DeclencheurOuVueQueLeDemonNeCreePas`, dans `phase` (ou « format ancien »). Une archive
     /// sans déclencheur ni vue ne fait pas construire l'ensemble.
     pub(super) fn juger_les_declencheurs_et_les_vues(&self, phase: Phase) -> Result<(), String> {
@@ -682,11 +703,11 @@ impl ListeFermee {
         #[cfg(test)]
         let reference = if crochets_de_restauration::ensemble_de_reference_retire() { Err(String::new()) } else { reference };
         let admis = match reference {
-            Ok(reference) => crees.iter().all(|cree| reference.contains(cree)),
+            Ok(reference) => crees.iter().all(|cree| couple_admis(reference, textes_historiques(), cree)),
             // HORS D'ATTEINTE par une archive : l'ensemble ne dépend que du binaire (base vide en mémoire, `db/schema.sql`,
             // la chaîne, les textes de l'entretien), comme la forme de référence sans laquelle aucune base ne s'ouvre
-            // (`migrate::prepare_schema`). Un ensemble non construit n'a aucun membre : tout est refusé (repli fermé ; témoin
-            // sous `crochets_de_restauration::sans_ensemble_de_reference`).
+            // (`migrate::prepare_schema`). Un ensemble non construit n'a aucun membre : tout est refusé, texte historique
+            // compris (repli fermé ; témoin sous `crochets_de_restauration::sans_ensemble_de_reference`).
             Err(_) => false,
         };
         if admis { Ok(()) } else { Err(self.refus(phase, Cause::DeclencheurOuVueQueLeDemonNeCreePas)) }
@@ -722,6 +743,26 @@ impl ListeFermee {
             Err(e) => Err(self.refusee_par_le_moteur(phase, &e)),
         }
     }
+}
+
+/// UN DÉCLENCHEUR OU UNE VUE ADMIS : le couple `cree` (nom passé par le moteur, chaîne de l'archive) est un membre de
+/// `reference`, ou l'un des `historiques`, nom ET texte égaux à l'octet. L'écrivain de la sauvegarde juge par cette MÊME
+/// fonction (`dump_restauration::admis_par_la_restauration`).
+pub(super) fn couple_admis(
+    reference: &std::collections::BTreeSet<(String, String)>,
+    historiques: &[(&str, &str)],
+    cree: &(String, String),
+) -> bool {
+    reference.contains(cree) || historiques.iter().any(|&(nom, texte)| nom == cree.0 && texte == cree.1)
+}
+
+/// Les textes historiques que lit le jugement : `DECLENCHEURS_ET_VUES_HISTORIQUES`, ou, sous le crochet de test
+/// `crochets_de_restauration::avec_des_textes_historiques`, ceux qu'il pose.
+pub(super) fn textes_historiques() -> &'static [(&'static str, &'static str)] {
+    #[cfg(test)]
+    return crochets_de_restauration::textes_historiques_poses().unwrap_or(&DECLENCHEURS_ET_VUES_HISTORIQUES);
+    #[cfg(not(test))]
+    &DECLENCHEURS_ET_VUES_HISTORIQUES
 }
 
 /// LES ARGUMENTS D'UNE CRÉATION DE TABLE VIRTUELLE, TELS QUE LE MOTEUR LES DÉCOUPE (`argv[3..]` du constructeur du module :
@@ -1000,12 +1041,15 @@ pub(super) fn juger_le_schema_du_format_ancien(clair: &Connection) -> Result<(),
 ///  - `sans_jugement_des_declencheurs_et_des_vues` : `ListeFermee::juger_les_declencheurs_et_les_vues` admet tout corps,
 ///    pour que les témoins d'une autre règle (noms des tables fantômes, fidélité du rejeu) gardent leurs déclencheurs et
 ///    leurs vues de fixture ;
-///  - `sans_ensemble_de_reference` : le même jugement lit l'ensemble de référence comme non construit.
+///  - `sans_ensemble_de_reference` : le même jugement lit l'ensemble de référence comme non construit ;
+///  - `avec_des_textes_historiques` : le même jugement lit les textes historiques qu'il pose au lieu de
+///    `DECLENCHEURS_ET_VUES_HISTORIQUES`, vide, pour que l'admission d'un texte historique garde un témoin.
 #[cfg(test)]
 pub(crate) mod crochets_de_restauration {
     use std::cell::{Cell, RefCell};
 
     type SurLaConnexion = std::rc::Rc<dyn Fn(&rusqlite::Connection)>;
+    type Textes = &'static [(&'static str, &'static str)];
 
     thread_local! {
         static SANS_JUGEMENT: Cell<bool> = const { Cell::new(false) };
@@ -1013,6 +1057,16 @@ pub(crate) mod crochets_de_restauration {
         static FANTOMES_OUVERTES: Cell<bool> = const { Cell::new(false) };
         static CORPS_NON_JUGES: Cell<bool> = const { Cell::new(false) };
         static SANS_ENSEMBLE: Cell<bool> = const { Cell::new(false) };
+        static TEXTES_HISTORIQUES: Cell<Option<Textes>> = const { Cell::new(None) };
+    }
+
+    pub(crate) fn avec_des_textes_historiques(textes: Textes) -> Arme {
+        TEXTES_HISTORIQUES.with(|c| c.set(Some(textes)));
+        Arme(())
+    }
+
+    pub(super) fn textes_historiques_poses() -> Option<Textes> {
+        TEXTES_HISTORIQUES.with(|c| c.get())
     }
 
     /// Désarme les crochets du fil en sortie de portée, panique comprise.
@@ -1025,6 +1079,7 @@ pub(crate) mod crochets_de_restauration {
             FANTOMES_OUVERTES.with(|c| c.set(false));
             CORPS_NON_JUGES.with(|c| c.set(false));
             SANS_ENSEMBLE.with(|c| c.set(false));
+            TEXTES_HISTORIQUES.with(|c| c.set(None));
         }
     }
 

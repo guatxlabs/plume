@@ -295,9 +295,12 @@ fn build_table_dump(conn: &Connection, name: &str, create_sql: &str) -> Result<T
 pub(super) const SUFFIXES_DES_TABLES_FANTOMES: [&str; 9] = ["data", "idx", "docsize", "config", "content", "row", "segments", "segdir", "stat"];
 
 /// LA RÈGLE QUE L'ÉCRIVAIN PARTAGE AVEC LA RESTAURATION : un déclencheur ou une vue (nom de `sqlite_master.name`,
-/// texte de `sqlite_master.sql`) n'entre dans l'archive que si le couple est membre de l'ensemble de référence, la MÊME
-/// fonction (`migrate::declencheurs_et_vues_de_reference`) et la MÊME égalité (couple entier, à l'octet, sans
-/// normalisation) que celles de `restauration_liste_fermee::ListeFermee::juger_les_declencheurs_et_les_vues`. L'écrivain
+/// texte de `sqlite_master.sql`) n'entre dans l'archive que si le couple est membre de l'ensemble de référence ou un
+/// texte historique consigné (`DECLENCHEURS_ET_VUES_HISTORIQUES`), le MÊME ensemble
+/// (`migrate::declencheurs_et_vues_de_reference`), les MÊMES textes historiques et la MÊME égalité (couple entier, à
+/// l'octet, sans normalisation : `restauration_liste_fermee::couple_admis`, la fonction même) que ceux de
+/// `restauration_liste_fermee::ListeFermee::juger_les_declencheurs_et_les_vues`. Une base dont un déclencheur porte
+/// encore le texte d'une version antérieure, consigné, le garde donc dans l'archive. L'écrivain
 /// rejoue `sqlite_master.sql` tel quel et le moteur rend à l'autoriseur le nom qu'il lit dans ce même texte : ce que
 /// cette règle admet, la restauration l'admet ; ce qu'elle refuse, la restauration le refuserait. Un objet refusé ici
 /// est OMIS, la sauvegarde n'est jamais refusée pour lui.
@@ -313,7 +316,11 @@ pub(super) fn admis_par_la_restauration(nom: &str, sql: &str) -> bool {
     #[cfg(test)]
     let reference = if crochet_de_l_ecrivain::ensemble_retire() { Err(String::new()) } else { reference };
     match reference {
-        Ok(reference) => reference.contains(&(nom.to_string(), sql.to_string())),
+        Ok(reference) => super::restauration_liste_fermee::couple_admis(
+            reference,
+            super::restauration_liste_fermee::textes_historiques(),
+            &(nom.to_string(), sql.to_string()),
+        ),
         // HORS D'ATTEINTE par une base : l'ensemble ne dépend que du binaire (cf. la même branche de
         // `ListeFermee::juger_les_declencheurs_et_les_vues`). Un ensemble non construit n'a aucun membre : la
         // restauration refuserait tout déclencheur et toute vue, l'écrivain les omet donc tous, et le dit (témoin sous

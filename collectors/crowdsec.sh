@@ -23,15 +23,17 @@ set -eu
 # Une exécution coupée rend le code 124 : c'est un échec de CE pod (compté dans `acq_agent_pods_failed`, distinct
 # d'une sortie illisible : le message dit combien ont été coupés), ou hors cluster un aveu nommé (`alertes/LAPI`,
 # `hub/agent`, `journal/agent`, `acquisition`, `listes-blanches`) qui dit le délai. Une coupure de la résolution
-# (`resolution/agent`), du `get` de la ressource (`pods/ressource`) ou de la liste des pods (`pods/liste`) est dite au
-# battement, et dans l'aveu quand il part. AUCUN REPLI N'EST RETENTÉ APRÈS UNE COUPURE, il attendrait la même API ou le
-# même processus : ni `metrics -o json` après `metrics show`, ni le second outil kube (`kubectl` après `k3s kubectl`)
-# pour résoudre la LAPI — la coupure est alors avouée (`unreachable`) —, ni le Deployment après le DaemonSet de
+# (`resolution/lapi`, `resolution/agent`), du `get` de la ressource (`pods/ressource`) ou de la liste des pods
+# (`pods/liste`) est dite au battement, et dans l'aveu quand il part. AUCUN REPLI N'EST RETENTÉ APRÈS UNE COUPURE, il
+# attendrait la même API ou le même processus : ni `metrics -o json` après `metrics show`, ni le second outil kube
+# (`kubectl` après `k3s kubectl`) pour résoudre la LAPI — le passage continue alors sans voie vers la `cscli` de la
+# LAPI : ses lectures sont en échec et avouées, le battement part —, ni le Deployment après le DaemonSet de
 # l'agent, ni la LAPI à la place d'un agent dont la résolution est coupée (ses lectures sont en échec, pas lues
 # ailleurs). Seule la lecture par la ressource, après un `get` ou une liste coupés, reste tentée : c'est la seule
 # lecture restante de l'acquisition, bornée elle aussi. LE COÛT D'UN PASSAGE EST BORNÉ : au plus 26 exécutions bornées en
 # mode kube (sonde de l'outil, résolution de la LAPI et de l'agent, alertes, hub, journal, ressource, liste des pods,
-# puis `CS_PODS_BORNE` pods), soit au pire 26 × 10 s, sous la période de 5 min du minuteur livré.
+# puis `CS_PODS_BORNE` pods), soit au pire 26 × 10 s, sous la période de 5 min du minuteur livré. Une résolution de la
+# LAPI coupée n'y ajoute rien : elle s'arrête au premier outil, et les alertes ne s'exécutent plus.
 CS_DELAI_EXEC=10
 CS_BORNE_OUTIL=0
 if command -v timeout >/dev/null 2>&1 && timeout "$CS_DELAI_EXEC" sh -c : >/dev/null 2>&1; then CS_BORNE_OUTIL=1; fi
@@ -46,6 +48,7 @@ AGENT="${PLUME_CROWDSEC_AGENT:-crowdsec-agent}"   # le HUB (scénarios) vit sur 
 # configurée, par exemple `docker exec <conteneur> cscli` : seul son premier mot est dit, le nom du conteneur reste à
 # l'installation). `CS_LAPI_KUBE` : l'outil kube par lequel `cscli` atteint la LAPI, vide hors de ce repli.
 CS_LAPI_KUBE=''
+CS_LAPI_COUPEE=0   # 1 = la résolution de la LAPI par l'outil kube est coupée par le délai : aucune voie vers sa `cscli`
 if [ -n "${PLUME_CSCLI:-}" ]; then cscli_cmd() { _borne $PLUME_CSCLI "$@"; }
   _w=${PLUME_CSCLI#"${PLUME_CSCLI%%[! ]*}"}; _w=${_w%% *}; _w=${_w##*/}
   case "$_w" in ''|*[!A-Za-z0-9._-]*) _w='?' ;; esac
@@ -65,7 +68,13 @@ else
     # shellcheck disable=SC2086
     cscli_cmd() { _borne $CS_LAPI_KUBE -n "$NS" exec "deploy/$LAPI" -- cscli "$@"; }; CS_ACCES="exec kube dans deploy/$LAPI"
   elif [ -n "$_cs_lapi_coupe" ]; then
-    plume_unavailable crowdsec unreachable "deploiement LAPI : sa resolution par $_cs_lapi_coupe est coupee par le delai de $CS_DELAI_EXEC s (aucun autre outil kube essaye)"
+    # Une résolution COUPÉE n'est pas une absence : le déploiement existe peut-être, derrière une API qui ne répond pas.
+    # Le passage continue SANS voie vers `cscli` côté LAPI, sur le modèle d'une résolution de l'agent coupée : chaque
+    # lecture qui en dépend (les alertes ; l'agent quand la LAPI le porte) est en échec, sans exécution, et avouée
+    # comme telle ; la coupure est dite (`resolution/lapi`) ; l'agent reste lu s'il se résout. Sortir ici taisait le
+    # battement, et son silence se lisait comme un capteur mort.
+    cscli_cmd() { return 1; }; CS_ACCES="aucune voie (resolution de deploy/$LAPI par $_cs_lapi_coupe coupee par le delai)"
+    _cs_delai="$_cs_delai resolution/lapi"; CS_LAPI_COUPEE=1
   else plume_unavailable crowdsec missing-dependency "aucun acces a cscli (ni binaire local, ni deploiement LAPI joignable)"; fi
 fi
 # Résolution de l'AGENT (hub/scénarios + LOG) pour le battement de SANTÉ. L'agent CrowdSec est un DaemonSet
@@ -239,7 +248,8 @@ fi
 # fait ni échouer les autres ni compter, au passage où il revient, ses lignes d'avant comme celles de l'intervalle :
 # ses entrées d'état sont gardées telles quelles — comme celles d'un pod listé au-delà de la borne (2 bis, plus bas :
 # forme de l'état et ensemble des pods). Un pod unique garde la clé d'avant (la source seule) : son état est celui
-# d'avant, à l'octet, et son battement aussi, hors du champ `acq_agent_pods_failed`.
+# d'avant, à l'octet hors d'une marque qui nomme ce pod (2 bis, plus bas), et son battement aussi, hors du champ
+# `acq_agent_pods_failed`.
 # CE QUE LE BATTEMENT EN DIT : `acq_agent_pods` (pods existants : le plus grand de la liste et du statut de la
 # ressource, `status.currentNumberScheduled` d'un DaemonSet, `status.replicas` d'un Deployment ; -1 si ni l'un ni
 # l'autre n'est lisible) et `acq_agent_pods_read` (pods dont les compteurs ont été lus et retenus). Quand il en
@@ -256,12 +266,8 @@ fi
 # la ressource, comme avant, et le message le dit ; ce pod est en échec (`acq_agent_pods_failed` à 1) quand sa sortie
 # n'est pas retenue. Ces trois champs sont absents hors de ces modes : en hôte natif, en Docker et sous `PLUME_CSCLI`,
 # un seul processus porte l'acquisition, et le nombre de pods n'y a pas de sens.
-# CE QUI N'EST PAS TENU : le sélecteur peut désigner des pods d'une autre charge portant les mêmes étiquettes ; un pod
-# unique recréé sous un autre nom (état sous la source seule, sans nom de pod) se lit comme une remise à zéro de ses
-# compteurs (`acq_counters_reset`), ce qu'elle est pour ce processus, sans nommer ni le pod parti ni le pod neuf ; en
-# mode kube sans `cscli` local ni `PLUME_CSCLI`, une résolution de la LAPI coupée par le délai est avouée
-# (`unreachable`) et le capteur sort SANS battement : sans voie vers `cscli`, rien ne peut être lu ; rien n'est mesuré
-# sur une installation réelle à plusieurs pods.
+# CE QUI N'EST PAS TENU : le sélecteur peut désigner des pods d'une autre charge portant les mêmes étiquettes ; rien
+# n'est mesuré sur une installation réelle à plusieurs pods.
 #
 # LA DIFFÉRENCE SE CALCULE CONTRE L'ÉTAT LOCAL DU CAPTEUR (`$STATE/crowdsec-acquisition.json`), mis en
 # attente et écrit APRÈS la publication, comme les filigranes des autres capteurs. Les compteurs
@@ -351,7 +357,7 @@ acq_n=-1; acq_r=-1; acq_p=-1; acq_u=-1; acq_po=-1; acq_w=-1
 acq_dr=-1; acq_dp=-1; acq_du=-1; acq_dpo=-1; acq_dw=-1
 acq_reset=false; acq_frozen='[]'; acq_unparsed='[]'; acq_detail='[]'; acq_etat=''; acq_part=-1
 acq_diff=true; acq_sans_base=''; acq_jamais_lus=''; acq_hors_etat=''; acq_disparus=''; acq_disparus_n=0
-acq_neufs=''; acq_neufs_n=0; acq_retires=0; acq_gardes='[]'
+acq_neufs=''; acq_neufs_n=0; acq_retires=0; acq_gardes='[]'; acq_seul_parti=''
 # Une sortie de `cscli` est ramenée à UN objet JSON compact avant d'entrer dans l'objet `{"pods":{…}}` que lit le
 # calcul : deux valeurs à la suite, un tableau ou une sortie vide sont une forme inconnue, jamais une entrée de plus.
 cs_objet() { jq -c -s 'if length == 1 and (.[0] | type) == "object" then .[0] else error("forme") end' 2>/dev/null; }
@@ -435,10 +441,13 @@ else
 fi
 # LA FORME DE L'ÉTAT ET L'ENSEMBLE DES PODS (P10.32-g, restes de la lecture par pod). La clé d'état est `<pod> <source>`
 # au-delà d'un pod, la source seule pour un pod unique ou un processus unique. Chaque pod lu reçoit une BASE :
-#   `nue`     — lecture sans clé de pod, état sous la source seule : la règle d'avant, à l'octet ;
+#   `nue`     — lecture sans clé de pod, état sous la source seule : la règle d'avant, à l'octet (pour le pod unique lu
+#               par la liste : c'est le pod que nomme la marque de l'état, ou l'état n'a pas de marque) ;
 #   `connu`   — l'état porte des compteurs de ce pod (pour un pod unique lu par la liste, sous `<pod> <source>` quand
 #               l'état est par pod : le passage de plusieurs pods à un seul garde la base du pod restant) ;
-#   `neuf`    — l'état est par pod et ne connaît pas ce pod : ses lignes sont neuves, comptées depuis zéro, et c'est dit ;
+#   `neuf`    — l'état est par pod et ne connaît pas ce pod, ou le pod unique lu par la liste n'est pas celui que nomme
+#               la marque ` pod-unique <pod>` de l'état sous la source seule (pod recréé sous un autre nom) : ses lignes
+#               sont neuves, comptées depuis zéro, et c'est dit ; le pod de la marque est dit disparu ;
 #   SANS BASE — l'état ne permet pas d'attribuer un cumul à ce pod sans deviner : état d'un pod unique à l'ancienne
 #               forme quand plusieurs pods sont lus (lequel était-ce ?), état par pod quand la lecture n'a pas de nom
 #               de pod (liste illisible, ou hors cluster), pod déjà listé mais jamais lu (marque `<pod> ` de l'état),
@@ -454,7 +463,13 @@ fi
 # lus d'abord, puis les non lus par ordre de nom ; ce qui dépasse est retiré, dit, et l'état porte la marque ` tronque` pour qu'un pod retiré, lu plus
 # tard, ne soit pas pris pour un pod neuf. Un pod lu au passage précédent (état tenu) et absent de la liste est dit
 # disparu : les totaux baissent de son cumul, ce n'est pas une remise à zéro du moteur (`acq_counters_reset` ne
-# bouge pas). Ces marques sont des objets vides : la validation de l'état les admet, un capteur d'avant les ignore.
+# bouge pas). LE POD UNIQUE LU PAR LA LISTE EST NOMMÉ DANS L'ÉTAT par la marque ` pod-unique <pod>` posée à côté de ses
+# compteurs, qui restent sous la source seule : recréé sous un autre nom, il est traité comme au-delà d'un pod (le pod
+# parti et le pod neuf nommés, ses lignes comptées depuis zéro, `acq_counters_reset` faux), et la répartition par liste
+# blanche du pod neuf part de zéro elle aussi ; le même pod dont les compteurs baissent reste une remise à zéro. Un état
+# sans marque (posé avant elle) ne dit pas quel pod il tenait : ce passage-là garde la règle d'avant, sans nom inventé,
+# et pose la marque. Une lecture sans nom de pod (par la ressource, ou hors cluster) ne lit ni ne pose de marque.
+# Ces marques sont des objets vides : la validation de l'état les admet, un capteur d'avant les ignore.
 if [ "$acq_lu" -eq 1 ]; then
   acq_prev=null
   if [ -r "$ACQ_STATE" ]; then
@@ -479,10 +494,15 @@ if [ "$acq_lu" -eq 1 ]; then
       | ([ $pc[] | select(.pod != "" and .reste != "") | .pod ] | unique) as $p_cpt
       | ([ $pc[] | select(.pod != "" and .reste == "") | .pod ] | unique) as $p_marque
       | any($pc[]; .pod == "" and .reste == "tronque") as $tronque
+      | ($nue or ([ $pc[] | select(.pod != "") ] | length) == 0) as $sous_la_source
+      | ([ $pc[] | select(.pod == "" and (.reste | startswith("pod-unique "))) | .reste[11:]
+           | select(test("^[a-z0-9.-]+$")) ][0] // "") as $seul_marque
+      | (if $obj and $sous_la_source and $seul != "" and $seul_marque != "" and $seul_marque != $seul
+         then $seul_marque else "" end) as $seul_parti
       | [ .pods | keys_unsorted[] | . as $pod | (if $pod == "" then $seul else $pod end) as $nom
           | {cle: $pod, nom: $nom, base: (
               if ($obj | not) then "aucune"
-              elif $pod == "" and ($nue or ([ $pc[] | select(.pod != "") ] | length) == 0) then "nue"
+              elif $pod == "" and $sous_la_source then (if $seul_parti != "" then "neuf" else "nue" end)
               elif $nue then "ancienne_forme"
               elif $nom == "" then "anonyme"
               elif any($p_cpt[]; . == $nom) then "connu"
@@ -552,15 +572,17 @@ if [ "$acq_lu" -eq 1 ]; then
           jamais_lus: ([ $bases[] | select(.base == "jamais_lu") | .nom ] | noms),
           hors_etat: ([ $bases[] | select(.base == "hors_etat") | .nom ] | noms),
           disparus: (if ($liste | length) > 0 then [ $p_cpt[] | . as $x | select(any($liste[]; . == $x) | not)
-                                                     | select(test("^[a-z0-9.-]+$")) ] else [] end),
+                                                     | select(test("^[a-z0-9.-]+$")) ]
+                                                   + (if $seul_parti != "" then [$seul_parti] else [] end) else [] end),
           neufs: (if $has then [ $bases[] | select(.base == "neuf" and .nom != "") | .nom ] else [] end),
-          retires: $retires, gardes: $gardes,
+          retires: $retires, gardes: $gardes, seul_parti: $seul_parti,
           etat: ((reduce $gardes[] as $q ({};
                     [ $pk[] | select(startswith("\($q) ")) ] as $ks
                     | if ($nue | not) and ($ks | length) > 0 then reduce $ks[] as $k (.; .[$k] = $prev[$k])
                       else .["\($q) "] = {} end))
                  + (if $retires > 0 then {" tronque": {}} else {} end)
-                 + (reduce $e[] as $x ({}; .[$x.cle] = $x.c))) }
+                 + (reduce $e[] as $x ({}; .[$x.cle] = $x.c))
+                 + (if $seul != "" then {" pod-unique \($seul)": {}} else {} end)) }
       | .disparus_n = (.disparus | length) | .disparus = (.disparus | noms)
       | .neufs_n = (.neufs | length) | .neufs = (.neufs | noms)' 2>/dev/null); then
     # Chaque morceau est RE-VALIDÉ avant d'entrer dans le battement : un `jq` qui rend 0 sans rien
@@ -579,6 +601,7 @@ if [ "$acq_lu" -eq 1 ]; then
     _dp=$(printf '%s' "$acq_out" | jq -r '.disparus' 2>/dev/null) || _dp='?'
     _nf=$(printf '%s' "$acq_out" | jq -r '.neufs' 2>/dev/null) || _nf='?'
     _gd=$(printf '%s' "$acq_out" | jq -c '.gardes' 2>/dev/null) || _gd=''
+    _sp=$(printf '%s' "$acq_out" | jq -c '.seul_parti' 2>/dev/null) || _sp=''
     _ok=1
     case "$_v" in lit|premier_passage|aucune_lecture|aucune_analyse|aucune_source|tout_en_liste_blanche|surtout_liste_blanche) ;; *) _ok=0 ;; esac
     case "$_fz" in \[*\]) ;; *) _ok=0 ;; esac
@@ -587,6 +610,9 @@ if [ "$acq_lu" -eq 1 ]; then
     case "$_et" in \{*\}) ;; *) _ok=0 ;; esac
     case "$_gd" in \[*\]) ;; *) _ok=0 ;; esac
     case "$_sb" in *[!a-z_\ ]*) _ok=0 ;; esac
+    # Le pod parti se lit en chaîne JSON : un morceau vide n'est pas « aucun pod parti », il est illisible.
+    case "$_sp" in \"*\") _sp=${_sp#\"}; _sp=${_sp%\"} ;; *) _ok=0 ;; esac
+    case "$_sp" in *[!a-z0-9.-]*) _ok=0 ;; esac
     for _x in "$_jl" "$_he" "$_dp" "$_nf"; do
       case "$_x" in *[!a-z0-9.,\ +\(\)-]*) _ok=0 ;; esac
     done
@@ -613,6 +639,7 @@ EOF2
       acq_frozen=$_fz; acq_unparsed=$_un; acq_detail=$_dt; acq_etat=$_et
       acq_diff=$_hd; acq_sans_base=$_sb; acq_jamais_lus=$_jl; acq_hors_etat=$_he
       acq_disparus=$_dp; acq_disparus_n=$_dpn; acq_neufs=$_nf; acq_neufs_n=$_nfn; acq_retires=$_rt; acq_gardes=$_gd
+      acq_seul_parti=$_sp
       case "$acq_verdict" in
         aucune_source|aucune_lecture) acq_cause=source_absente ;;
         aucune_analyse|tout_en_liste_blanche) acq_cause=forme_inconnue ;;
@@ -685,7 +712,7 @@ if [ -n "$acq_etat" ]; then
   fi
   # shellcheck disable=SC2016
   if [ -n "$wl_in" ] && wl_out=$(printf '%s' "$wl_in" | jq -c --argjson prev "$wl_prev" --argjson garde "$acq_gardes" \
-      --arg seul "$cs_seul" --argjson diff "$acq_diff" '
+      --arg seul "$cs_seul" --argjson diff "$acq_diff" --arg parti "$acq_seul_parti" '
       def n: if . == null then 0 elif type == "number" and . >= 0 then floor else error("compteur") end;
       if type != "object" or (.pods | type) != "object" then error("forme") else . end
       | [ .pods | to_entries[] | .key as $pod | .value
@@ -697,8 +724,8 @@ if [ -n "$acq_etat" ]; then
       | ($prev | type == "object") as $obj
       | ($obj and $diff) as $has
       | ($obj and any($prev | keys[]; contains(" "))) as $par_pod
-      | [ $l[] | (if $has then $prev[(if .pod == "" and $seul != "" and $par_pod then "\($seul) \(.nom)" else .cle end)]
-                  else null end) as $p
+      | [ $l[] | (if ($has | not) or (.pod == "" and $parti != "") then null
+                  else $prev[(if .pod == "" and $seul != "" and $par_pod then "\($seul) \(.nom)" else .cle end)] end) as $p
           | . + {d: (if $p == null or .c < $p then .c else .c - $p end)} ] as $x
       | ([ $x | group_by(.nom)[] | {nom: .[0].nom, d: (map(.d) | add)} | select(.d > 0) ] | sort_by(-.d, .nom)) as $nz
       | { total: ([ $nz[].d ] | add // 0),
@@ -920,6 +947,9 @@ fi
 _cs_delai_hors_pods=''
 for _t in $_cs_delai; do [ "$_t" = acquisition/pods ] || _cs_delai_hors_pods="$_cs_delai_hors_pods $_t"; done
 [ -z "$_cs_delai_hors_pods" ] || hmsg="$hmsg — exécution(s) coupée(s) par le délai de $CS_DELAI_EXEC s :$_cs_delai_hors_pods"
+# Résolution de la LAPI coupée : ce passage sortait sur un aveu de sévérité 2 ; le battement qui part à sa place ne
+# descend pas sous elle, même quand l'agent est lu (les alertes, elles, ne le sont pas).
+if [ "$CS_LAPI_COUPEE" -eq 1 ] && [ "$hsev" -lt 2 ]; then hsev=2; fi
 [ "$CS_BORNE_OUTIL" -eq 1 ] || hmsg="$hmsg — exécutions sans délai : l'outil timeout est absent ou inutilisable, une exécution qui ne rend pas retient le passage"
 hfields="{\"scenarios_loaded\":$scen_loaded,\"scenarios_broken\":$scen_broken,\"agent_ready\":$ar,\"lapi_ok\":$lo,\"last_alert_age_s\":$last_age,\"acq_verdict\":\"$acq_verdict\",\"acq_sources\":$acq_n,\"acq_reads\":$acq_r,\"acq_parsed\":$acq_p,\"acq_unparsed\":$acq_u,\"acq_pour\":$acq_po,\"acq_whitelisted\":$acq_w,\"acq_reads_delta\":$acq_dr,\"acq_parsed_delta\":$acq_dp,\"acq_unparsed_delta\":$acq_du,\"acq_pour_delta\":$acq_dpo,\"acq_whitelisted_delta\":$acq_dw,\"acq_counters_reset\":$acq_reset,\"acq_frozen_sources\":$acq_frozen,\"acquisition\":$acq_detail}"
 # Les morceaux facultatifs s'ajoutent EN FIN d'objet : absents, l'objet reste celui d'avant à l'octet.

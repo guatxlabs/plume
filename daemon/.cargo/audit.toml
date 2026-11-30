@@ -56,4 +56,19 @@ ignore = [
   # Lever dès que parquet, arrow et tsp-ltv publient des versions qui s'en passent (puis les monter), ou si
   # l'avis est retiré.
   "RUSTSEC-2026-0543",
+  # curve25519-dalek 4.1 — RUSTSEC-2026-0620 (résultat faux d'une multiplication scalaire sur un point choisi par
+  # l'attaquant, dans le SEUL chemin AVX-512 de la crate ; avis du 2026-11-29, entrée posée le 2026-11-30). Corrigé
+  # en >= 5.1.0 seulement : aucune 4.x corrigée n'existe. Dans la 4.1.3 du lock, ce chemin n'est compilé que par une
+  # chaîne nightly (son `build.rs` pose `cfg(nightly)`, `src/backend/vector/mod.rs` garde le module derrière) :
+  # l'image (Dockerfile, `rust:1-bookworm` épinglée par empreinte) et l'intégration continue (chaîne épinglée dans
+  # ci.yml) compilent en stable, le chemin fautif est donc ABSENT du binaire. L'avis ne vise pas la multiplication
+  # « x seul » de x25519-dalek (age). Aucune montée possible au 2026-11-30 : la 4.1.3 est tirée par ed25519-dalek 2
+  # (direct du démon : registre, ancres, signature des archives) et par x25519-dalek 2 ; ed25519-dalek 3 et
+  # x25519-dalek 3 passent à la 5, mais la dernière version publiée d'age (0.12.1) exige encore x25519-dalek ^2,
+  # comme bergshamra-crypto et bergshamra-keys 0.12.0 (feature `saml`, OFF par défaut) : la 4.1.3 resterait dans
+  # le lock, et l'audit rouge. Qui compile plume en NIGHTLY pour un processeur AVX-512 (IFMA et VL) réactive le
+  # chemin fautif : forcer alors `--cfg curve25519_dalek_backend="serial"`, parade donnée par l'avis.
+  # Lever dès qu'age et bergshamra publient des versions sur x25519-dalek 3, en montant ed25519-dalek à 3 dans le
+  # même geste (le lock ne doit plus porter aucune curve25519-dalek < 5.1.0).
+  "RUSTSEC-2026-0620",
 ]

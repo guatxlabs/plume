@@ -592,7 +592,10 @@ cluster's administration permissions.** To reduce this:
   `bans`, `crowdsec` and the responder. `pods/exec` amounts to executing code in that pod: grant it
   nowhere else. `crowdsec` also needs, on its namespace only, `get` on the DaemonSet or Deployment that
   carries the acquisition and `list` on `pods`: it runs `cscli` in EACH of their pods. Without `list`, it
-  reads only one, and its heartbeat says so;
+  reads only one, and its heartbeat says so. Each execution (`cscli`, `kubectl`) is cut after 10 seconds by the
+  `timeout` tool: a pod that does not answer is counted as failed (`acq_agent_pods_failed`), the others are read,
+  and the heartbeat is sent; a run therefore lasts a few minutes at most. Without `timeout` on the host, executions
+  have no time limit, and the heartbeat says so;
 - only enable the sensors whose output you read. *This split has not been tested here: check
   each sensor with its proof query after the change.*
 

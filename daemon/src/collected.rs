@@ -147,7 +147,8 @@ use guatx_core::cim::CIM_CORE_FIELDS;
 /// Puis trois de plus : `acq_unparsed_sources` (source qui lit sans rien analyser) et `acq_agent_pods` /
 /// `acq_agent_pods_read` (pods existants et lus de la ressource kube qui porte l'acquisition : l'agent, ou la
 /// LAPI en repli), écrits en clés littérales d'objets `hfields_*`
-/// ajoutés en fin de `hfields` seulement quand ils ont lieu d'être.
+/// ajoutés en fin de `hfields` seulement quand ils ont lieu d'être. Puis `acq_agent_pods_failed` (pods de cette
+/// ressource en échec au passage, coupés par le délai d'exécution compris), dans le même objet que ses deux voisins.
 ///
 /// La citation est un SUFFIXE de chemin qui doit désigner UN SEUL fichier de la
 /// surface balayée (`mod.rs`/`windows.rs`/`linux.rs` existent en double -> `fim/mod.rs`, `source/windows.rs`).
@@ -161,6 +162,7 @@ pub(crate) const COLLECTED_EXTENDED_FIELDS: &[(&str, &str)] = &[
     ("accessKey", "minio-audit-relay.py"),
     ("acct", "auditd.sh"),
     ("acq_agent_pods", "crowdsec.sh"),
+    ("acq_agent_pods_failed", "crowdsec.sh"),
     ("acq_agent_pods_read", "crowdsec.sh"),
     ("acq_counters_reset", "crowdsec.sh"),
     ("acq_frozen_sources", "crowdsec.sh"),

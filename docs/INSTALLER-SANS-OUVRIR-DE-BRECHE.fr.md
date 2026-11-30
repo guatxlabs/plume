@@ -592,7 +592,10 @@ droits d'administration du cluster.** Pour réduire :
   `bans`, `crowdsec` et le responder. `pods/exec` revient à exécuter du code dans ce pod : ne l'accordez
   nulle part ailleurs. `crowdsec` demande aussi, sur son seul namespace, `get` sur le DaemonSet ou le
   Deployment qui porte l'acquisition et `list` sur `pods` : il exécute `cscli` dans CHACUN de leurs pods.
-  Sans `list`, il n'en lit qu'un, et son battement le dit ;
+  Sans `list`, il n'en lit qu'un, et son battement le dit. Chaque exécution (`cscli`, `kubectl`) est coupée au
+  bout de 10 secondes par l'outil `timeout` : un pod qui ne répond pas est compté en échec
+  (`acq_agent_pods_failed`), les autres sont lus, et le battement part ; un passage dure donc au plus quelques
+  minutes. Sans `timeout` sur l'hôte, les exécutions n'ont pas de délai, et le battement le dit ;
 - n'activez que les capteurs dont vous lisez la sortie. *Ce découpage n'a pas été joué ici : vérifiez
   chaque capteur par sa requête de preuve après le changement.*
 

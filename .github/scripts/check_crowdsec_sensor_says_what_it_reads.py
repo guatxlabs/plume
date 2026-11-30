@@ -136,6 +136,47 @@ répertoire temporaire. Les scénarios, chacun en un ou deux passages qui partag
                        INSCRIPTIBLE : l'horodatage ne pouvant se poser, refus sans attendre le seuil, dit, et
                        `etat/horodatage` avoué ; un faux `mktemp` ciblé fait échouer l'horodatage ou l'état des
                        listes blanches sur un passage qui lit : chacun avoué sous son nom.
+  · délai d'exécution — une cale `timeout` dans le PATH du bac journalise la durée demandée (la constante du capteur, 10,
+                       à chaque appel ; une ligne par appel kube, plus la sonde de l'outil : toute exécution kube est
+                       bornée) et relaie au VRAI `timeout` sous un délai de banc de 4 s ; des faux qui ne rendent pas
+                       (`sleep`). Un pod qui ne rend pas : coupé, compté en échec (`acq_agent_pods_failed`), dit coupé
+                       avec le coût d'un passage, avoué, les autres lus, le battement part, passage court ; le pod lu
+                       par la ressource qui ne rend pas : en échec, `illisible`, aucun repli retenté ; hors cluster,
+                       l'acquisition, les alertes, le hub natif qui ne rendent pas : aveu nommé qui dit le délai, battement
+                       présent, aucun repli retenté ; sans outil de délai : le battement d'avant plus une phrase qui le
+                       dit (et pas de phrase avec l'outil). Le banc tue un passage qui ne rend pas (session propre) :
+                       c'est une faute, pas une exception ;
+  · forme de l'état  — d'un pod (état à l'ancienne forme) à trois : aucune différence, premier passage, cause dite, état
+                       posé par pod, passage suivant exact ; de trois à un pod lu par la liste : la base du pod restant
+                       (différence exacte), les deux autres dits disparus, état sous la source seule ; de trois à une
+                       lecture par la ressource : aucune différence, cause dite ;
+  · état des pods non lus — un pod lu passé au-delà de la borne garde son état et, revenu, ne compte que l'intervalle ; un
+                       pod listé jamais lu est marqué et, entré dans la borne, ne compte pas son cumul (aucune différence,
+                       dit) ; l'état est borné à 64 pods (le reste retiré et dit) et un pod retiré, lu plus tard, n'est
+                       pas compté neuf ;
+  · ensemble des pods — un pod recréé sous un autre nom : l'ancien dit disparu (état retiré), le neuf lu depuis zéro et
+                       compté, totaux en baisse sans `acq_counters_reset` ; une liste devenue illisible (lecture par la
+                       ressource) ne déclare aucun pod disparu ; un nom de pod hors forme vide la liste ENTIÈRE (aucun pod
+                       dit disparu à tort, aucune entrée par pod laissée dans l'état à côté de la source seule) ; un
+                       passage qui ne calcule aucune différence n'annonce aucun pod neuf ; le pod lu par la ressource dont
+                       la sortie n'est pas un objet JSON compte en échec ; CE QUI N'EST PAS TENU, épinglé tel quel : un pod
+                       UNIQUE recréé sous un autre nom se lit comme une remise à zéro (`acq_counters_reset` vrai), sans
+                       nom de pod au message. Le champ `acq_agent_pods_failed` est jugé dans
+                       chaque scénario qui juge les champs de pods (en fin d'objet, après `acq_agent_pods_read`) ;
+  · coupures par mode — chaque exécution bornée en `cscli` natif, sur un hôte k3s (résolution de la LAPI et `cscli` par
+                       `k3s kubectl`) et avec un agent en Deployment ; les alertes natives et k3s, le journal de l'agent,
+                       `metrics show whitelists` et son repli qui ne rendent pas : coupés, dits au battement, avoués, le
+                       repli des listes blanches non retenté après la coupure ; la coupure d'un pod dite une fois (sa
+                       phrase propre, pas parmi les exécutions coupées) et avouée avec le délai ; sans outil de délai, un
+                       code 124 rendu par la commande n'est jamais dit « coupé » ; la résolution de la LAPI coupée sur un
+                       hôte qui porte `k3s` et `kubectl` : le second outil n'est pas essayé, `unreachable` avoué, et
+                       AUCUN battement ne part (épinglé : sans voie vers `cscli`, rien n'est lu, l'en-tête le dit) ; la
+                       résolution de l'agent coupée : ni `get deploy`, ni lecture de l'agent dans la LAPI, coupure dite ;
+                       le `get` de la ressource ou la liste coupés : dits, lecture par la ressource faite ;
+  · listes blanches par pod — de trois pods à un : la répartition du pod restant prise contre sa base ; d'un à trois :
+                       répartition dite depuis le démarrage ; un pod en échec pendant un passage sans différence garde
+                       ses entrées ; un pod `Running` en échec est marqué, un pod `Pending` ne l'est pas et, lu au passage
+                       suivant, est neuf (différences calculées).
 Dans tous les cas : sortie 0, un battement `category=health` présent (son silence lèverait MUET), et
 ses champs inclus dans l'en-tête `# plume-emits:` du capteur ; sur un refus, le message du battement
 dit `ACQUISITION <verdict>`, et ne le dit pas sur un moteur qui lit. Le faux `cscli` n'exige pas
@@ -155,7 +196,8 @@ CE QU'ELLE NE TIENT PAS
   attendue ; aucun cluster, aucun conteneur réel. La forme `-o json` d'une ressource et d'une liste de pods est
   celle de l'API Kubernetes, réduite aux champs lus ; `cscli metrics -o json` est supposé porter l'acquisition et
   les listes blanches comme `metrics show` (sections du même nom), ce qu'aucun `cscli` réel ne prouve ici.
-· Aucun délai d'exécution n'est éprouvé : le capteur n'en pose aucun.
+· Le délai est éprouvé sous une cale qui raccourcit la durée (4 s au lieu de 10) ; la cale vérifie que la durée
+  demandée est la constante du capteur. Aucune machine lente réelle n'est jouée.
 · « Sous chaque awk » : la sélection des sources qui lisent sans analyser passe par `jq`, pas par `awk` ; la
   boucle sur les awk ne mord donc que sur le reste du capteur. Le VPS d'exécution n'a que mawk.
 
@@ -179,7 +221,15 @@ objets ; nombre de pods sans le plus grand de la liste et du statut ; sorties il
 retirée ; chemin kube de la LAPI et de l'agent non nommés dans l'aveu. Puis : outil kube du repli vidé sur un hôte
 k3s ; filtre des pods `Succeeded` retiré ; garde de la somme des différences au premier passage retirée ; type objet de
 la sortie d'un pod non vérifié ; assainissement du premier mot retiré ; réduction au nom de fichier retirée ; libellé
-« cscli local » vidé ; tri des noms de pods retiré.
+« cscli local » vidé ; tri des noms de pods retiré. Puis (délai, forme de l'état, ensemble des pods, échecs) : délai
+retiré de l'exécution par pod ; coupure qui fait taire le battement (code de retour non capté sous `set -e`) ; un pod
+vers plusieurs compté neuf ; plusieurs vers un compté neuf (base du pod restant non retrouvée) ; lecture sans nom de
+pod comptée ; pod jamais lu compté neuf ; état d'un pod non lu jeté ; état d'un pod disparu gardé ; marque d'un pod
+jamais lu absente ; marque d'état tronqué absente ; borne de l'état retirée ; pods disparus tus ; pods neufs tus ; champ
+des échecs toujours 0 ; champ des échecs absent ; pod lu par la ressource en échec non compté ; repli retenté après une
+coupure ; délai cru posé sans éprouver l'outil ; outil absent tu ; coupure des alertes tue ; coupures hors pods tues ;
+pods coupés tus ; sortie non JSON du pod lu par la ressource non comptée en échec ; pods dits disparus sans liste
+lisible ; liste partielle gardée après un nom de pod hors forme ; pods dits neufs sur un passage sans différence.
 · La forme réelle de `cscli metrics` est celle de l'échantillon relevé (v1.8) ; une forme future
   différente rend `illisible`, ce qui est un refus, jamais un vert.
 · Elle ne juge pas la règle du démon qui consommerait `acq_verdict` : aucune n'est livrée ; l'alerte
@@ -195,7 +245,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import signal
 import tempfile
+import time
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.realpath(os.path.join(ICI, "..", ".."))
@@ -204,7 +256,7 @@ LIB = os.path.join(RACINE, "collectors", "lib.sh")
 
 OUTILS = ["sh", "jq", "date", "mktemp", "cat", "grep", "dirname", "basename", "cksum", "cut", "mv",
           "rm", "mkdir", "iconv", "head", "tail", "sed", "tr", "awk", "sync", "chmod", "printf", "env",
-          "wc", "sort", "ls", "touch", "test", "["]
+          "wc", "sort", "ls", "touch", "test", "[", "sleep"]
 
 # Le faux `cscli` exige la commande EXACTE pour rendre l'échantillon. Le reste répond comme un vrai
 # `cscli` répondrait, avec le code 0 : une autre section (`metrics show parsers -o json`) rend un
@@ -213,16 +265,20 @@ OUTILS = ["sh", "jq", "date", "mktemp", "cat", "grep", "dirname", "basename", "c
 # lirait une réponse réelle qui ne porte pas l'acquisition, et rougirait.
 FAUX_CSCLI = r"""#!/bin/sh
 d="$FAKE_CS_DIR"
+printf '%s\n' "$*" >> "$d/cscli.log"
+# `lent_<appel>` : l'appel ne rend pas (un `sleep` long, que seul un délai coupe) ; `lent_repli` ne vise que
+# `metrics -o json`. `rc124_alertes` : la commande des alertes rend d'elle-même le code 124, sans aucun délai posé.
+lent() { [ -f "$d/lent_$1" ] && exec sleep 120; return 0; }
 # `FAKE_CS_POD` : le pod dans lequel le faux kubectl a relayé l'exécution ; ses compteurs propres
 # (`metrics_pod_<pod>`) remplacent alors l'échantillon commun.
 m="$d/metrics"
 [ -n "${FAKE_CS_POD:-}" ] && [ -f "$d/metrics_pod_$FAKE_CS_POD" ] && m="$d/metrics_pod_$FAKE_CS_POD"
 case "$*" in
-  "alerts list --limit 0 -o json") printf '[]' ;;
-  "hub list -o json") [ -f "$d/hub_ko" ] && exit 1; printf '{"scenarios":[{"name":"a"},{"name":"b"}]}' ;;
-  "metrics show acquisition -o json") [ -f "$d/sans_show" ] && exit 1; [ -f "$d/metrics_ko" ] && exit 1; cat "$m" ;;
-  "metrics show whitelists -o json") [ -f "$d/wl_ko" ] && exit 1; if [ -f "$d/wl" ]; then cat "$d/wl"; else printf '{"whitelists":{}}'; fi ;;
-  "metrics -o json") [ -f "$d/metrics_ko" ] && exit 1; if [ -f "$d/metrics_tout" ]; then cat "$d/metrics_tout"; else cat "$m"; fi ;;
+  "alerts list --limit 0 -o json") lent alertes; [ -f "$d/rc124_alertes" ] && exit 124; printf '[]' ;;
+  "hub list -o json") lent hub; [ -f "$d/hub_ko" ] && exit 1; printf '{"scenarios":[{"name":"a"},{"name":"b"}]}' ;;
+  "metrics show acquisition -o json") lent metrics; [ -f "$d/sans_show" ] && exit 1; [ -f "$d/metrics_ko" ] && exit 1; cat "$m" ;;
+  "metrics show whitelists -o json") lent wl; [ -f "$d/wl_ko" ] && exit 1; if [ -f "$d/wl" ]; then cat "$d/wl"; else printf '{"whitelists":{}}'; fi ;;
+  "metrics -o json") lent metrics; lent repli; [ -f "$d/metrics_ko" ] && exit 1; if [ -f "$d/metrics_tout" ]; then cat "$d/metrics_tout"; else cat "$m"; fi ;;
   "metrics show "*" -o json") printf '{"parsers":{}}' ;;
   metrics*) printf 'Acquisition Metrics:\n+--------+-------+\n| Source | Lines |\n+--------+-------+\n' ;;
   *) exit 1 ;;
@@ -245,6 +301,9 @@ esac
 FAUX_KUBECTL = r"""#!/bin/sh
 d="$FAKE_CS_DIR"
 printf '%s\n' "$*" >> "$d/kubectl.log"
+# `lent_<appel>` : la résolution de la LAPI (`get_lapi`), du DaemonSet de l'agent (`get_ds`), le `get` de la ressource
+# (`ressource`), la liste des pods (`liste`), le journal (`logs`) ne rendent pas.
+lent() { [ -f "$d/lent_$1" ] && exec sleep 120; return 0; }
 statut() {
   [ -f "$d/pods" ] || return 0
   v=$(cat "$d/pods"); case "$v" in ''|*[!0-9]*) v="\"$v\"" ;; esac
@@ -259,8 +318,8 @@ liste() {
   printf ']}'
 }
 case "$*" in
-  "-n crowdsec get deploy crowdsec-lapi") exit 0 ;;
-  "-n crowdsec get ds crowdsec-agent") [ -f "$d/sans_agent" ] && exit 1; [ -f "$d/agent_deploy" ] && exit 1; exit 0 ;;
+  "-n crowdsec get deploy crowdsec-lapi") lent get_lapi; exit 0 ;;
+  "-n crowdsec get ds crowdsec-agent") lent get_ds; [ -f "$d/sans_agent" ] && exit 1; [ -f "$d/agent_deploy" ] && exit 1; exit 0 ;;
   "-n crowdsec get deploy crowdsec-agent") [ -f "$d/sans_agent" ] && exit 1; [ -f "$d/agent_deploy" ] && exit 0; exit 1 ;;
   "-n crowdsec get ds/crowdsec-agent -o jsonpath={.status.currentNumberScheduled}")
     [ -f "$d/agent_deploy" ] && exit 1; [ -f "$d/pods" ] && { cat "$d/pods"; exit 0; }; exit 1 ;;
@@ -269,7 +328,7 @@ case "$*" in
   "-n crowdsec get deploy/crowdsec-lapi -o jsonpath={.status.replicas}")
     [ -f "$d/sans_agent" ] && [ -f "$d/pods" ] && { cat "$d/pods"; exit 0; }; exit 1 ;;
   "-n crowdsec get ds/crowdsec-agent -o json")
-    [ -f "$d/agent_deploy" ] && exit 1
+    lent ressource; [ -f "$d/agent_deploy" ] && exit 1
     if [ -f "$d/match_expr" ]; then
       printf '{"spec":{"selector":{"matchLabels":{"k8s-app":"crowdsec","type":"agent"},"matchExpressions":[{"key":"tier","operator":"In","values":["x"]}]}}%s}' "$(statut currentNumberScheduled)"
     elif [ -f "$d/sel_hostile" ]; then
@@ -283,12 +342,13 @@ case "$*" in
   "-n crowdsec get deploy/crowdsec-lapi -o json")
     [ -f "$d/sans_agent" ] || exit 1
     printf '{"spec":{"selector":{"matchLabels":{"k8s-app":"crowdsec","type":"lapi"}}}%s}' "$(statut replicas)" ;;
-  "-n crowdsec get pods -l k8s-app=crowdsec,type=agent -o json") [ -f "$d/sans_agent" ] && exit 1; liste ;;
+  "-n crowdsec get pods -l k8s-app=crowdsec,type=agent -o json") lent liste; [ -f "$d/sans_agent" ] && exit 1; liste ;;
   "-n crowdsec get pods -l k8s-app=crowdsec,type=agent x -o json") liste ;;
   "-n crowdsec get pods -l k8s-app=crowdsec,type=lapi -o json") [ -f "$d/sans_agent" ] || exit 1; liste ;;
-  "-n crowdsec logs "*) exit 0 ;;
+  "-n crowdsec logs "*) lent logs; exit 0 ;;
   "-n crowdsec exec pod/"*" -- cscli "*)
     p=${4#pod/}
+    [ -f "$d/lent_pod_$p" ] && exec sleep 120
     [ -f "$d/ko_pod_$p" ] && { echo "error: unable to upgrade connection: container not found" >&2; exit 1; }
     while [ "$1" != "--" ]; do shift; done; shift; shift; FAKE_CS_POD=$p exec "$FAKE_CSCLI" "$@" ;;
   "-n crowdsec exec deploy/crowdsec-lapi -- cscli "*|"-n crowdsec exec ds/crowdsec-agent -c crowdsec-agent -- cscli "*|"-n crowdsec exec deploy/crowdsec-agent -c crowdsec-agent -- cscli "*)
@@ -307,6 +367,18 @@ printf '%s\n' "$*" >> "$d/docker.log"
 [ -f "$d/docker_ko" ] && { echo "Error response from daemon: container is not running" >&2; exit 1; }
 shift 3; exec "$FAKE_CSCLI" "$@"
 """
+
+# Cale `timeout` du bac : chaque exécution bornée par le capteur passe par elle. Elle journalise la durée DEMANDÉE
+# (`timeout.log`, une ligne par appel : la garde exige la constante du capteur à chaque ligne, et une ligne par appel
+# kube), puis relaie au VRAI `timeout` sous un délai de banc court — c'est le vrai outil qui coupe, avec son code
+# 124, mais un passage du banc ne dure pas dix secondes par appel qui ne rend pas.
+FAUX_TIMEOUT = r"""#!/bin/sh
+printf '%s\n' "$1" >> "$FAKE_CS_DIR/timeout.log"
+shift
+exec @VRAI@ @DELAI@ "$@"
+"""
+DELAI_BANC = 4
+DELAI_CAPTEUR = "10"
 
 # Faux `k3s` d'un hôte k3s : pas de `kubectl` dans le PATH, l'outil kube est `k3s kubectl`. Il journalise chaque appel
 # (`k3s.log`) et relaie `k3s kubectl …` au faux `kubectl` (mêmes réponses, même journal `kubectl.log`).
@@ -402,10 +474,17 @@ class Bac:
         self.racine = tempfile.mkdtemp(prefix="plume-cs-acq-")
         self.bin = os.path.join(self.racine, "bin")
         os.mkdir(self.bin)
+        # `bin_sans_delai` : les mêmes outils, sans `timeout` (l'hôte où l'outil de délai manque).
+        self.bin_sans_delai = os.path.join(self.racine, "bin-sans-delai")
+        os.mkdir(self.bin_sans_delai)
         for o in OUTILS:
             p = awk if (o == "awk" and awk) else shutil.which(o)
             if p:
                 os.symlink(p, os.path.join(self.bin, o))
+                os.symlink(p, os.path.join(self.bin_sans_delai, o))
+        with open(os.path.join(self.bin, "timeout"), "w") as f:
+            f.write(FAUX_TIMEOUT.replace("@VRAI@", shutil.which("timeout")).replace("@DELAI@", str(DELAI_BANC)))
+        os.chmod(os.path.join(self.bin, "timeout"), stat.S_IRWXU)
         self.kube = os.path.join(self.racine, "kube")
         os.mkdir(self.kube)
         self.fake = os.path.join(self.racine, "fake-cscli")
@@ -450,12 +529,19 @@ class Bac:
     def passage(self, d, metrics=None, ko=False, sans_show=False, etat=None, wl=None, wl_ko=False, env_sup=None,
                 metrics_tout=None, kube=None, pods=None, agent_deploy=False, kube_et_cscli=False,
                 pods_liste=None, metrics_pods=None, ko_pods=(), sans_agent=False, docker=False, docker_ko=False,
-                match_expr=False, sel_hostile=False, k3s=False, natif=False, commande=None, hub_ko=False):
+                match_expr=False, sel_hostile=False, k3s=False, natif=False, commande=None, hub_ko=False,
+                lent=(), lent_pods=(), sans_delai=False, delai_banc=60, k3s_et_kubectl=False, rc124=()):
         cs = os.path.join(d, "cs")
         for nom in os.listdir(cs):
             if nom in ("metrics", "metrics_ko", "sans_show", "wl", "wl_ko", "metrics_tout", "pods", "agent_deploy",
-                       "pods_liste", "sans_agent", "docker_ko", "match_expr", "sel_hostile", "hub_ko") or nom.startswith(("metrics_pod_", "ko_pod_")):
+                       "pods_liste", "sans_agent", "docker_ko", "match_expr", "sel_hostile", "hub_ko") or nom.startswith(("metrics_pod_", "ko_pod_", "lent_", "rc124_")):
                 os.remove(os.path.join(cs, nom))
+        for nom in lent:
+            open(os.path.join(cs, "lent_" + nom), "w").close()
+        for nom in lent_pods:
+            open(os.path.join(cs, "lent_pod_" + nom), "w").close()
+        for nom in rc124:
+            open(os.path.join(cs, "rc124_" + nom), "w").close()
         if metrics is not None:
             with open(os.path.join(cs, "metrics"), "w") as f:
                 f.write(metrics)
@@ -489,39 +575,57 @@ class Bac:
             if drapeau:
                 open(os.path.join(cs, nom), "w").close()
         spool = tempfile.mkdtemp(dir=d, prefix="spool-")
-        env = {"PATH": self.bin, "PLUME_CSCLI": self.fake, "FAKE_CS_DIR": cs,
+        binp = self.bin_sans_delai if sans_delai else self.bin
+        env = {"PATH": binp, "PLUME_CSCLI": self.fake, "FAKE_CS_DIR": cs,
                "PLUME_SPOOL": spool, "PLUME_STATE": etat or os.path.join(d, "etat"),
                "PLUME_LIB": LIB, "LC_ALL": "C.UTF-8", "HOME": d}
         # Mode k3s : un faux `kubectl` dans le PATH ; sans `PLUME_CSCLI` (et sans `cscli` dans le PATH), le
         # capteur passe par `exec` dans la ressource de l'agent. `kube_et_cscli` garde `PLUME_CSCLI` : un hôte qui
         # porte kubectl ET un cscli local lit l'agent localement, pas dans un pod.
         if kube or kube_et_cscli:
-            env["PATH"] = self.kube + ":" + self.bin
+            env["PATH"] = self.kube + ":" + binp
             env["FAKE_CSCLI"] = self.fake
             if not kube_et_cscli:
                 del env["PLUME_CSCLI"]
         # Mode Docker : un faux `docker` dans le PATH, `PLUME_CSCLI` pointé sur l'exécution dans le conteneur.
         if docker:
-            env["PATH"] = self.docker + ":" + self.bin
+            env["PATH"] = self.docker + ":" + binp
             env["FAKE_CSCLI"] = self.fake
             env["PLUME_CSCLI"] = "docker exec crowdsec cscli"
         # Hôte k3s : un faux `k3s` seul dans le PATH (pas de `kubectl`), ni `PLUME_CSCLI` ni `cscli` local.
         if k3s:
-            env["PATH"] = self.k3s + ":" + self.bin
+            env["PATH"] = self.k3s + ":" + binp
             env["FAKE_CSCLI"] = self.fake
             env["FAKE_KUBECTL"] = os.path.join(self.kube, "kubectl")
             del env["PLUME_CSCLI"]
+        # Hôte qui porte `k3s` ET `kubectl` : les deux outils kube, `k3s kubectl` d'abord.
+        if k3s_et_kubectl:
+            env["PATH"] = self.k3s + ":" + self.kube + ":" + binp
+            env["FAKE_CSCLI"] = self.fake
+            env["FAKE_KUBECTL"] = os.path.join(self.kube, "kubectl")
+            env.pop("PLUME_CSCLI", None)
         # `cscli` natif : un faux `cscli` dans le PATH, sans `PLUME_CSCLI`.
         if natif:
-            env["PATH"] = self.natif + ":" + self.bin
+            env["PATH"] = self.natif + ":" + binp
             del env["PLUME_CSCLI"]
         # Commande réglée dont le premier mot est un chemin : `<répertoire inventé>/<nom> exec crowdsec cscli`.
         if commande is not None:
             env["FAKE_CSCLI"] = self.fake
             env["PLUME_CSCLI"] = " " + os.path.join(self.commande, commande) + " exec crowdsec cscli"
         env.update(env_sup or {})
-        r = subprocess.run([os.path.join(self.bin, "sh"), self.capteur], env=env,
-                           capture_output=True, text=True, timeout=60)
+        # Le capteur est joué dans sa propre session : un passage qui ne rend pas dans `delai_banc` secondes est tué
+        # AVEC ses descendants (un faux qui dort ne survit pas au scénario), et c'est une faute, pas une exception.
+        t0 = time.monotonic()
+        p = subprocess.Popen([os.path.join(binp, "sh"), self.capteur], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=delai_banc)
+            r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            out, err = p.communicate()
+            r = subprocess.CompletedProcess(p.args, -9, out, f"passage tué par le banc après {delai_banc} s : le capteur ne rend pas")
+        self.duree = time.monotonic() - t0
         evs = []
         for fp in sorted(glob.glob(os.path.join(spool, "*.json"))):
             with open(fp, encoding="utf-8") as f:
@@ -1243,12 +1347,13 @@ def sources_non_analysees(capteur, nom_awk, awk, declares):
                 faute(s, f"verdict de liste blanche non dit : {hb.get('message')!r}")
 
         # K — mode k3s (faux kubectl, ni PLUME_CSCLI ni cscli local) : l'agent est lu par `exec` dans le DaemonSet.
-        def pods(s, hb, n, lus, phrase):
+        def pods(s, hb, n, lus, phrase, ko=0):
             f = hb["fields"]
-            if list(f)[-2:] != ["acq_agent_pods", "acq_agent_pods_read"]:
-                faute(s, f"champs de pods absents ou hors fin d'objet : {list(f)[-3:]}")
+            if list(f)[-3:] != ["acq_agent_pods", "acq_agent_pods_read", "acq_agent_pods_failed"]:
+                faute(s, f"champs de pods absents ou hors fin d'objet : {list(f)[-4:]}")
             egal(s, f, "acq_agent_pods", n)
             egal(s, f, "acq_agent_pods_read", lus)
+            egal(s, f, "acq_agent_pods_failed", ko)
             msg = hb.get("message") or ""
             if phrase is None:
                 if "pod de l'agent" in msg:
@@ -1293,7 +1398,7 @@ def sources_non_analysees(capteur, nom_awk, awk, declares):
             hb = battement(s, r, evs, declares)
             if hb:
                 attendre_refus(s, hb, evs, "illisible", "source_illisible")
-                pods(s, hb, int(nb), 0, PODS_LUS_SUR.format(lus=0, n=int(nb), nom=AGENT))
+                pods(s, hb, int(nb), 0, PODS_LUS_SUR.format(lus=0, n=int(nb), nom=AGENT), ko=1)
         # Compteurs LUS mais zéro source d'acquisition (`{"acquisition":{}}`) : le pod a bien été lu (1 lu), le refus
         # `aucune_source` vient de ce qu'il dit, pas d'une lecture ratée — « 0 pod lu » serait faux.
         s = t("k3s/ds/un_pod_zero_source")
@@ -1311,7 +1416,7 @@ def sources_non_analysees(capteur, nom_awk, awk, declares):
         hb = battement(s, r, evs, declares)
         if hb:
             attendre_sans_refus(s, hb, evs, "premier_passage")
-            if {"acq_agent_pods", "acq_agent_pods_read"} & set(hb["fields"]) or "pod de l'agent" in (hb.get("message") or ""):
+            if {"acq_agent_pods", "acq_agent_pods_read", "acq_agent_pods_failed"} & set(hb["fields"]) or "pod de l'agent" in (hb.get("message") or ""):
                 faute(s, f"pods dits alors que l'agent est lu par le cscli local : {hb['fields']} {hb.get('message')!r}")
     finally:
         bac.nettoyer()
@@ -1337,7 +1442,7 @@ P3_3 = dict(P3_1, **{"agent-a": acq({S_A: C_A3})})
 # Le battement d'UN pod lu par la liste, M1 puis M2, tel que le rend le capteur d'avant (un seul pod lu par la
 # ressource, relevé sur lui) : il doit rester le même à l'octet.
 K1_CHAMPS = ([("scenarios_broken", 0) if k == "scenarios_broken" else (k, v) for k, v in SAIN2_CHAMPS]
-             + [("acq_agent_pods", 1), ("acq_agent_pods_read", 1)])
+             + [("acq_agent_pods", 1), ("acq_agent_pods_read", 1), ("acq_agent_pods_failed", 0)])
 K1_MESSAGE = "CrowdSec santé: 2 scénarios, 0 erreur de chargement — liste blanche : 9 % des lignes analysées"
 
 
@@ -1374,12 +1479,13 @@ def aveux_pods(evs):
             and "acquisition/pods" in ((e.get("fields") or {}).get("detail") or "")]
 
 
-def champs_pods(s, hb, n, lus, phrase, severite):
+def champs_pods(s, hb, n, lus, phrase, severite, ko=0):
     f = hb["fields"]
-    if list(f)[-2:] != ["acq_agent_pods", "acq_agent_pods_read"]:
-        faute(s, f"champs de pods absents ou hors fin d'objet : {list(f)[-3:]}")
+    if list(f)[-3:] != ["acq_agent_pods", "acq_agent_pods_read", "acq_agent_pods_failed"]:
+        faute(s, f"champs de pods absents ou hors fin d'objet : {list(f)[-4:]}")
     egal(s, f, "acq_agent_pods", n)
     egal(s, f, "acq_agent_pods_read", lus)
+    egal(s, f, "acq_agent_pods_failed", ko)
     msg = hb.get("message") or ""
     if phrase is None:
         if "pod" in msg:
@@ -1458,7 +1564,7 @@ def pods_et_docker(capteur, declares):
             egal(s + "/2", f, "acq_verdict", "lit")
             egal(s + "/2", f, "acq_reads", 1600)
             egal(s + "/2", f, "acq_reads_delta", 300)
-            champs_pods(s + "/2", hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1)
+            champs_pods(s + "/2", hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1, ko=1)
             if len(aveux_pods(evs)) != 1:
                 faute(s + "/2", f"le pod en échec n'est pas avoué : {[(e.get('fields') or {}).get('detail') for e in evs]}")
             elif ACCES_KUBE not in aveux_pods(evs)[0]["fields"]["detail"]:
@@ -1478,7 +1584,7 @@ def pods_et_docker(capteur, declares):
         hb = battement(s, r, evs, declares)
         if hb:
             attendre_refus(s, hb, evs, "illisible", "source_illisible")
-            champs_pods(s, hb, 3, 0, PODS_PARTIELS.format(lus=0, n=3, ko=3, nl=0, nom=AGENT), 3)
+            champs_pods(s, hb, 3, 0, PODS_PARTIELS.format(lus=0, n=3, ko=3, nl=0, nom=AGENT), 3, ko=3)
 
         # B5 — au-delà de la borne : vingt pods, seize lus (seize exécutions), quatre comptés non lus, dit.
         s = "pods/au_dela_de_la_borne"
@@ -1588,7 +1694,7 @@ def pods_et_docker(capteur, declares):
             msg = hb.get("message") or ""
             if REP_FENETRE + " " + PRIVEE + " : 200" not in msg:
                 faute(s, f"répartition non sommée par nœud sur les pods lus : {msg!r}")
-            champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 2)
+            champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 2, ko=1)
         voulu_wl = {"agent-a " + PRIVEE: 150, "agent-b " + PRIVEE: 150, "agent-c " + PRIVEE: 50}
         if etat_json(bac, d, WL_ETAT) != voulu_wl:
             faute(s, f"état des listes blanches : attendu {voulu_wl}, lu {bac.etat(d, WL_ETAT)!r}")
@@ -1617,7 +1723,7 @@ def pods_et_docker(capteur, declares):
             if hb:
                 egal(s, hb["fields"], "acq_verdict", "premier_passage")
                 egal(s, hb["fields"], "acq_reads", 1300)
-                champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1)
+                champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1, ko=1)
                 if len(aveux_pods(evs)) != 1:
                     faute(s, "pod à la sortie illisible non avoué")
 
@@ -1677,7 +1783,7 @@ def pods_et_docker(capteur, declares):
             if hb:
                 egal(s, hb["fields"], "acq_verdict", "premier_passage")
                 egal(s, hb["fields"], "acq_reads", 1300 if lus == 2 else 1000)
-                champs_pods(s, hb, 2, lus, phrase, sev)
+                champs_pods(s, hb, 2, lus, phrase, sev, ko=2 - lus)
             ex = execs_par_pod(d)
             if sorted(ex) != deux or any(v != [f"-n crowdsec exec pod/{p} -- cscli metrics -o json"] for p, v in ex.items()):
                 faute(s, f"pods de la LAPI non lus un par un : {ex}")
@@ -1761,7 +1867,7 @@ def hote_k3s_commande_et_ordre(capteur, declares):
             if hb:
                 egal(s, hb["fields"], "acq_verdict", "premier_passage")
                 egal(s, hb["fields"], "acq_reads", 1300 if lus == 2 else 1000)
-                champs_pods(s, hb, 2, lus, phrase, sev)
+                champs_pods(s, hb, 2, lus, phrase, sev, ko=2 - lus)
                 if lus < 2:
                     av = aveux_pods(evs)
                     if len(av) != 1 or ACCES_KUBE_REPLI not in av[0]["fields"]["detail"]:
@@ -1784,7 +1890,7 @@ def hote_k3s_commande_et_ordre(capteur, declares):
         if hb:
             egal(s, hb["fields"], "acq_verdict", "premier_passage")
             egal(s, hb["fields"], "acq_reads", 1300)
-            champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1)
+            champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1, ko=1)
             av = aveux_pods(evs)
             if len(av) != 1 or ACCES_KUBE not in av[0]["fields"]["detail"]:
                 faute(s, f"pod de l'agent en échec non avoué sous le chemin kube {ACCES_KUBE!r} : "
@@ -1819,7 +1925,7 @@ def hote_k3s_commande_et_ordre(capteur, declares):
         r, evs = bac.passage(d, M1, natif=True, hub_ko=True)
         hb = battement(s, r, evs, declares)
         if hb:
-            if {"acq_agent_pods", "acq_agent_pods_read"} & set(hb["fields"]):
+            if {"acq_agent_pods", "acq_agent_pods_read", "acq_agent_pods_failed"} & set(hb["fields"]):
                 faute(s, f"champs de pods sur un cscli natif : {hb['fields']}")
             av = aveux_hub(evs)
             if len(av) != 1 or ACCES_NATIF not in av[0]["fields"]["detail"]:
@@ -1854,6 +1960,624 @@ def hote_k3s_commande_et_ordre(capteur, declares):
     return bac.n
 
 
+# --- P10.32-g, restes de la vague CP : délai d'exécution, forme de l'état, ensemble de pods qui change, échecs -------
+# Les phrases que le battement doit porter, à l'octet de leur libellé.
+PODS_COUPES = ("— acquisition : {n} pod(s) {nom} coupé(s) par le délai de 10 s par exécution (un passage lit au plus 16 "
+               "pods, 10 s chacun)")
+COUPEES = "— exécution(s) coupée(s) par le délai de 10 s :{liste}"
+SANS_DELAI = ("— exécutions sans délai : l'outil timeout est absent ou inutilisable, une exécution qui ne rend pas retient "
+              "le passage")
+ANCIENNE_FORME = ("— acquisition : état d'un pod unique à l'ancienne forme, non attribuable à l'un des {n} pods lus : "
+                  "aucune différence ce passage, l'état est posé par pod")
+ANONYME = ("— acquisition : état tenu par pod, lecture sans nom de pod : aucune différence ce passage, l'état est posé "
+           "sous la source seule")
+JAMAIS_LUS = "— acquisition : pod(s) {nom} déjà listé(s) mais jamais lu(s) ({pods}) : aucune différence ce passage"
+HORS_ETAT = "— acquisition : pod(s) {nom} absent(s) d'un état tronqué ({pods}) : aucune différence ce passage"
+DISPARUS = ("— acquisition : {k} pod(s) {nom} disparu(s) de la liste ({pods}) : leurs compteurs quittent les totaux, sans "
+            "remise à zéro du moteur")
+NEUFS = "— acquisition : {k} pod(s) {nom} neuf(s), lu(s) depuis zéro ({pods})"
+RETIRES = "— acquisition : état de {k} pod(s) {nom} non lu(s) retiré (au plus 64 pods dans l'état)"
+BORNE_ETAT = 64
+
+
+def journal(d, nom):
+    p = os.path.join(d, "cs", nom)
+    if not os.path.exists(p):
+        return []
+    with open(p) as fh:
+        return fh.read().splitlines()
+
+
+def pods_de_l_etat(e):
+    """Pods qui ont une entrée (compteurs ou marque) dans l'état d'acquisition."""
+    return {k.split(" ")[0] for k in (e or {}) if " " in k and k.split(" ")[0]}
+
+
+def bornees(s, d, kube=True):
+    """Chaque exécution passe par l'outil de délai, sous la constante du capteur : une ligne de la cale par appel kube,
+    plus la sonde de l'outil."""
+    t = journal(d, "timeout.log")
+    if not t or any(x != DELAI_CAPTEUR for x in t):
+        faute(s, f"délais demandés à l'outil : {t} (attendu {DELAI_CAPTEUR!r} à chaque exécution)")
+    if kube and len(t) != len(journal(d, "kubectl.log")) + 1:
+        faute(s, f"{len(journal(d, 'kubectl.log'))} appel(s) kube pour {len(t)} passage(s) par l'outil de délai (attendu un "
+                 f"de plus : la sonde) : une exécution n'est pas bornée")
+
+
+def message_a(s, hb, *phrases, sans=()):
+    msg = hb.get("message") or ""
+    for p in phrases:
+        if p not in msg:
+            faute(s, f"{p!r} absent du message : {msg!r}")
+    for p in sans:
+        if p in msg:
+            faute(s, f"{p!r} dit à tort : {msg!r}")
+
+
+def delai_forme_ensemble(capteur, declares):
+    bac = Bac(capteur)
+    try:
+        # A1 — un pod qui ne rend pas : coupé par le délai, compté en échec (champ et message), les deux autres lus et
+        # comptés, le battement part, le passage est borné.
+        s = "delai/pod_qui_ne_rend_pas"
+        d = bac.scenario()
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1, lent_pods=["agent-b"],
+                             delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "premier_passage")
+            egal(s, hb["fields"], "acq_reads", 1300)
+            champs_pods(s, hb, 3, 2, PODS_PARTIELS.format(lus=2, n=3, ko=1, nl=0, nom=AGENT), 1, ko=1)
+            message_a(s, hb, PODS_COUPES.format(n=1, nom=AGENT))
+            if len(aveux_pods(evs)) != 1:
+                faute(s, f"pod coupé par le délai non avoué : {[(e.get('fields') or {}).get('detail') for e in evs]}")
+            elif "coupee(s) par le delai de 10 s : acquisition/pods" not in aveu_txt(evs):
+                faute(s, f"l'aveu ne dit pas la coupure des pods : {aveu_txt(evs)!r}")
+            # La coupure d'un pod est dite UNE fois, par sa phrase propre, jamais aussi parmi les exécutions coupées.
+            message_a(s, hb, sans=("— exécution(s) coupée(s) par le délai",))
+        if bac.duree > 30:
+            faute(s, f"passage de {bac.duree:.0f} s : le délai ne borne pas l'exécution")
+        bornees(s, d)
+
+        # A2 — un pod qui ne rend pas, lu par la ressource (liste illisible) : ce pod est en échec, l'acquisition est
+        # illisible, le repli `metrics -o json` n'est pas retenté après la coupure.
+        s = "delai/ressource_qui_ne_rend_pas"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, kube=True, pods="3", lent=["metrics"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_refus(s, hb, evs, "illisible", "source_illisible")
+            champs_pods(s, hb, 3, 0, PODS_LUS_SUR.format(lus=0, n=3, nom=AGENT), 3, ko=1)
+            message_a(s, hb, COUPEES.format(liste=" acquisition"))
+        if any(x.endswith("cscli metrics -o json") for x in journal(d, "kubectl.log")):
+            faute(s, f"repli retenté après une coupure : {journal(d, 'kubectl.log')}")
+        bornees(s, d)
+
+        # A3 — hors cluster (`PLUME_CSCLI`) : l'acquisition ne rend pas. Refus `illisible`, aveu nommé qui dit le délai,
+        # pas de repli après la coupure, aucun champ de pods.
+        s = "delai/acquisition_hors_cluster"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, lent=["metrics"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_refus(s, hb, evs, "illisible", "source_illisible")
+            message_a(s, hb, COUPEES.format(liste=" acquisition"))
+            if {"acq_agent_pods", "acq_agent_pods_read", "acq_agent_pods_failed"} & set(hb["fields"]):
+                faute(s, f"champs de pods hors cluster : {hb['fields']}")
+            ko = [(e.get("fields") or {}).get("detail") or "" for e in evs if e.get("category") == "config"]
+            if not any("acquisition" in x and "coupee(s) par le delai de 10 s : acquisition" in x for x in ko):
+                faute(s, f"coupure de l'acquisition non avouée sous son nom : {ko}")
+        if "metrics -o json" in journal(d, "cscli.log"):
+            faute(s, f"repli retenté après une coupure : {journal(d, 'cscli.log')}")
+        bornees(s, d, kube=False)
+
+        # A4 — les alertes ne rendent pas (LAPI) : `lapi_ok` faux, aveu nommé, le reste du battement est lu.
+        s = "delai/alertes"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, lent=["alertes"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "lapi_ok", False)
+            egal(s, hb["fields"], "acq_verdict", "premier_passage")
+            message_a(s, hb, COUPEES.format(liste=" alertes/LAPI"))
+            ko = [(e.get("fields") or {}).get("detail") or "" for e in evs if e.get("category") == "config"]
+            if not any("alertes/LAPI" in x and "coupee(s) par le delai de 10 s : alertes/LAPI" in x for x in ko):
+                faute(s, f"coupure des alertes non avouée sous son nom : {ko}")
+
+        # A5 — `cscli` natif, le hub ne rend pas : agent dit injoignable, aveu nommé.
+        s = "delai/natif_hub"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, natif=True, lent=["hub"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "agent_ready", False)
+            message_a(s, hb, "INJOIGNABLE", COUPEES.format(liste=" hub/agent"))
+        bornees(s, d, kube=False)
+
+        # A6 — l'outil de délai manque : battement d'avant, plus une phrase qui le dit — jamais un délai cru posé.
+        s = "delai/sans_outil"
+        d = bac.scenario()
+        bac.passage(d, M1, sans_delai=True)
+        r, evs = bac.passage(d, M2, sans_delai=True)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            if list(hb["fields"].items()) != SAIN2_CHAMPS:
+                faute(s, f"champs changés sans outil de délai : {list(hb['fields'].items())}")
+            egal(s, hb, "message", SAIN2_MESSAGE + " " + SANS_DELAI)
+            egal(s, hb, "severity", 0)
+        # … et avec l'outil, la phrase n'est pas dite.
+        s = "delai/avec_outil"
+        d = bac.scenario()
+        bac.passage(d, M1)
+        r, evs = bac.passage(d, M2)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb, "message", SAIN2_MESSAGE)
+        bornees(s, d, kube=False)
+
+        # B1 — d'un pod (état à l'ancienne forme, clé = source) à trois : l'ancien état n'est attribuable à aucun pod
+        # sans deviner. Aucune différence, verdict de premier passage, cause dite ; état posé par pod ; le passage
+        # suivant compte exactement.
+        s = "forme/un_vers_plusieurs"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="1", pods_liste=["agent-a"], metrics_pods={"agent-a": acq({S_A: C_A1})})
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_2)
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            attendre_sans_refus(s + "/2", hb, evs, "premier_passage")
+            for k in ("reads", "parsed", "unparsed", "pour", "whitelisted"):
+                egal(s + "/2", hb["fields"], f"acq_{k}_delta", -1)
+            egal(s + "/2", hb["fields"], "acq_counters_reset", False)
+            message_a(s + "/2", hb, ANCIENNE_FORME.format(n=3), sans=("neuf(s)",))
+            champs_pods(s + "/2", hb, 3, 3, ANCIENNE_FORME.format(n=3), 0)
+        voulu = sorted(["agent-a " + S_A, "agent-b " + S_A, "agent-b " + S_B, "agent-c " + S_A])
+        if sorted(etat_json(bac, d) or {}) != voulu:
+            faute(s + "/2", f"état non posé par pod : {bac.etat(d)!r}")
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_3)
+        hb = battement(s + "/3", r, evs, declares)
+        if hb:
+            attendre_sans_refus(s + "/3", hb, evs, "lit")
+            egal(s + "/3", hb["fields"], "acq_reads_delta", 100)
+            champs_pods(s + "/3", hb, 3, 3, None, 0)
+
+        # B2 — de trois pods à un, lu par la liste : le pod restant est NOMMÉ, son état est le sien ; aucune ligne déjà
+        # lue n'est comptée neuve, les deux autres sont dits disparus, l'état revient à la clé d'avant (la source).
+        s = "forme/plusieurs_vers_un"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        r, evs = bac.passage(d, kube=True, pods="1", pods_liste=["agent-a"], metrics_pods={"agent-a": acq({S_A: C_A2})})
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            attendre_sans_refus(s + "/2", hb, evs, "lit")
+            for k, v in (("acq_reads", 1300), ("acq_reads_delta", 300), ("acq_parsed_delta", 250),
+                         ("acq_unparsed_delta", 50), ("acq_pour_delta", 2), ("acq_whitelisted_delta", 24),
+                         ("acq_counters_reset", False)):
+                egal(s + "/2", hb["fields"], k, v)
+            champs_pods(s + "/2", hb, 1, 1, DISPARUS.format(k=2, nom=AGENT, pods="agent-b, agent-c"), 0)
+        if etat_json(bac, d) is None or sorted(etat_json(bac, d)) != [S_A] or lus_dans_etat(bac.etat(d), S_A) != 1300:
+            faute(s + "/2", f"état d'un pod unique hors de sa forme d'avant : {bac.etat(d)!r}")
+        r, evs = bac.passage(d, kube=True, pods="1", pods_liste=["agent-a"], metrics_pods={"agent-a": acq({S_A: C_A3})})
+        hb = battement(s + "/3", r, evs, declares)
+        if hb:
+            attendre_sans_refus(s + "/3", hb, evs, "lit")
+            egal(s + "/3", hb["fields"], "acq_reads_delta", 100)
+            champs_pods(s + "/3", hb, 1, 1, None, 0)
+
+        # B3 — de trois pods à une lecture par la ressource (liste illisible) : aucun nom de pod, l'état par pod n'est
+        # pas attribuable. Aucune différence, cause dite, état posé sous la source seule.
+        s = "forme/plusieurs_vers_ressource"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        r, evs = bac.passage(d, acq({S_A: C_A2}), kube=True, pods="3")
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "premier_passage")
+            egal(s, hb["fields"], "acq_reads_delta", -1)
+            message_a(s, hb, ANONYME, PODS_LUS_SUR.format(lus=1, n=3, nom=AGENT))
+        if etat_json(bac, d) is None or sorted(etat_json(bac, d)) != [S_A]:
+            faute(s, f"état après une lecture par la ressource : {bac.etat(d)!r}")
+
+        # C1 — un pod lu passe au-delà de la borne (un pod de nom plus petit apparaît) : son état est GARDÉ ; quand il
+        # repasse sous la borne, seules ses lignes de l'intervalle comptent. Le pod neuf est lu depuis zéro et ses lignes
+        # sont comptées ; parti, il est dit disparu et son état retiré.
+        s = "etat/pod_hors_borne_garde"
+        d = bac.scenario()
+        seize = [f"agent-{i:02d}" for i in range(1, 17)]
+        base = {p: acq({S_A: {"reads": 10, "parsed": 9, "unparsed": 1}}) for p in seize}
+        bac.passage(d, kube=True, pods="16", pods_liste=seize, metrics_pods=base)
+        deux = dict(base, **{"agent-00": acq({S_A: {"reads": 4, "parsed": 4}}),
+                             "agent-01": acq({S_A: {"reads": 15, "parsed": 13, "unparsed": 2}})})
+        r, evs = bac.passage(d, kube=True, pods="17", pods_liste=["agent-00"] + seize, metrics_pods=deux)
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            egal(s + "/2", hb["fields"], "acq_verdict", "lit")
+            egal(s + "/2", hb["fields"], "acq_reads_delta", 9)
+            champs_pods(s + "/2", hb, 17, 16, NEUFS.format(k=1, nom=AGENT, pods="agent-00"), 1)
+        if lus_dans_etat(bac.etat(d), "agent-16 " + S_A) != 10:
+            faute(s + "/2", f"état du pod au-delà de la borne jeté : {bac.etat(d)!r}")
+        trois = dict(deux, **{"agent-16": acq({S_A: {"reads": 13, "parsed": 12, "unparsed": 1}})})
+        del trois["agent-00"]
+        r, evs = bac.passage(d, kube=True, pods="16", pods_liste=seize, metrics_pods=trois)
+        hb = battement(s + "/3", r, evs, declares)
+        if hb:
+            egal(s + "/3", hb["fields"], "acq_verdict", "lit")
+            egal(s + "/3", hb["fields"], "acq_reads_delta", 3)
+            champs_pods(s + "/3", hb, 16, 16, DISPARUS.format(k=1, nom=AGENT, pods="agent-00"), 0)
+            message_a(s + "/3", hb, sans=("neuf(s)",))
+        if "agent-00" in pods_de_l_etat(etat_json(bac, d)):
+            faute(s + "/3", f"état d'un pod disparu gardé : {bac.etat(d)!r}")
+
+        # C2 — un pod listé au-delà de la borne et JAMAIS lu entre dans la borne : il existait, son cumul n'est pas fait
+        # des lignes de l'intervalle. Aucune différence ce passage, dit ; il est marqué dans l'état dès qu'il est listé.
+        s = "etat/pod_jamais_lu"
+        d = bac.scenario()
+        vingt = [f"agent-{i:02d}" for i in range(20)]
+        base = {p: acq({S_A: {"reads": 10, "parsed": 9, "unparsed": 1}}) for p in vingt}
+        bac.passage(d, kube=True, pods="20", pods_liste=vingt, metrics_pods=base)
+        if pods_de_l_etat(etat_json(bac, d)) != set(vingt):
+            faute(s + "/1", f"pods listés non lus absents de l'état : {bac.etat(d)!r}")
+        r, evs = bac.passage(d, kube=True, pods="19", pods_liste=vingt[1:], metrics_pods=base)
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            egal(s + "/2", hb["fields"], "acq_verdict", "premier_passage")
+            egal(s + "/2", hb["fields"], "acq_reads_delta", -1)
+            message_a(s + "/2", hb, JAMAIS_LUS.format(nom=AGENT, pods="agent-16"),
+                      DISPARUS.format(k=1, nom=AGENT, pods="agent-00"))
+        if lus_dans_etat(bac.etat(d), "agent-16 " + S_A) != 10:
+            faute(s + "/2", f"état du pod enfin lu non posé : {bac.etat(d)!r}")
+
+        # C3 — l'état est borné : soixante-dix pods listés, seize lus ; au plus 64 pods dans l'état, les six autres
+        # retirés et dits. Lus plus tard, ces pods ne sont pas comptés neufs : l'état tronqué ne prouve pas qu'ils le sont.
+        s = "etat/borne"
+        d = bac.scenario()
+        soixante_dix = [f"agent-{i:03d}" for i in range(70)]
+        base = {p: acq({S_A: {"reads": 10, "parsed": 9, "unparsed": 1}}) for p in soixante_dix}
+        r, evs = bac.passage(d, kube=True, pods="70", pods_liste=soixante_dix, metrics_pods=base)
+        hb = battement(s + "/1", r, evs, declares)
+        if hb:
+            message_a(s + "/1", hb, RETIRES.format(k=6, nom=AGENT))
+        if pods_de_l_etat(etat_json(bac, d)) != set(soixante_dix[:BORNE_ETAT]):
+            faute(s + "/1", f"état hors borne ({BORNE_ETAT} pods, les premiers par nom) : "
+                            f"{sorted(pods_de_l_etat(etat_json(bac, d)))}")
+        six = soixante_dix[BORNE_ETAT:]
+        r, evs = bac.passage(d, kube=True, pods="6", pods_liste=six, metrics_pods=base)
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            egal(s + "/2", hb["fields"], "acq_verdict", "premier_passage")
+            egal(s + "/2", hb["fields"], "acq_reads_delta", -1)
+            message_a(s + "/2", hb, HORS_ETAT.format(nom=AGENT, pods=", ".join(six)))
+        if pods_de_l_etat(etat_json(bac, d)) != set(six):
+            faute(s + "/2", f"état après le passage : {bac.etat(d)!r}")
+
+        # D1 — un pod recréé sous un autre nom : l'ancien est dit disparu, le neuf lu depuis zéro et compté ; les totaux
+        # baissent, ce n'est pas une remise à zéro du moteur.
+        s = "ensemble/pod_recree"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        recree = ["agent-a", "agent-b2", "agent-c"]
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=recree, metrics_pods={
+            "agent-a": acq({S_A: C_A2}), "agent-b2": acq({S_A: {"reads": 40, "parsed": 36, "unparsed": 4}}),
+            "agent-c": acq({S_A: C_C})})
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_sans_refus(s, hb, evs, "lit")
+            for k, v in (("acq_reads", 1640), ("acq_reads_delta", 340), ("acq_counters_reset", False)):
+                egal(s, hb["fields"], k, v)
+            champs_pods(s, hb, 3, 3, DISPARUS.format(k=1, nom=AGENT, pods="agent-b"), 0)
+            message_a(s, hb, NEUFS.format(k=1, nom=AGENT, pods="agent-b2"))
+        if "agent-b" in pods_de_l_etat(etat_json(bac, d)):
+            faute(s, f"état du pod disparu gardé : {bac.etat(d)!r}")
+
+        # D2 — le pod lu par la ressource (liste illisible) rend du texte, code 0 : sa sortie n'est pas UN objet JSON,
+        # elle n'est pas retenue ; ce pod compte en échec (`acq_agent_pods_failed` à 1), comme un pod de la liste.
+        s = "pods/ressource_sortie_texte_en_echec"
+        d = bac.scenario()
+        r, evs = bac.passage(d, "Acquisition Metrics:\n+--------+-------+\n| Source | Lines |\n", kube=True, pods="1")
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "illisible")
+            champs_pods(s, hb, 1, 0, PODS_LUS_SUR.format(lus=0, n=1, nom=AGENT), hb.get("severity"), ko=1)
+            if hb.get("severity", 0) < 3:
+                faute(s, f"sévérité {hb.get('severity')} sur une acquisition illisible, attendu 3 au moins")
+        if bac.etat(d) is not None:
+            faute(s, f"état posé sur une sortie non retenue : {bac.etat(d)!r}")
+
+        # D3 — trois pods lus par la liste, puis la liste devient illisible (lecture par la ressource) : aucun nom de pod
+        # n'est connu ce passage, aucun pod n'est dit disparu (ni neuf) ; état posé sous la source seule.
+        s = "ensemble/liste_illisible_aucun_disparu"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        r, evs = bac.passage(d, acq({S_A: C_A2}), kube=True, pods="3")
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "premier_passage")
+            egal(s, hb["fields"], "acq_reads_delta", -1)
+            message_a(s, hb, ANONYME, PODS_LUS_SUR.format(lus=1, n=3, nom=AGENT), sans=("disparu(s)", "neuf(s)"))
+        if etat_json(bac, d) is None or sorted(etat_json(bac, d)) != [S_A]:
+            faute(s, f"état après une liste devenue illisible : {bac.etat(d)!r}")
+
+        # D4 — après trois pods, une liste dont un nom (trié après deux noms valides) est hors forme : la liste ENTIÈRE
+        # est illisible, pas seulement ce nom. Aucun pod n'est dit disparu à tort, et l'état ne garde aucune entrée par
+        # pod à côté des clés par source seule.
+        s = "ensemble/nom_hors_forme_liste_videe"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods=P3_1)
+        r, evs = bac.passage(d, acq({S_A: C_A2}), kube=True, pods="3", pods_liste=["agent-a", "agent-b", "agent-z_x"],
+                             metrics_pods=P3_1)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "premier_passage")
+            egal(s, hb["fields"], "acq_reads_delta", -1)
+            message_a(s, hb, ANONYME, PODS_LUS_SUR.format(lus=1, n=3, nom=AGENT), sans=("disparu(s)", "neuf(s)"))
+        if etat_json(bac, d) is None or sorted(etat_json(bac, d)) != [S_A] or pods_de_l_etat(etat_json(bac, d)):
+            faute(s, f"état après un nom de pod hors forme (attendu la source seule) : {bac.etat(d)!r}")
+
+        # D5 — un pod jamais lu (marqué) et un pod neuf lus au même passage : aucune différence n'est calculée, donc
+        # aucun pod n'est annoncé « neuf, lu depuis zéro » (ses lignes ne sont pas comptées ce passage).
+        s = "ensemble/neuf_tu_sans_difference"
+        d = bac.scenario()
+        q4 = ["agent-a", "agent-b", "agent-c", "agent-x"]
+        q5 = ["agent-a", "agent-b", "agent-c", "agent-d", "agent-x"]
+        base = {p: acq({S_A: {"reads": 10, "parsed": 9, "unparsed": 1}}) for p in q5}
+        bac.passage(d, kube=True, pods="4", pods_liste=q4, ko_pods=["agent-x"], metrics_pods=base)
+        r, evs = bac.passage(d, kube=True, pods="5", pods_liste=q5, metrics_pods=base)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "premier_passage")
+            egal(s, hb["fields"], "acq_reads_delta", -1)
+            champs_pods(s, hb, 5, 5, JAMAIS_LUS.format(nom=AGENT, pods="agent-x"), 0)
+            message_a(s, hb, sans=("neuf(s)", "agent-d"))
+
+        # D6 — CE QUI N'EST PAS TENU, épinglé tel quel : un pod UNIQUE recréé sous un autre nom (état sous la source
+        # seule, sans nom de pod) se lit comme une remise à zéro de ses compteurs ; le battement ne nomme ni le pod parti
+        # ni le pod neuf. Si ce comportement change, ce témoin et l'en-tête du capteur changent ensemble.
+        s = "ensemble/pod_unique_recree_remise_a_zero"
+        d = bac.scenario()
+        bac.passage(d, kube=True, pods="1", pods_liste=["agent-a"], metrics_pods={"agent-a": acq({S_A: C_A2})})
+        r, evs = bac.passage(d, kube=True, pods="1", pods_liste=["agent-a2"],
+                             metrics_pods={"agent-a2": acq({S_A: {"reads": 40, "parsed": 36, "unparsed": 4}})})
+        hb = battement(s, r, evs, declares)
+        if hb:
+            attendre_sans_refus(s, hb, evs, "lit")
+            for k, v in (("acq_reads", 40), ("acq_reads_delta", 40), ("acq_counters_reset", True)):
+                egal(s, hb["fields"], k, v)
+            champs_pods(s, hb, 1, 1, None, 0)
+            message_a(s, hb, sans=("agent-a", "disparu(s)", "neuf(s)"))
+        if etat_json(bac, d) is None or sorted(etat_json(bac, d)) != [S_A] or lus_dans_etat(bac.etat(d), S_A) != 40:
+            faute(s, f"état d'un pod unique recréé hors de la source seule : {bac.etat(d)!r}")
+    finally:
+        bac.nettoyer()
+    return bac.n
+
+
+def aveu_txt(evs):
+    """Les détails des aveux du passage (canal de couverture), en un texte."""
+    return " | ".join((e.get("fields") or {}).get("detail") or "" for e in evs if e.get("category") == "config")
+
+
+def court(s, bac):
+    if bac.duree > 30:
+        faute(s, f"passage de {bac.duree:.0f} s : le délai ne borne pas l'exécution")
+
+
+def coupures_et_listes_blanches_par_pod(capteur, declares):
+    """Chaque exécution bornée dans chaque mode, chaque coupure dite (battement et aveu), aucun repli après une
+    coupure ; la répartition par liste blanche lue par pod ; un pod `Pending` n'est pas marqué."""
+    bac = Bac(capteur)
+    P = PRIVEE
+    try:
+        # E1 — `cscli` natif, les ALERTES ne rendent pas : coupées, dites, avouées ; le battement part, passage court.
+        s = "delai/natif_alertes"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, natif=True, lent=["alertes"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "lapi_ok", False)
+            message_a(s, hb, COUPEES.format(liste=" alertes/LAPI"))
+            if "coupee(s) par le delai de 10 s : alertes/LAPI" not in aveu_txt(evs):
+                faute(s, f"coupure des alertes non avouée : {aveu_txt(evs)!r}")
+        court(s, bac)
+        bornees(s, d, kube=False)
+
+        # E2 — hôte k3s : la résolution de la LAPI et chaque `cscli` par `k3s kubectl` passent par l'outil de délai.
+        s = "borne/hote_k3s"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, k3s=True)
+        battement(s, r, evs, declares)
+        bornees(s, d)
+        if len(journal_k3s(d)) != len(journal(d, "kubectl.log")) or not journal_k3s(d):
+            faute(s, f"appels k3s {journal_k3s(d)} hors du journal kube {journal(d, 'kubectl.log')}")
+
+        # E3 — hôte k3s, les alertes ne rendent pas : coupées, dites, le battement part.
+        s = "delai/k3s_alertes"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, k3s=True, lent=["alertes"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            message_a(s, hb, COUPEES.format(liste=" alertes/LAPI"))
+        court(s, bac)
+
+        # E4 — agent en Deployment : la résolution par `get deploy` et chaque exécution dans l'agent sont bornées.
+        s = "borne/agent_deploy"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, kube=True, agent_deploy=True)
+        battement(s, r, evs, declares)
+        if "-n crowdsec get deploy crowdsec-agent" not in journal(d, "kubectl.log"):
+            faute(s, f"agent en Deployment non résolu : {journal(d, 'kubectl.log')}")
+        bornees(s, d)
+
+        # E5 — le journal de l'agent ne rend pas : `scenarios_broken` reste inconnu, la coupure est dite et avouée.
+        s = "delai/journal_agent"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, kube=True, lent=["logs"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "scenarios_broken", -1)
+            message_a(s, hb, COUPEES.format(liste=" journal/agent"))
+            a = aveu_txt(evs)
+            if "journal/agent" not in a or "coupee(s) par le delai de 10 s : journal/agent" not in a:
+                faute(s, f"coupure du journal non avouée : {a!r}")
+        court(s, bac)
+        bornees(s, d)
+
+        # E6 — `metrics show whitelists` ne rend pas : coupée, dite, avouée, et le repli `metrics -o json` n'est pas
+        # retenté (il attendrait le même processus).
+        s = "delai/listes_blanches"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, lent=["wl"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            message_a(s, hb, COUPEES.format(liste=" listes-blanches"))
+            if "coupee(s) par le delai de 10 s : listes-blanches" not in aveu_txt(evs):
+                faute(s, f"coupure des listes blanches non avouée : {aveu_txt(evs)!r}")
+        if "metrics -o json" in journal(d, "cscli.log"):
+            faute(s, f"repli retenté après une coupure : {journal(d, 'cscli.log')}")
+        court(s, bac)
+
+        # E7 — `metrics show whitelists` en échec simple, son repli ne rend pas : la coupure du repli est dite.
+        s = "delai/listes_blanches_repli"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, wl_ko=True, lent=["repli"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        if hb:
+            message_a(s, hb, COUPEES.format(liste=" listes-blanches"))
+            if "coupee(s) par le delai de 10 s : listes-blanches" not in aveu_txt(evs):
+                faute(s, f"coupure du repli des listes blanches non avouée : {aveu_txt(evs)!r}")
+        if "metrics -o json" not in journal(d, "cscli.log"):
+            faute(s, f"repli non joué après un échec simple : {journal(d, 'cscli.log')}")
+        court(s, bac)
+
+        # E8 — sans outil de délai, une commande qui rend d'elle-même le code 124 : un échec, jamais une coupure
+        # annoncée (aucun délai n'a été posé).
+        s = "delai/sans_outil_code_124"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, sans_delai=True, rc124=["alertes"])
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "lapi_ok", False)
+            message_a(s, hb, SANS_DELAI, sans=("coupée(s) par le délai",))
+            a = aveu_txt(evs)
+            if "alertes/LAPI" not in a or "coupee(s) par le delai" in a:
+                faute(s, f"aveu d'un échec 124 sans outil : {a!r}")
+
+        # E9 — la résolution de la LAPI par `k3s kubectl` ne rend pas, sur un hôte qui porte aussi `kubectl` : le
+        # second outil n'est pas essayé, la coupure est avouée (`unreachable`), le passage est court.
+        s = "delai/resolution_lapi"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, k3s_et_kubectl=True, lent=["get_lapi"], delai_banc=45)
+        if r.returncode != 0:
+            faute(s, f"le capteur sort en {r.returncode} : {r.stderr.strip()[:300]}")
+        av = [e for e in evs if (e.get("fields") or {}).get("reason") == "unreachable"]
+        if len(av) != 1 or "coupee par le delai de 10 s" not in (av[0]["fields"].get("detail") or ""):
+            faute(s, f"résolution de la LAPI coupée non avouée (`unreachable`) : {evs}")
+        if len(journal_k3s(d)) != 1 or len(journal(d, "kubectl.log")) != 1:
+            faute(s, f"second outil essayé après une coupure : k3s {journal_k3s(d)}, kube {journal(d, 'kubectl.log')}")
+        # CE QUI N'EST PAS TENU, épinglé tel quel : sans voie vers `cscli`, rien ne peut être lu ; le capteur sort après
+        # l'aveu, SANS battement (l'en-tête du capteur le dit).
+        hb_e9 = [e for e in evs if e.get("source") == "crowdsec" and e.get("category") == "health"]
+        if hb_e9:
+            faute(s, f"battement émis alors que la LAPI n'est pas résolue (l'en-tête dit qu'il ne part pas) : {hb_e9}")
+        court(s, bac)
+
+        # E10 — la résolution de l'agent (`get ds`) ne rend pas : pas de `get deploy` après la coupure, l'agent n'est
+        # pas lu dans la LAPI à sa place ; agent injoignable, acquisition illisible, coupure dite et avouée.
+        s = "delai/resolution_agent"
+        d = bac.scenario()
+        r, evs = bac.passage(d, M1, kube=True, lent=["get_ds"], delai_banc=45)
+        hb = battement(s, r, evs, declares)
+        k = journal(d, "kubectl.log")
+        if hb:
+            egal(s, hb["fields"], "agent_ready", False)
+            egal(s, hb["fields"], "acq_verdict", "illisible")
+            message_a(s, hb, COUPEES.format(liste=" resolution/agent"))
+            a = aveu_txt(evs)
+            if "journal/agent" not in a or "hub/agent" not in a or "coupee(s) par le delai de 10 s : resolution/agent" not in a:
+                faute(s, f"coupure de la résolution de l'agent non avouée : {a!r}")
+        if "-n crowdsec get deploy crowdsec-agent" in k:
+            faute(s, f"Deployment essayé après la coupure du DaemonSet : {k}")
+        if any("deploy/crowdsec-lapi" in x and ("cscli hub" in x or "cscli metrics" in x) for x in k):
+            faute(s, f"agent lu dans la LAPI après une résolution coupée : {k}")
+        court(s, bac)
+        bornees(s, d)
+
+        # E11 — le `get` de la ressource, puis la liste des pods, ne rendent pas : la coupure est dite, la lecture par
+        # la ressource reste faite.
+        for nom, kw, mot in (("ressource", {}, " pods/ressource"), ("liste", {"pods_liste": TROIS}, " pods/liste")):
+            s = "delai/" + nom
+            d = bac.scenario()
+            r, evs = bac.passage(d, M1, kube=True, pods="3", lent=[nom], delai_banc=45, **kw)
+            hb = battement(s, r, evs, declares)
+            if hb:
+                egal(s, hb["fields"], "acq_reads", 1050)
+                message_a(s, hb, COUPEES.format(liste=mot))
+            court(s, bac)
+            bornees(s, d)
+
+        # W1 — trois pods avec listes blanches, puis un seul lu par la liste : la répartition du pod restant est prise
+        # contre SA base (`<pod> <nœud>`), pas recomptée depuis le démarrage.
+        s = "listes_blanches_par_pod/plusieurs_vers_un"
+        d = bac.scenario()
+        av1 = avec_wl({S_A: {"reads": 1000, "parsed": 900, "unparsed": 100, "pour": 5, "whitelisted": 50}}, {P: 50})
+        ap1 = avec_wl({S_A: {"reads": 1100, "parsed": 1000, "unparsed": 100, "pour": 5, "whitelisted": 150}}, {P: 150})
+        bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods={p: av1 for p in TROIS})
+        r, evs = bac.passage(d, kube=True, pods="1", pods_liste=["agent-a"], metrics_pods={"agent-a": ap1})
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "en_liste_blanche_sous_le_seuil")
+            message_a(s, hb, f"{REP_FENETRE} {P} : 100", sans=(f"{P} : 150",))
+
+        # W2 — un pod (état à l'ancienne forme) puis trois : l'acquisition ne calcule pas de différence, la
+        # répartition non plus — elle porte sur les totaux depuis le démarrage, et le dit.
+        s = "listes_blanches_par_pod/un_vers_plusieurs"
+        d = bac.scenario()
+        lourd = avec_wl({S_A: {"reads": 1100, "parsed": 1000, "unparsed": 100, "pour": 0, "whitelisted": 950}}, {P: 950})
+        bac.passage(d, kube=True, pods="1", pods_liste=["agent-a"], metrics_pods={"agent-a": av1})
+        r, evs = bac.passage(d, kube=True, pods="3", pods_liste=TROIS, metrics_pods={p: lourd for p in TROIS})
+        hb = battement(s, r, evs, declares)
+        if hb:
+            egal(s, hb["fields"], "acq_verdict", "surtout_liste_blanche")
+            message_a(s, hb, REP_DEMARRAGE, sans=(REP_FENETRE,))
+
+        # W3 — quatre pods, agent-x (Running) en échec au premier passage : marqué ; au second, lu (jamais lu : aucune
+        # différence) pendant qu'agent-b est en échec : les entrées de listes blanches d'agent-b sont GARDÉES.
+        s = "listes_blanches_par_pod/pod_en_echec_garde"
+        d = bac.scenario()
+        q = TROIS + ["agent-x"]
+        bac.passage(d, kube=True, pods="4", pods_liste=q, ko_pods=["agent-x"], metrics_pods={p: av1 for p in q})
+        e = etat_json(bac, d) or {}
+        if "agent-x " not in e:
+            faute(s + "/1", f"pod Running en échec non marqué dans l'état : {bac.etat(d)!r}")
+        r, evs = bac.passage(d, kube=True, pods="4", pods_liste=q, ko_pods=["agent-b"], metrics_pods={p: ap1 for p in q})
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            egal(s + "/2", hb["fields"], "acq_verdict", "premier_passage")
+            message_a(s + "/2", hb, JAMAIS_LUS.format(nom=AGENT, pods="agent-x"))
+        w = etat_json(bac, d, WL_ETAT) or {}
+        if ("agent-b " + P) not in w:
+            faute(s + "/2", f"entrées de listes blanches d'un pod en échec perdues : {bac.etat(d, WL_ETAT)!r}")
+
+        # P1 — un pod `Pending` en échec au premier passage n'est PAS marqué : lu au suivant, il est neuf (compté
+        # depuis zéro, dit) et le passage calcule ses différences — un roulement ne coûte pas un passage aveugle.
+        s = "etat/pod_pending"
+        d = bac.scenario()
+        base = {p: acq({S_A: {"reads": 10, "parsed": 9, "unparsed": 1}}) for p in TROIS}
+        bac.passage(d, kube=True, pods="4", pods_liste=TROIS + ["agent-x Pending"], ko_pods=["agent-x"],
+                    metrics_pods=base)
+        if "agent-x" in pods_de_l_etat(etat_json(bac, d)):
+            faute(s + "/1", f"pod Pending marqué dans l'état : {bac.etat(d)!r}")
+        deux = dict(base, **{"agent-a": acq({S_A: {"reads": 15, "parsed": 13, "unparsed": 2}}),
+                             "agent-x": acq({S_A: {"reads": 4, "parsed": 4}})})
+        r, evs = bac.passage(d, kube=True, pods="4", pods_liste=TROIS + ["agent-x"], metrics_pods=deux)
+        hb = battement(s + "/2", r, evs, declares)
+        if hb:
+            egal(s + "/2", hb["fields"], "acq_verdict", "lit")
+            egal(s + "/2", hb["fields"], "acq_reads_delta", 9)
+            message_a(s + "/2", hb, NEUFS.format(k=1, nom=AGENT, pods="agent-x"), sans=("jamais lu(s)",))
+    finally:
+        bac.nettoyer()
+    return bac.n
+
+
 def epreuve_du_bac(bac):
     d = bac.scenario()
     with open(os.path.join(d, "cs", "metrics"), "w") as f:
@@ -1881,7 +2605,7 @@ def main():
     capteur = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else CAPTEUR
     if not os.path.isfile(capteur) or not os.path.isfile(LIB):
         refus(f"capteur ou bibliothèque introuvable ({capteur})")
-    for o in ("sh", "jq"):
+    for o in ("sh", "jq", "timeout"):
         if not shutil.which(o):
             refus(f"`{o}` absent : le capteur ne peut pas être joué")
     declares = champs_declares(capteur)
@@ -2271,6 +2995,8 @@ def main():
     print(f"check_crowdsec_sensor_says_what_it_reads : awk joués {[n for n, _ in awks]}")
     joues += pods_et_docker(capteur, declares)
     joues += hote_k3s_commande_et_ordre(capteur, declares)
+    joues += delai_forme_ensemble(capteur, declares)
+    joues += coupures_et_listes_blanches_par_pod(capteur, declares)
 
     if fautes:
         for x in fautes:

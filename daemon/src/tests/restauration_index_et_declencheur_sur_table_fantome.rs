@@ -30,7 +30,8 @@
 // le montre sans restauration). Créé APRÈS, il est refusé à sa propre création. Dans les deux cas par la liste, sous la
 // cause `objet au nom d'une table fantôme d'une table virtuelle`, avant toute publication. Deux cas sont arrêtés par le
 // MOTEUR, qui cherche le nom avant de montrer la création à l'autoriseur : un index ou une table virtuelle créés après
-// la table virtuelle sous le nom d'une table fantôme qu'elle a créée (refus hors classe, chaîne sans tête), témoignés
+// la table virtuelle sous le nom d'une table fantôme qu'elle a créée (chaîne sans tête, refusée sous la même cause nommée,
+// cherchée sur le chemin d'échec : `restauration_nom_arrete_par_le_moteur_sous_la_cause_nommee.rs`), témoignés
 // pour FTS5, FTS4 et FTS3 dans les deux formats (au format courant, le refus du moteur seul en contrôle). Au format
 // ancien, une table au nom exact d'une table fantôme est une table fantôme du fichier, comparée à celles que le module
 // crée (`tables fantômes autres que celles que le module crée`). Un déclencheur NOMMÉ comme une table fantôme ne prend pas ce
@@ -334,12 +335,12 @@ mod cj8_restauration_index_et_declencheur_sur_table_fantome {
 
     /// UN INDEX AU NOM D'UNE TABLE FANTÔME ATTENDUE, FORMAT COURANT (sa cible est la table ordinaire `t`). Après la table
     /// virtuelle, le moteur arrête la préparation sur le nom pris avant de montrer la création à l'autoriseur, et la
-    /// chaîne, sans tête, est refusée hors classe ; avant elle, la liste refuse la création de la table virtuelle sous la
-    /// cause nommée.
+    /// chaîne, sans tête, est refusée sous la cause nommée, cherchée sur le chemin d'échec ; avant elle, la liste refuse la
+    /// création de la table virtuelle sous la cause nommée.
     #[test]
     fn courant_un_index_au_nom_d_une_table_fantome_est_refuse_dans_les_deux_ordres() {
         let index = "CREATE INDEX f_data ON t(v)";
-        refusee("cj8-c-index-nomme-apres", &courant_apres(FTS5, "f", index), hors_liste("post-DDL", CLASSE));
+        refusee("cj8-c-index-nomme-apres", &courant_apres(FTS5, "f", index), hors_liste("post-DDL", NOMMEE));
         refusee("cj8-c-index-nomme-avant", &dump(&[sql(index), sql(FTS5), Post::Reconstruire("f")]), hors_liste("post-DDL", NOMMEE));
     }
 
@@ -810,14 +811,14 @@ mod cj8_restauration_index_et_declencheur_sur_table_fantome {
         /// APRÈS LA TABLE VIRTUELLE, FORMAT COURANT, PAR LE MOTEUR : un INDEX ou une TABLE VIRTUELLE au nom d'une table
         /// fantôme que le module a créée. Le moteur cherche le nom avant de montrer la création à l'autoriseur
         /// (`sqlite3CreateIndex` ; `sqlite3StartTable`, l'autorisation d'une table virtuelle ne venant qu'après, dans
-        /// `sqlite3VtabBeginParse`) : la chaîne n'a pas de tête et la liste la refuse comme hors classe. Le contrôle joue
+        /// `sqlite3VtabBeginParse`) : la chaîne n'a pas de tête et la liste la refuse sous la cause nommée. Le contrôle joue
         /// la même suite sur le moteur seul, qui la refuse (code 1). Pour chaque module émis.
         #[test]
         fn courant_un_index_ou_une_table_virtuelle_apres_elle_au_nom_d_une_table_fantome_creee_est_arrete_par_le_moteur() {
             for (creation, vt, cree, _) in modules() {
                 for (genre, objet) in objets_nommes(cree).into_iter().filter(|(g, _)| *g == "index" || *g == "table virtuelle") {
                     assert_eq!(code_du_moteur_seul(&format!("{creation}; {objet};")), 1, "contrôle : le moteur seul refuse {genre} {cree}");
-                    refusee(&format!("cj9-c-moteur-{vt}-{}", genre.replace(' ', "-")), &courant_apres(creation, vt, &objet), hors_liste("post-DDL", CLASSE));
+                    refusee(&format!("cj9-c-moteur-{vt}-{}", genre.replace(' ', "-")), &courant_apres(creation, vt, &objet), hors_liste("post-DDL", NOMMEE));
                 }
             }
         }
@@ -922,7 +923,7 @@ mod cj8_restauration_index_et_declencheur_sur_table_fantome {
         /// `writable_schema` (un objet `zz` créé après la table virtuelle prend ce nom et ce texte ; pour la table
         /// virtuelle, la ligne de la table fantôme est retirée d'abord, deux tables du même nom ne se relisant pas). Sur
         /// le brouillon, où le module vient de créer sa table, le moteur arrête la préparation sur le nom pris avant de
-        /// montrer la création à l'autoriseur : refus hors classe sous « format ancien ». Pour chaque module émis.
+        /// montrer la création à l'autoriseur : refus sous la cause nommée et « format ancien ». Pour chaque module émis.
         #[test]
         fn ancien_un_index_ou_une_table_virtuelle_apres_elle_au_nom_d_une_table_fantome_creee_est_arrete_par_le_moteur() {
             let _tmp = crate::tmp_possede::TmpPossede::neuf("cj9-a-moteur-fixture");
@@ -953,7 +954,7 @@ mod cj8_restauration_index_et_declencheur_sur_table_fantome {
                     };
                     let attendu = if genre == "index" { vec!["Text(\"index\")", "Text(\"table\")"] } else { vec!["Text(\"table\")"] };
                     assert_eq!(schema, attendu, "contrôle : le fichier retouché se relit avec {genre} {cree}");
-                    refusee(&format!("cj9-a-moteur-{vt}-{genre}"), &charge, hors_liste("format ancien", CLASSE));
+                    refusee(&format!("cj9-a-moteur-{vt}-{genre}"), &charge, hors_liste("format ancien", NOMMEE));
                 }
             }
         }
@@ -998,5 +999,8 @@ mod cj8_restauration_index_et_declencheur_sur_table_fantome {
             );
             assert_eq!(lignes_de(&c, "SELECT rowid FROM f4 WHERE f4 MATCH 'legacy'"), vec!["Integer(1)".to_string()], "f4 répond");
         }
+
+        // Le nom que le moteur arrête avant l'autoriseur, sous la cause nommée : module `cq1_nom_arrete_par_le_moteur`.
+        include!("restauration_nom_arrete_par_le_moteur_sous_la_cause_nommee.rs");
     }
 }

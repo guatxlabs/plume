@@ -94,8 +94,22 @@
 //!    voit le nom.
 //! Le moteur cherche le nom d'un INDEX ou d'une TABLE VIRTUELLE avant de montrer leur création à l'autoriseur
 //! (`sqlite3CreateIndex`, `sqlite3StartTable`) : créés après la table virtuelle sous le nom d'une table fantôme qu'elle a
-//! déjà créée, ils sont arrêtés par lui, et la chaîne, sans tête, est refusée comme hors classe ; sous un nom que ce module
-//! ne crée pas, la liste les refuse sous la cause nommée. Au format ancien, le brouillon crée les tables, puis les vues,
+//! déjà créée, ils sont arrêtés par lui et la chaîne n'a pas de tête ; sous un nom que ce module ne crée pas, la liste les
+//! refuse elle-même sous la cause nommée. LE REFUS DU PREMIER CAS RESTE UN REFUS, ET SA CAUSE EST NOMMÉE AUSSI, cherchée sur
+//! le CHEMIN D'ÉCHEC seulement (`ListeFermee::cause_d_une_chaine_sans_tete` : une chaîne admise ne paie ni lecture, ni
+//! préparation, ni ligne de journal de plus). La chaîne y est PRÉPARÉE, jamais exécutée, sur des brouillons en mémoire
+//! sans extension, sous un autoriseur qui n'admet que l'écriture de `sqlite_master` et relève puis refuse la première
+//! création qui prend un nom dans l'espace des tables (`nom_pris_sur_un_brouillon`) ; chaque brouillon ne porte que des
+//! tables vides nommées : d'abord les tables créées par cette restauration (un index sur l'une d'elles), puis, pour chaque
+//! bit du rang des noms `<vt>_<suffixe>` des tables virtuelles créées par cette restauration, les noms dont ce bit vaut un,
+//! puis ceux dont il vaut zéro (un index sur une table fantôme sous le nom d'une autre : l'une des deux moitiés porte sa
+//! cible sans porter son nom). Le premier nom relevé décide : celui d'une table fantôme d'une table virtuelle créée par
+//! cette restauration donne la cause nommée, tout autre la cause de classe. Seul l'index au nom de SA PROPRE cible, table
+//! fantôme, n'est relevé sur aucun brouillon (cible absente, ou nom pris par elle) : sa cause se lit sur le TEXTE du moteur
+//! lié (`nom_d_index_pris_par_une_table`), qui ne choisit que la cause et jamais le refus ; un autre texte donne la cause de
+//! classe. Le chemin d'échec prépare la chaîne sur au plus 1 + 2 × ⌈log2 n⌉ brouillons, n étant le nombre de noms
+//! candidats (neuf par table virtuelle créée), et ne joue qu'une fois par restauration (le premier refus l'arrête).
+//! Au format ancien, le brouillon crée les tables, puis les vues,
 //! avant toute table virtuelle : une table ou une vue du fichier y est toujours jugée avant elles, quel que soit son rang
 //! dans le fichier ; une table rejouée au nom EXACT d'une table fantôme est une table fantôme du fichier, comparée à celles
 //! que le module crée (ci-dessus). Un déclencheur ne prend aucun nom dans cet espace (les déclencheurs ont le leur) :
@@ -250,7 +264,8 @@ pub(super) enum Cause {
     IndexOuDeclencheurSurUneTableFantome,
     /// Un objet de l'espace de noms des tables (table, vue, index, table virtuelle) qui porte, casse ASCII ignorée, le nom
     /// d'une table fantôme d'une table virtuelle de cette restauration : créé avant elle, sa création à elle est refusée ;
-    /// créé après, la sienne (`admettre`, `prend_le_nom_d_une_table_fantome`).
+    /// créé après, la sienne (`admettre`, `prend_le_nom_d_une_table_fantome`), ou, quand le moteur l'arrête avant
+    /// l'autoriseur, sa chaîne (`ListeFermee::cause_d_une_chaine_sans_tete`).
     ObjetAuNomDUneTableFantome,
     /// Un déclencheur ou une vue dont la chaîne n'est pas, à l'octet, le texte d'un membre de l'ensemble de référence
     /// ni d'un texte historique consigné (`DECLENCHEURS_ET_VUES_HISTORIQUES`) portant son nom
@@ -653,18 +668,22 @@ impl ListeFermee {
         let mut lot = rusqlite::Batch::new(conn, chaine);
         self.etat().preparation_de_l_archive = true;
         let premiere = lot.next();
-        let (hors_liste, cause_nommee) = {
+        let (hors_liste, sans_tete, cause_nommee) = {
             let mut e = self.etat();
             e.preparation_de_l_archive = false;
-            (e.refus || e.tetes != 1, e.cause_nommee)
+            (e.refus || e.tetes != 1, e.tetes == 0, e.cause_nommee)
         };
         if let Some(cause) = cause_nommee {
             return Err(self.refus(phase, cause));
         }
+        if hors_liste {
+            // Le refus est décidé ici ; seule sa cause reste à choisir, sur ce chemin d'échec seulement.
+            let cause = if sans_tete { self.cause_d_une_chaine_sans_tete(chaine, premiere.as_ref().err()) } else { Cause::ClasseHorsListe };
+            return Err(self.refus(phase, cause));
+        }
         let premiere = match premiere {
-            _ if hors_liste => return Err(self.refus(phase, Cause::ClasseHorsListe)),
             Err(e) => return Err(self.refusee_par_le_moteur(phase, &e)),
-            // Inatteignable : une chaîne sans instruction n'a pas de tête, le premier bras la refuse.
+            // Inatteignable : une chaîne sans instruction n'a pas de tête, `hors_liste` la refuse.
             Ok(None) => return Err(self.refus(phase, Cause::ClasseHorsListe)),
             Ok(Some(s)) => s,
         };
@@ -682,6 +701,25 @@ impl ListeFermee {
         e.declencheurs_et_vues_crees.extend(creation.map(|nom| (nom, chaine.to_string())));
         drop(e);
         Ok(premiere)
+    }
+
+    /// LA CAUSE D'UNE CHAÎNE REFUSÉE DONT L'AUTORISEUR N'A VU AUCUNE TÊTE (cf. en-tête du module) : la cause nommée si la
+    /// chaîne crée, sous le nom d'une table fantôme d'une table virtuelle créée par cette restauration, un objet que le
+    /// moteur a arrêté avant l'autoriseur (`nom_arrete_par_le_moteur_avant_l_autoriseur`) ; sinon la cause de classe.
+    /// N'est appelée que sur le chemin d'échec : le refus est déjà décidé, et rien ici ne peut l'annuler. Sans table
+    /// virtuelle créée, aucun brouillon n'est préparé.
+    fn cause_d_une_chaine_sans_tete(&self, chaine: &str, erreur: Option<&rusqlite::Error>) -> Cause {
+        let (tables_creees, tables_virtuelles_creees) = {
+            let e = self.etat();
+            (e.tables_creees.clone(), e.tables_virtuelles_creees.clone())
+        };
+        if !tables_virtuelles_creees.is_empty()
+            && nom_arrete_par_le_moteur_avant_l_autoriseur(chaine, erreur, &tables_creees, &tables_virtuelles_creees)
+        {
+            Cause::ObjetAuNomDUneTableFantome
+        } else {
+            Cause::ClasseHorsListe
+        }
     }
 
     /// LE CORPS DE CHAQUE DÉCLENCHEUR ET DE CHAQUE VUE DE CETTE RESTAURATION (cf. en-tête du module), jugé une fois la
@@ -763,6 +801,112 @@ pub(super) fn textes_historiques() -> &'static [(&'static str, &'static str)] {
     return crochets_de_restauration::textes_historiques_poses().unwrap_or(&DECLENCHEURS_ET_VUES_HISTORIQUES);
     #[cfg(not(test))]
     &DECLENCHEURS_ET_VUES_HISTORIQUES
+}
+
+/// LE TEXTE QUE REND LE MOTEUR LIÉ quand le nom d'un index est déjà celui d'une table (`sqlite3CreateIndex`, code 1),
+/// suivi de ce nom tel qu'il l'a lu, guillemets retirés. Épinglé contre le moteur lié par
+/// `le_texte_du_moteur_lie_pour_un_index_au_nom_d_une_table_est_epingle`.
+const TEXTE_DU_MOTEUR_INDEX_AU_NOM_D_UNE_TABLE: &str = "there is already a table named ";
+
+/// LE NOM D'UN INDEX QUE LE MOTEUR A ARRÊTÉ PARCE QU'UNE TABLE LE PORTE DÉJÀ, lu sur son texte : `Some` seulement pour le
+/// code 1 suivi exactement de `TEXTE_DU_MOTEUR_INDEX_AU_NOM_D_UNE_TABLE` et d'un nom non vide ; tout autre texte, tout
+/// autre code, toute erreur qui ne vient pas du moteur rend `None`. Ne sert qu'à choisir la cause d'un refus déjà décidé
+/// (`nom_arrete_par_le_moteur_avant_l_autoriseur`).
+fn nom_d_index_pris_par_une_table(erreur: &rusqlite::Error) -> Option<&str> {
+    let (code, texte) = match erreur {
+        rusqlite::Error::SqliteFailure(e, Some(texte)) | rusqlite::Error::SqlInputError { error: e, msg: texte, .. } => (e.extended_code, texte),
+        _ => return None,
+    };
+    if code != rusqlite::ffi::SQLITE_ERROR {
+        return None;
+    }
+    texte.strip_prefix(TEXTE_DU_MOTEUR_INDEX_AU_NOM_D_UNE_TABLE).filter(|nom| !nom.is_empty())
+}
+
+/// Le nombre de bits du rang d'un élément parmi `n` : ⌈log2 n⌉, zéro pour `n` ≤ 1.
+fn bits_du_rang(n: usize) -> u32 {
+    if n <= 1 { 0 } else { usize::BITS - (n - 1).leading_zeros() }
+}
+
+/// LA CHAÎNE `chaine`, ARRÊTÉE PAR LE MOTEUR AVANT QUE L'AUTORISEUR VOIE SA TÊTE, CRÉE-T-ELLE UN OBJET AU NOM D'UNE TABLE
+/// FANTÔME d'une table virtuelle de `tables_virtuelles_creees` (casse ASCII ignorée, `designe_une_table_fantome_de`) ?
+/// La chaîne est préparée sur des brouillons (`nom_pris_sur_un_brouillon`), dans cet ordre, jusqu'au premier qui relève
+/// un nom, et ce nom décide :
+///  1. les tables de `tables_creees` (la cible d'un index est une table de la restauration) ;
+///  2. pour chaque bit `b` du rang des noms candidats (`<vt>_<suffixe>` pour chaque table virtuelle et chaque suffixe de
+///     l'écrivain, rangés sans la casse), les candidats dont le bit `b` vaut un, puis ceux dont il vaut zéro : la cible
+///     d'un index est une table fantôme, son nom celui d'une autre, et deux rangs distincts diffèrent d'un bit au moins.
+/// Si aucun ne relève de nom (l'index porte le nom de sa propre cible, ou la chaîne échoue pour une autre raison), le texte
+/// du moteur (`nom_d_index_pris_par_une_table`) est lu sur `erreur`, l'erreur de la préparation sur la connexion de la
+/// restauration ; un texte qui n'est pas celui attendu rend faux. Au plus 1 + 2 × ⌈log2 n⌉ préparations, n candidats.
+fn nom_arrete_par_le_moteur_avant_l_autoriseur(
+    chaine: &str,
+    erreur: Option<&rusqlite::Error>,
+    tables_creees: &std::collections::HashSet<String>,
+    tables_virtuelles_creees: &std::collections::HashSet<String>,
+) -> bool {
+    let fantome = |nom: &str| tables_virtuelles_creees.iter().any(|vt| designe_une_table_fantome_de(vt, nom));
+    let mut ordinaires: Vec<&str> = tables_creees.iter().map(String::as_str).collect();
+    ordinaires.sort_unstable();
+    if let Some(nom) = nom_pris_sur_un_brouillon(&ordinaires, chaine) {
+        return fantome(&nom);
+    }
+    let candidats: Vec<String> = {
+        let mut par_nom_sans_casse = std::collections::BTreeMap::new();
+        for vt in tables_virtuelles_creees {
+            for suffixe in SUFFIXES_DES_TABLES_FANTOMES {
+                let nom = format!("{vt}_{suffixe}");
+                par_nom_sans_casse.entry(nom.to_ascii_lowercase()).or_insert(nom);
+            }
+        }
+        par_nom_sans_casse.into_values().collect()
+    };
+    for b in 0..bits_du_rang(candidats.len()) {
+        for bit in [1, 0] {
+            let moitie: Vec<&str> = candidats.iter().enumerate().filter(|(rang, _)| (rang >> b) & 1 == bit).map(|(_, nom)| nom.as_str()).collect();
+            if let Some(nom) = nom_pris_sur_un_brouillon(&moitie, chaine) {
+                return fantome(&nom);
+            }
+        }
+    }
+    erreur.and_then(nom_d_index_pris_par_une_table).map_or(false, fantome)
+}
+
+/// LE NOM QUE PRENDRAIT LA CRÉATION QUE PORTE `chaine`, relevé en la PRÉPARANT (jamais en l'exécutant) sur un brouillon
+/// en mémoire qui ne porte que des tables vides nommées `tables` : le moteur y cherche la cible d'un index et le nom de
+/// l'objet comme sur la connexion de la restauration, puis montre la création à l'autoriseur. Celui du brouillon, plus
+/// strict que la liste, n'admet que l'écriture de `sqlite_master` qui précède toute création, relève le nom de la première
+/// création qui en prend un dans l'espace des tables (`nom_dans_l_espace_des_tables`) et la refuse ; tout le reste est
+/// refusé. Aucune extension n'est chargeable sur le brouillon (chargement jamais activé). `None` si rien n'est relevé,
+/// ou si le brouillon ne peut pas être monté (le refus garde alors la cause de classe).
+fn nom_pris_sur_un_brouillon(tables: &[&str], chaine: &str) -> Option<String> {
+    #[cfg(test)]
+    crochets_de_restauration::compter_une_preparation_du_jugement_du_nom();
+    let brouillon = Connection::open_in_memory().ok()?;
+    for table in tables {
+        brouillon.execute_batch(&format!("CREATE TABLE \"{}\"(x)", table.replace('"', "\"\""))).ok()?;
+    }
+    let releve: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
+    let pour_le_moteur = releve.clone();
+    brouillon.authorizer(Some(move |ctx: AuthContext<'_>| {
+        if ctx.accessor.is_some() {
+            return Authorization::Deny;
+        }
+        if let Some(nom) = nom_dans_l_espace_des_tables(&ctx.action) {
+            pour_le_moteur.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(|| nom.to_string());
+            return Authorization::Deny;
+        }
+        match ctx.action {
+            AuthAction::Insert { table_name } if table_name == TABLE_DE_SCHEMA => Authorization::Allow,
+            // Un `PRAGMA` agit dès la préparation, et certains règlent tout le processus (`soft_heap_limit`) : refusé
+            // (`un_brouillon_n_applique_aucun_reglage_global_au_processus`).
+            _ => Authorization::Deny,
+        }
+    }));
+    // La première instruction seulement, préparée puis abandonnée sans être exécutée.
+    drop(rusqlite::Batch::new(&brouillon, chaine).next());
+    let mut garde = releve.lock().unwrap_or_else(|p| p.into_inner());
+    garde.take()
 }
 
 /// LES ARGUMENTS D'UNE CRÉATION DE TABLE VIRTUELLE, TELS QUE LE MOTEUR LES DÉCOUPE (`argv[3..]` du constructeur du module :
@@ -1044,6 +1188,9 @@ pub(super) fn juger_le_schema_du_format_ancien(clair: &Connection) -> Result<(),
 ///  - `sans_ensemble_de_reference` : le même jugement lit l'ensemble de référence comme non construit ;
 ///  - `avec_des_textes_historiques` : le même jugement lit les textes historiques qu'il pose au lieu de
 ///    `DECLENCHEURS_ET_VUES_HISTORIQUES`, vide, pour que l'admission d'un texte historique garde un témoin.
+/// Et deux relevés, sans effet sur la restauration : `preparations_du_jugement_du_nom`, le nombre de brouillons préparés
+/// sur ce fil par `nom_pris_sur_un_brouillon` depuis le début du fil (jamais remis à zéro : un témoin lit un écart), et
+/// `nom_d_index_pris_par_une_table`, la lecture du texte du moteur que fait la production.
 #[cfg(test)]
 pub(crate) mod crochets_de_restauration {
     use std::cell::{Cell, RefCell};
@@ -1058,6 +1205,19 @@ pub(crate) mod crochets_de_restauration {
         static CORPS_NON_JUGES: Cell<bool> = const { Cell::new(false) };
         static SANS_ENSEMBLE: Cell<bool> = const { Cell::new(false) };
         static TEXTES_HISTORIQUES: Cell<Option<Textes>> = const { Cell::new(None) };
+        static PREPARATIONS_DU_JUGEMENT_DU_NOM: Cell<u32> = const { Cell::new(0) };
+    }
+
+    pub(super) fn compter_une_preparation_du_jugement_du_nom() {
+        PREPARATIONS_DU_JUGEMENT_DU_NOM.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn preparations_du_jugement_du_nom() -> u32 {
+        PREPARATIONS_DU_JUGEMENT_DU_NOM.with(|c| c.get())
+    }
+
+    pub(crate) fn nom_d_index_pris_par_une_table(erreur: &rusqlite::Error) -> Option<String> {
+        super::nom_d_index_pris_par_une_table(erreur).map(str::to_string)
     }
 
     pub(crate) fn avec_des_textes_historiques(textes: Textes) -> Arme {

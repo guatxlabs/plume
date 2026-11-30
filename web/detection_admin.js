@@ -743,6 +743,19 @@ function motDeLAccuseDUnCanal(code) {
   const connu = Object.prototype.hasOwnProperty.call(MOTS_DE_L_ACCUSE_D_UN_CANAL, code);
   return faceDansLaLangue(MOTS_DE_L_ESSAI_D_UN_CANAL.accuse, { accuse: connu ? faceDansLaLangue(MOTS_DE_L_ACCUSE_D_UN_CANAL[code]) : code.trim() });
 }
+// `P10.33-t` — LA PHRASE DE REMISE, DANS LA LANGUE DE L'ÉCRAN. Le démon sert sous `remise` une SEULE phrase, en français
+// (`PHRASE_REMIS_AU_SERVICE_SANS_ACCUSE_DE_LECTURE`, daemon/src/handlers/notifiers.rs) ; l'infobulle la posait telle quelle
+// sous l'anglais. Elle est reconnue ici par ÉGALITÉ EXACTE (le harnais relit la constante dans le démon et rougit si les
+// deux textes divergent) et rendue dans la langue ; tout autre texte servi — démon plus récent, phrase modifiée — est
+// rendu TEL QUEL, jamais deviné. Comme la phrase du démon, la face anglaise ne dit jamais que le message a été lu.
+const MOTS_DE_LA_PHRASE_DE_REMISE_DU_DEMON = {
+  fr: "Remis au service : il a accepté l'envoi. Aucun accusé de lecture n'existe pour ce canal — Plume ne sait pas si quelqu'un reçoit ou consulte ce message (un sujet sans abonné accepte une publication comme un autre).",
+  en: 'Handed to the service: it accepted the sending. No read receipt exists for this channel — Plume does not know whether anyone receives or consults this message (a topic with no subscriber accepts a publication like any other).',
+};
+function phraseDeRemiseDansLaLangue(servie) {
+  if (typeof servie !== 'string') return '';
+  return servie === MOTS_DE_LA_PHRASE_DE_REMISE_DU_DEMON.fr ? faceDansLaLangue(MOTS_DE_LA_PHRASE_DE_REMISE_DU_DEMON) : servie;
+}
 // Le résultat d'un essai d'un démon qui sert `remis_au_service` (l'appelant garde la forme d'avant sinon).
 function phraseDeLEssaiDUnCanal(x) {
   if (!x.remis_au_service && x.accuse_de_lecture === 'local') return faceDansLaLangue(MOTS_DE_L_ESSAI_D_UN_CANAL.local);
@@ -777,7 +790,7 @@ function notifRow(n) {
     const puits = puitsDesCanaux(), avant = commencerLEssaiDUneLigne(puits, meta);
     let j;
     try { j = await apiSend('/notifiers/' + n.id + '/test'); } catch (e) { refuserLEssaiDUneLigne(puits, meta, avant, e); return; }
-    conclureLEssaiDUneLigne(puits, meta, avant, j, (x) => typeof x.ok === 'boolean', (x) => { if (typeof x.remis_au_service !== 'boolean') meta.textContent = x.ok ? 'envoyé' : 'échec (vérifie URL / curl / config)'; else meta.textContent = phraseDeLEssaiDUnCanal(x); meta.title = typeof x.remise === 'string' ? x.remise : ''; });
+    conclureLEssaiDUneLigne(puits, meta, avant, j, (x) => typeof x.ok === 'boolean', (x) => { if (typeof x.remis_au_service !== 'boolean') meta.textContent = x.ok ? 'envoyé' : 'échec (vérifie URL / curl / config)'; else meta.textContent = phraseDeLEssaiDUnCanal(x); meta.title = phraseDeRemiseDansLaLangue(x.remise); });
   };
   const edit = document.createElement('button'); edit.textContent = 'Éditer'; edit.onclick = () => openNotifForm(n);
   const del = document.createElement('button'); del.innerHTML = ic('x'); del.title = 'Supprimer le canal';

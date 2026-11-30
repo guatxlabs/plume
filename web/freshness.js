@@ -17,7 +17,7 @@
 import { $, api, colComparator, disclosure, esc, fetchInto, fmtTs, ic, LANG, faceDansLaLangue } from './core.js';
 import { S, ecrireSansDireLeRefus, RAISONS_DE_SILENCE } from './state.js';
 import { setAlertSourceFilter } from './app.js';
-import { ETAT_DE_SOURCE, etatDeSource, rangDEtatDeSource, faceDuDernierVuBorne } from './sources.js';
+import { ETAT_DE_SOURCE, etatDeSource, rangDEtatDeSource, faceDuDernierVuBorne, causeServie, faceDeLaCause, MOTS_DE_LA_CADENCE_DECLAREE } from './sources.js';
 import { prefGet, prefSet } from './prefs.js';
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -458,19 +458,50 @@ const FSTATE_LBL_NON_LU = LANG === 'en'
   : 'NON LU — le démon n\'a pas pu juger ce flux ; ce n\'est pas un état de collecte';
 const libelleLongDEtat = (etat) => (etat === 'non_lu' ? FSTATE_LBL_NON_LU : (FSTATE_LBL[etat] || etat));
 // LE RANG DE TRI vient de la même table canonique : panne en haut ; puis en retard, en attente, frais, calme.
-const age = s => s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' j';
+// `P10.32-s` — l'unité des jours suit la langue (« j » / « d »), comme `humanAge` de core.js ; le français est inchangé.
+const age = s => s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + (LANG === 'en' ? ' d' : ' j');
+// `P10.32-s` — LA LIGNE D'UNE SOURCE, DANS LA LANGUE DE L'ÉCRAN. Hors du cas « borne » (`faceDuDernierVuBorne`, déjà
+// bilingue), chaque mot de la ligne d'un flux — l'âge, la date de la dernière donnée, la cadence et son déclarant, le
+// retard et sa raison, la cloche — était un littéral français COMPOSÉ (un nombre ou un nom s'y colle) : le lexique, qui
+// ne traduit qu'un nœud ENTIER, ne pouvait pas le rattraper. Les faces sont rangées ici côte à côte ; le français est
+// celui d'avant, à l'octet. La cause d'une lecture ratée est écrite DANS la ligne (`faceDeLaCause`), jamais au seul survol :
+// au clavier, sur un écran tactile ou à l'impression, une infobulle n'existe pas. Une cause absente ou d'une forme
+// inconnue se dit « cause non servie », jamais une chaîne vide.
+const MOTS_DE_LA_LIGNE_D_UNE_SOURCE = {
+  il_y_a: { fr: 'il y a {age}', en: '{age} ago' },
+  derniere_donnee: { fr: 'dernière donnée {date}', en: 'last data {date}' },
+  // les trois mots de la cadence sont ceux de la colonne Cadence de l'inventaire (sources.js), pas une copie.
+  ...MOTS_DE_LA_CADENCE_DECLAREE,
+  cadence_de_la_sonde: { fr: 'cadence déclarée par la sonde « {sonde} »', en: 'cadence declared by the probe “{sonde}”' },
+  cadence_de: { fr: 'cadence déclarée par {qui}{le}', en: 'cadence declared by {qui}{le}' },
+  le: { fr: ' le {date}', en: ' on {date}' },
+  cadence_de_personne: {
+    fr: 'personne n\'a déclaré de cadence pour cette source — ni une sonde du démon, ni l\'exploitant : l\'âge ne dit que l\'activité, et elle ne peut pas être « en retard »',
+    en: 'nobody declared a cadence for this source — neither a daemon probe nor the operator: the age only tells the activity, and it cannot be “late”' },
+  rythme: { fr: ' · rythme observé sur 24 h : ~1 donnée / {age}', en: ' · rhythm observed over 24 h: ~1 data point / {age}' },
+  en_retard: {
+    fr: 'en retard — aucune donnée depuis {age} pour une cadence déclarée de {cadence} (sonde « {sonde} »)',
+    en: 'late — no data for {age} against a declared cadence of {cadence} (probe “{sonde}”)' },
+  au_dela: { fr: '· au-delà de {cadence}', en: '· beyond {cadence}' },
+  cloche: {
+    fr: '{n} alerte(s) non acquittée(s) imputée(s) à {source}, toutes dates (cases comprises) · cliquer pour les ouvrir dans Alertes',
+    en: '{n} unacknowledged alert(s) attributed to {source}, all dates (cases included) · click to open them in Alerts' },
+};
+const motDeLaLigne = (cle, valeurs) => faceDansLaLangue(MOTS_DE_LA_LIGNE_D_UNE_SOURCE[cle], valeurs);
+// LA CAUSE D'UNE LECTURE RATÉE (`causeServie`, `faceDeLaCause`) vient de sources.js : un seul vocabulaire pour les deux
+// surfaces. Le texte servi est échappé par l'appelant (`esc`), comme tout le reste de la ligne.
 // libellé de la cadence DÉCLARÉE d'un feed — par une sonde du démon OU par l'exploitant (P11.3-c) ; le
 // rythme observé est rendu à part (title). « aucune cadence déclarée » n'est pas un défaut : c'est un blanc.
 function cadenceLabel(f) {
-  if (f.cadence_declaree === 'continue') return 'continu' + (f.cadence_interval_s ? ' · ' + age(f.cadence_interval_s) : '');
-  if (f.cadence_declaree === 'evenementielle') return 'événementiel — pas de cadence par nature';
-  return 'aucune cadence déclarée';
+  if (f.cadence_declaree === 'continue') return motDeLaLigne('continu', { intervalle: f.cadence_interval_s ? ' · ' + age(f.cadence_interval_s) : '' });
+  if (f.cadence_declaree === 'evenementielle') return motDeLaLigne('evenementiel');
+  return motDeLaLigne('sans_cadence');
 }
 function cadenceTitle(f) {
-  const decl = f.cadence_capteur ? 'cadence déclarée par la sonde « ' + f.cadence_capteur + ' »'
-    : f.cadence_par ? 'cadence déclarée par ' + f.cadence_par + (f.cadence_le ? ' le ' + fmtTs(f.cadence_le) : '')
-    : 'personne n\'a déclaré de cadence pour cette source — ni une sonde du démon, ni l\'exploitant : l\'âge ne dit que l\'activité, et elle ne peut pas être « en retard »';
-  return decl + (f.observed_interval_s ? ' · rythme observé sur 24 h : ~1 donnée / ' + age(f.observed_interval_s) : '');
+  const decl = f.cadence_capteur ? motDeLaLigne('cadence_de_la_sonde', { sonde: f.cadence_capteur })
+    : f.cadence_par ? motDeLaLigne('cadence_de', { qui: f.cadence_par, le: f.cadence_le ? motDeLaLigne('le', { date: fmtTs(f.cadence_le) }) : '' })
+    : motDeLaLigne('cadence_de_personne');
+  return decl + (f.observed_interval_s ? motDeLaLigne('rythme', { age: age(f.observed_interval_s) }) : '');
 }
 // compteurs par état + alertes actives — même agrégation pour le détail et le pulse. LES CINQ ÉTATS SE
 // PARTAGENT `feeds.length` PAR CONSTRUCTION : `freshState` a un repli, donc chaque flux incrémente
@@ -836,7 +867,7 @@ function renderFreshnessDetail(d) {
   const seriesRow = s => {
     const ss = freshState(s);
     return `<div class="kv fseries"><span><span class="fdot ${pastilleDEtat(ss)}"></span>${esc(s.name)}</span>` +
-      `<b class="${couleurDEtat(ss)}" title="dernière donnée ${fmtTs(s.last_seen)}">il y a ${age(s.age_s)}</b></div>`;
+      `<b class="${couleurDEtat(ss)}" title="${esc(motDeLaLigne('derniere_donnee', { date: fmtTs(s.last_seen) }))}">${esc(motDeLaLigne('il_y_a', { age: age(s.age_s) }))}</b></div>`;
   };
   // ═══════════════════════════════════════════════════════════════════════════════════════════════
   // `P11.18-n` — UNE LIGNE PORTEUSE D'ALERTES N'EST PLUS REPEINTE, ET LA MARQUE N'EST PLUS UNE
@@ -879,13 +910,14 @@ function renderFreshnessDetail(d) {
     // dont RIEN n'a été mesuré. La cause est collée telle quelle, sur la ligne, pour le lecteur qui
     // parcourt la liste sans remonter au bandeau.
     if (f.non_lu) {
-      const cause = String(f.cause != null ? f.cause : '').trim();
+      // `P10.32-s` — une cause absente ou d'une autre forme qu'un texte se dit « cause non servie », jamais un blanc.
+      const cause = causeServie(f.cause);
       const mot = LANG === 'en' ? 'not read' : 'non lu';
       const survol = LANG === 'en'
         ? 'The daemon could not read this feed this time. Neither its age nor its volume is established, and this feed is NOT silent — it was not observed.'
         : "Le démon n'a pas pu lire ce flux cette fois-ci. Ni son âge ni son volume ne sont établis, et ce flux n'est PAS muet — il n'a pas été observé.";
       return `<div class="kv" title="${esc(survol)}"><span><span class="fdot ${pastilleDEtat(st)}"></span>${esc(f.name)}` +
-        (cause ? ` <span class="muted fkind">${esc('« ' + cause + ' »')}</span>` : '') +
+        (cause !== null ? ` <span class="muted fkind">${esc('« ' + cause + ' »')}</span>` : ` <span class="muted fkind" data-cause-non-servie="1">${esc(faceDeLaCause(null))}</span>`) +
         `</span><b class="${couleurDEtat(st)}">${esc(mot)}</b></div>`;
     }
     if (f.kind === 'metric') {
@@ -927,16 +959,16 @@ function renderFreshnessDetail(d) {
         ? ` <span class="fkind ${couleurDEtat('non_lu')}">${esc(motDesSeriesNonLuesEnTete())}</span>` : '';
       const hd = `<div class="kv fmetrichd" role="button" tabindex="0" aria-expanded="${open ? 'true' : 'false'}" title="Plier / déplier les séries métriques">` +
         `<span><span class="fchev">${ic('chevright')}</span><span class="fdot ${pastilleDEtat(st)}"></span>${esc(f.name)} <span class="muted fkind" title="${esc(cadenceTitle(f))}">${esc(cadenceLabel(f))}</span>${marqueDesSeries}${aveuDesComptes}</span>` +
-        `<b class="${couleurDEtat(st)}">il y a ${age(f.age_s)}</b></div>`;
+        `<b class="${couleurDEtat(st)}">${esc(motDeLaLigne('il_y_a', { age: age(f.age_s) }))}</b></div>`;
       return `<div class="fmetric${open ? '' : ' collapsed'}">${hd}${corpsDesSeries}</div>`;
     }
     const porteDesAlertes = Number(f.active_alerts) > 0;
-    const badge = porteDesAlertes ? ` <span class="fhot" role="button" tabindex="0" data-src="${esc(f.name)}" title="${f.active_alerts} alerte(s) non acquittée(s) imputée(s) à ${esc(f.name)}, toutes dates (cases comprises) · cliquer pour les ouvrir dans Alertes">${ic('bell')} ${f.active_alerts}</span>` : '';
+    const badge = porteDesAlertes ? ` <span class="fhot" role="button" tabindex="0" data-src="${esc(f.name)}" title="${esc(motDeLaLigne('cloche', { n: f.active_alerts, source: f.name }))}">${ic('bell')} ${f.active_alerts}</span>` : '';
     // « en retard » : la raison est DITE sur la ligne (cadence déclarée, sonde, silence), pas seulement coloriée.
     const reason = st === 'en_retard'
-      ? `en retard — aucune donnée depuis ${age(f.age_s)} pour une cadence déclarée de ${age(f.cadence_interval_s || 0)} (sonde « ${f.cadence_capteur || '?'} »)`
+      ? motDeLaLigne('en_retard', { age: age(f.age_s), cadence: age(f.cadence_interval_s || 0), sonde: f.cadence_capteur || '?' })
       : '';
-    const why = reason ? ` <span class="muted fwhy">· au-delà de ${age(f.cadence_interval_s || 0)}</span>` : '';
+    const why = reason ? ` <span class="muted fwhy">${esc(motDeLaLigne('au_dela', { cadence: age(f.cadence_interval_s || 0) }))}</span>` : '';
     // `P10.32-s` — UNE BORNE N'EST PAS UNE DONNÉE VUE. `/api/freshness` sert sur un flux d'événements le même fait borné
     // que l'inventaire (`derniere_collecte_au_dela_des_lignes`, `last_seen` = la borne) et la même lecture ratée
     // (`derniere_collecte_non_etablie`, `last_seen` = le rollup, aveux compris). « il y a … » et « dernière donnée <date> »
@@ -944,8 +976,16 @@ function renderFreshnessDetail(d) {
     const borne = faceDuDernierVuBorne(f);
     const age_ = borne
       ? `<b class="${couleurDEtat(st)}" data-dernier-vu-borne="1" title="${esc(borne.titre)}">${esc(borne.texte)}</b>`
-      : `<b class="${couleurDEtat(st)}" title="dernière donnée ${fmtTs(f.last_seen)}">il y a ${age(f.age_s)}</b>`;
-    return `<div class="kv"${reason ? ` title="${esc(reason)}"` : ''}><span><span class="fdot ${pastilleDEtat(st)}"></span>${esc(f.name)} <span class="muted fkind" title="${esc(cadenceTitle(f))}">${esc(cadenceLabel(f))}</span>${badge}${why}</span>` +
+      : `<b class="${couleurDEtat(st)}" title="${esc(motDeLaLigne('derniere_donnee', { date: fmtTs(f.last_seen) }))}">${esc(motDeLaLigne('il_y_a', { age: age(f.age_s) }))}</b>`;
+    // `P10.32-s` — UNE LECTURE RATÉE DIT SA CAUSE DANS LA LIGNE. Un flux `non_lu` dont la dernière collecte n'a pas été
+    // établie porte la cause servie sous `derniere_collecte_non_etablie` : l'infobulle de la borne la cite, et la ligne
+    // l'écrit aussi, à côté du mot, pour qui ne survole pas. Le champ présent mais vide ou d'une autre forme, ou un
+    // `non_lu` qui ne porte aucune cause alors que la santé du pipeline a été lue, se dit « cause non servie ». Un
+    // `non_lu` porté par la santé du pipeline non lue n'ajoute rien : le bandeau de tête en nomme la cause.
+    const causeAttendue = f.derniere_collecte_non_etablie != null || (st === 'non_lu' && d.pipeline_fresh != null);
+    const causeEcrite = causeAttendue
+      ? ` <span class="muted fkind" data-cause-de-la-lecture-ratee="1">${esc(faceDeLaCause(f.derniere_collecte_non_etablie))}</span>` : '';
+    return `<div class="kv"${reason ? ` title="${esc(reason)}"` : ''}><span><span class="fdot ${pastilleDEtat(st)}"></span>${esc(f.name)} <span class="muted fkind" title="${esc(cadenceTitle(f))}">${esc(cadenceLabel(f))}</span>${badge}${why}${causeEcrite}</span>` +
       age_ + '</div>';
   };
   // GROUPES PAR ÉTAT : chaque état est une section repliable (libellé + nombre + pastille), tri DANS le groupe

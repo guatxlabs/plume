@@ -85,13 +85,24 @@ const MOTS_DE_L_INVENTAIRE_DES_SOURCES = {
 // `en attente` cessaient d'être avoués hors-regard sans que rien n'ait changé pour eux. Un aveu qui
 // rétrécit parce qu'on a écrit à côté est un aveu faux.
 const MOT_COURT_DE_L_ETAT_NON_LU = LANG === 'en' ? 'not read' : 'non lu';
+// `P10.32-s` — LES AUTRES MOTS COURTS, DANS LA LANGUE DE L'ÉCRAN. Le lexique ne rattrapait que ceux qu'un nœud porte
+// SEUL (« muet », « calme »…) ; « en retard » et « en attente » n'y étaient pas, et dans la rangée de la fraîcheur le mot
+// suit un nombre dans le même nœud (« 3 calme »), qu'aucune clé n'égale. Les faces anglaises sont celles du lexique là
+// où il en portait une ; le français est inchangé. « dormant » est le même mot dans les deux langues : il reste un littéral.
+const MOTS_COURTS_D_ETAT_DE_SOURCE = {
+  muet: { fr: 'muet', en: 'down' },
+  en_retard: { fr: 'en retard', en: 'late' },
+  attente: { fr: 'en attente', en: 'pending' },
+  frais: { fr: 'frais', en: 'fresh' },
+  calme: { fr: 'calme', en: 'quiet' },
+};
 const ETAT_DE_SOURCE = {
   non_lu:    { dot: 'muet',    txt: 'bad',   rang: -1, court: MOT_COURT_DE_L_ETAT_NON_LU },
-  muet:      { dot: 'muet',    txt: 'bad',   rang: 0, court: 'muet' },
-  en_retard: { dot: 'warn',    txt: 'fwarn', rang: 1, court: 'en retard' },
-  attente:   { dot: 'attente', txt: 'mut',   rang: 2, court: 'en attente' },
-  frais:     { dot: 'frais',   txt: 'ok',    rang: 3, court: 'frais' },
-  calme:     { dot: 'calme',   txt: 'calm',  rang: 4, court: 'calme' },
+  muet:      { dot: 'muet',    txt: 'bad',   rang: 0, court: faceDansLaLangue(MOTS_COURTS_D_ETAT_DE_SOURCE.muet) },
+  en_retard: { dot: 'warn',    txt: 'fwarn', rang: 1, court: faceDansLaLangue(MOTS_COURTS_D_ETAT_DE_SOURCE.en_retard) },
+  attente:   { dot: 'attente', txt: 'mut',   rang: 2, court: faceDansLaLangue(MOTS_COURTS_D_ETAT_DE_SOURCE.attente) },
+  frais:     { dot: 'frais',   txt: 'ok',    rang: 3, court: faceDansLaLangue(MOTS_COURTS_D_ETAT_DE_SOURCE.frais) },
+  calme:     { dot: 'calme',   txt: 'calm',  rang: 4, court: faceDansLaLangue(MOTS_COURTS_D_ETAT_DE_SOURCE.calme) },
   dormant:   { dot: 'calme',   txt: 'calm',  rang: 4, court: 'dormant' },
 };
 // Les mots que le démon a rendus sous d'autres noms, ramenés au vocabulaire ci-dessus ; un mot INCONNU
@@ -111,10 +122,17 @@ const rangDeSource = (s) => { const v = vocDeSource(s); return v ? v.rang : 9; }
 // Libellé de la cadence DÉCLARÉE (par une sonde du démon OU par l'exploitant) — jamais la moyenne
 // observée, qui est rendue à part. P11.3-c : « non déclarée » n'est PAS un défaut et ne se dit plus comme
 // tel — c'est un blanc que personne n'a comblé, et l'événementiel est une RÉPONSE, pas un trou.
+// `P10.32-s` — ces trois mots sont dans la langue de l'écran, et la vue Fraîcheur importe les MÊMES faces : la colonne
+// Cadence de l'inventaire et la ligne d'un flux de la fraîcheur ne se contredisent plus sous l'anglais. Français inchangé.
+const MOTS_DE_LA_CADENCE_DECLAREE = {
+  continu: { fr: 'continu{intervalle}', en: 'continuous{intervalle}' },
+  evenementiel: { fr: 'événementiel — pas de cadence par nature', en: 'event-driven — no cadence by nature' },
+  sans_cadence: { fr: 'aucune cadence déclarée', en: 'no declared cadence' },
+};
 function cadenceLabel(s) {
-  if (s.cadence_declaree === 'continue') return 'continu' + (s.cadence_interval_s ? ' · ' + humanAge(s.cadence_interval_s) : '');
-  if (s.cadence_declaree === 'evenementielle') return 'événementiel — pas de cadence par nature';
-  return 'aucune cadence déclarée';
+  if (s.cadence_declaree === 'continue') return faceDansLaLangue(MOTS_DE_LA_CADENCE_DECLAREE.continu, { intervalle: s.cadence_interval_s ? ' · ' + humanAge(s.cadence_interval_s) : '' });
+  if (s.cadence_declaree === 'evenementielle') return faceDansLaLangue(MOTS_DE_LA_CADENCE_DECLAREE.evenementiel);
+  return faceDansLaLangue(MOTS_DE_LA_CADENCE_DECLAREE.sans_cadence);
 }
 // D'OÙ vient la cadence affichée, en clair : la sonde du démon, l'exploitant (avec sa date), ou personne.
 function cadenceTitre(s) {
@@ -235,6 +253,9 @@ const MOTS_DU_DERNIER_VU_BORNE = {
   titre: {
     fr: 'Aucun signe de vie de cette source dans ses {n} dernières lignes — le plafond de lecture du démon : seuls des aveux « capteur indisponible » s\'y trouvent. Le dernier événement réel, s\'il existe, est AU PLUS TARD au {date} : c\'est une BORNE, pas l\'instant d\'une collecte vue.',
     en: 'No sign of life from this source in its last {n} rows — the daemon\'s read cap: only “sensor unavailable” admissions are there. The last real event, if any, is AT THE LATEST at {date}: this is a BOUND, not the time of a collection seen.' },
+  // `P10.32-s` — la cause d'une lecture ratée, écrite dans la cellule du statut (et pas seulement dans l'infobulle).
+  cause: { fr: 'cause : « {cause} »', en: 'cause: “{cause}”' },
+  cause_non_servie: { fr: 'cause non servie', en: 'cause not served' },
   cellule_non_etablie: { fr: 'au moins {age} — dernière collecte non établie', en: 'at least {age} — last collection not established' },
   cellule_non_etablie_sans_age: { fr: 'dernière collecte non établie', en: 'last collection not established' },
   titre_non_etabli: {
@@ -243,8 +264,11 @@ const MOTS_DU_DERNIER_VU_BORNE = {
 };
 const lignesAuDelaDuPlafond = (s) => (s && Number.isFinite(s.derniere_collecte_au_dela_des_lignes) && s.derniere_collecte_au_dela_des_lignes > 0
   ? s.derniere_collecte_au_dela_des_lignes : null);
-const causeDeLaCollecteNonEtablie = (s) => (s && typeof s.derniere_collecte_non_etablie === 'string' && s.derniere_collecte_non_etablie.trim()
-  ? s.derniere_collecte_non_etablie.trim() : null);
+// `P10.32-s` — LA CAUSE D'UNE LECTURE RATÉE, UNE SEULE FOIS POUR LES DEUX SURFACES (inventaire et fraîcheur, qui l'importe) :
+// un texte servi non vide est cité ; absent, vide, nombre ou objet -> `null`, dit « cause non servie » par `faceDeLaCause`.
+const causeServie = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+const causeDeLaCollecteNonEtablie = (s) => (s ? causeServie(s.derniere_collecte_non_etablie) : null);
+const faceDeLaCause = (v) => { const c = causeServie(v); return c === null ? faceDansLaLangue(MOTS_DU_DERNIER_VU_BORNE.cause_non_servie) : faceDansLaLangue(MOTS_DU_DERNIER_VU_BORNE.cause, { cause: c }); };
 // `null` -> rien n'est borné, la date est une collecte vue ; sinon `{ texte, titre }`, dans la langue de la console.
 function faceDuDernierVuBorne(s) {
   const age = s && Number.isFinite(s.age_s) ? humanAge(s.age_s) : null;
@@ -461,7 +485,18 @@ function renderSourcesInventory(wrap, d) {
       // `raisonDUnDormant`, `P10.32-s` : « deux faits » taisait les aveux seuls). Les autres mots dérivent
       // d'un âge et d'une cadence, que la ligne montre déjà : leur coller une phrase de plus n'apprendrait rien.
       if (s && s.status && etatDeSource(s.status) === 'dormant') lbl.title = raisonDUnDormant(s);
-      f.append(dot, lbl); return f;
+      f.append(dot, lbl);
+      // `P10.32-s` — UNE LECTURE RATÉE DIT SA CAUSE À CÔTÉ DE « non lu », DANS LE DOCUMENT. La cause servie sous
+      // `derniere_collecte_non_etablie` n'était citée que dans l'infobulle de « Dernier vu » : au clavier, sur un écran
+      // tactile ou à l'impression, elle n'existait pas. Elle est écrite ici en texte (jamais en balisage) ; absente,
+      // vide ou d'une autre forme qu'un texte, elle se dit « cause non servie ». L'infobulle reste en plus.
+      if (s && s.status && etatDeSource(s.status) === 'non_lu') {
+        const cause = document.createElement('span'); cause.className = 'muted srccause'; cause.style.cssText = 'display:block;font-size:10px';
+        cause.setAttribute('data-cause-de-la-lecture-ratee', '1');
+        cause.textContent = faceDeLaCause(s.derniere_collecte_non_etablie);
+        f.appendChild(cause);
+      }
+      return f;
     } },
     { key: 'category', label: 'Catégorie', sortable: true, sortVal: s => s.category || '', render: s => s.category || '—' },
     { key: 'note', label: 'Note', render: s => { const sp = document.createElement('span'); sp.textContent = s.note || ''; if (s.note) sp.title = s.note; return sp; } },
@@ -606,4 +641,4 @@ async function clearSourceMeta(s) {
 }
 
 
-export { loadSourcesView, renderSourcesInventory, ETAT_DE_SOURCE, etatDeSource, rangDEtatDeSource, sourcePut, declareCadence, faceDuDernierVuBorne };
+export { loadSourcesView, renderSourcesInventory, ETAT_DE_SOURCE, etatDeSource, rangDEtatDeSource, sourcePut, declareCadence, faceDuDernierVuBorne, causeServie, faceDeLaCause, MOTS_DE_LA_CADENCE_DECLAREE };

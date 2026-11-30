@@ -23815,7 +23815,12 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
       // peintes en anglais, et la conséquence de la bascule d'une politique d'index.
       "core.js › MOTS_DES_CAUSES_DU_DEMON_RECONNUES", "index_policies.js › MOTS_DE_LA_CONSEQUENCE_DE_LA_BASCULE",
       // `P11.25-g` (console) — la table que le témoin 185 pose : la requête de preuves d'une règle, ses quatre états et d'où elle vient.
-      "detection_admin.js › MOTS_DE_LA_REQUETE_DE_PREUVES"];
+      "detection_admin.js › MOTS_DE_LA_REQUETE_DE_PREUVES",
+      // `P10.32-s`, `P10.33-t` (console) — les tables que les témoins 186s, 187s et 188t posent : la ligne d'un flux de la
+      // fraîcheur, les mots courts d'état d'une source, et la phrase de remise d'un essai de canal reconnue par égalité exacte ;
+      // les mots de la cadence déclarée, partagés par la colonne Cadence de l'inventaire et la ligne de la fraîcheur.
+      "freshness.js › MOTS_DE_LA_LIGNE_D_UNE_SOURCE", "sources.js › MOTS_COURTS_D_ETAT_DE_SOURCE", "detection_admin.js › MOTS_DE_LA_PHRASE_DE_REMISE_DU_DEMON",
+      "sources.js › MOTS_DE_LA_CADENCE_DECLAREE"];
     const tablesLues119 = [], pairesFautives119 = [];
     const placeholders119 = (t) => [...String(t).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
     const jugerLesPaires119 = (ou, texte) => {
@@ -29413,7 +29418,9 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
       exiger(!!fBorne.borne && M.titre.test(fBorne.borne.titre), `(149e) ${langue} : l'infobulle du flux borné ne dit pas la nature de borne : « ${fBorne.borne && fBorne.borne.titre} »`);
       for (const [nom, extra] of [["absent", {}], ["nul", { [CHAMP149]: null }], ["texte", { [CHAMP149]: "1024" }], ["zéro", { [CHAMP149]: 0 }]]) {
         const l = ligneDuFlux149(unFlux149(extra));
-        exiger(!l.borne && l.html.includes(`title="dernière donnée ${M.noyau.fmtTs(1_700_000_000)}">il y a 3 j</b>`), `(149e) ${langue} : flux, champ ${nom} -> la ligne n'est plus celle d'avant`);
+        // `P10.32-s` (lot de la langue de la ligne) : sous l'anglais, la ligne d'avant est dite en anglais (témoin 186s).
+        const avantDuFlux149 = langue === "en" ? `title="last data ${M.noyau.fmtTs(1_700_000_000)}">3 d ago</b>` : `title="dernière donnée ${M.noyau.fmtTs(1_700_000_000)}">il y a 3 j</b>`;
+        exiger(!l.borne && l.html.includes(avantDuFlux149), `(149e) ${langue} : flux, champ ${nom} -> la ligne n'est plus celle d'avant`);
       }
       // (f) LA LECTURE RATÉE, SUR LES DEUX SURFACES : `last_seen` est la dernière ligne du rollup, aveux compris -> « au moins … »,
       // la cause et la borne dans l'infobulle, jamais « il y a ». Une cause blanche -> l'affichage d'avant.
@@ -29539,8 +29546,8 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
 // et ce dernier celui que ce témoin attend — deux égalités d'ensembles, donc un code en trop d'UN côté comme de l'autre rougit ;
 // les clés de la console sont lues au PREMIER niveau de la table quelle que soit leur écriture (nue, entre apostrophes ou
 // guillemets, plusieurs sur une ligne).
-// CE QU'IL NE TIENT PAS : l'exécution de la route (témoins Rust de `P10.33-n`) ; la phrase `remise` reste française sous
-// LANG='en' (le démon ne la sert que dans cette langue) ; la mise en page ; aucune santé ne dit un canal sans destinataire.
+// CE QU'IL NE TIENT PAS : l'exécution de la route (témoins Rust de `P10.33-n`) ; la phrase `remise` est servie en français par le démon
+// et rendue dans la langue par égalité exacte (témoin 188t) ; la mise en page ; aucune santé ne dit un canal sans destinataire.
 // ---------------------------------------------------------------------------------------------
 {
   const echecsAvant151 = echecs.length;
@@ -29571,6 +29578,10 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   const mPhrase151 = NOTIF151.match(/const PHRASE_REMIS_AU_SERVICE_SANS_ACCUSE_DE_LECTURE: &str = "((?:[^"\\]|\\[\s\S])*)";/);
   const PHRASE151 = mPhrase151 ? mPhrase151[1].replace(/\\\n\s*/g, "").replace(/\\"/g, "\"") : "";
   instrument151(!!PHRASE151, "la phrase de remise n'est plus lisible dans daemon/src/handlers/notifiers.rs");
+  // `P10.33-t` — l'infobulle porte la phrase de remise DANS LA LANGUE : servie telle quelle sous le français, sa face anglaise
+  // (littéral écrit ici, jamais relu dans le module) sous l'anglais. Le témoin 188t juge la phrase seule.
+  const REMISE_EN151 = "Handed to the service: it accepted the sending. No read receipt exists for this channel — Plume does not know whether anyone receives or consults this message (a topic with no subscriber accepts a publication like any other).";
+  const remise151 = (langue) => (langue === "en" ? REMISE_EN151 : PHRASE151);
   // (j) dit d'où vient la remise : le démon la tire de `ok` ET du genre ; s'il cessait, les cas (j) ne seraient plus « non servis ».
   instrument151(/let remis = ok && accuse == AccuseDuCanal::RemisAuServiceSansAccuseDeLecture;/.test(essai151),
     "`notifier_test` ne pose plus `remis = ok && accuse == AccuseDuCanal::RemisAuServiceSansAccuseDeLecture` — les cas (151j) sont à rejuger");
@@ -29641,7 +29652,7 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
       // (a) remis + inconnu
       const a = await essayer151(L, { ok: true, remis_au_service: true, accuse_de_lecture: "inconnu", remise: PHRASE151 });
       neufs.push(a);
-      exiger(a.appels === 1 && a.meta === A.remis + " — " + A.accuse(A.codes.inconnu) && a.titre === PHRASE151,
+      exiger(a.appels === 1 && a.meta === A.remis + " — " + A.accuse(A.codes.inconnu) && a.titre === remise151(L.nom),
         `(151a) ${L.nom} : remis + inconnu ne rend pas « ${A.remis} — ${A.accuse(A.codes.inconnu)} » avec la phrase servie en infobulle : « ${a.meta} » (titre « ${a.titre.slice(0, 60)} », ${a.appels} envoi(s))`);
       // (b) non remis
       const b = await essayer151(L, { ok: false, remis_au_service: false, accuse_de_lecture: "inconnu" });
@@ -29665,7 +29676,7 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
         `(151j) ${L.nom} : ok VRAI sans remise au service rend la remise, ou pas l'échec : « ${j1.meta} »`);
       const j2 = await essayer151(L, { ok: false, remis_au_service: true, accuse_de_lecture: "inconnu", remise: PHRASE151 });
       neufs.push(j2);
-      exiger(j2.meta === A.remis + " — " + A.accuse(A.codes.inconnu) && j2.titre === PHRASE151,
+      exiger(j2.meta === A.remis + " — " + A.accuse(A.codes.inconnu) && j2.titre === remise151(L.nom),
         `(151j) ${L.nom} : remis_au_service VRAI avec ok faux ne rend pas la remise : « ${j2.meta} »`);
       // (k) un code d'accusé vide ou fait d'espaces : aucun « accusé : », ni sur l'essai ni sur la liste.
       for (const vide of ["", "   "]) {
@@ -29688,7 +29699,7 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
       // (i) deux essais sur la MÊME ligne : remis (infobulle posée) puis raté — l'infobulle et la remise sont retirées.
       const i1 = await essayer151(L, { ok: true, remis_au_service: true, accuse_de_lecture: "inconnu", remise: PHRASE151 });
       const i2 = await essayer151(L, { ok: false, remis_au_service: false, accuse_de_lecture: "inconnu" }, i1.row);
-      instrument151(i1.titre === PHRASE151, `${L.nom} : (i) le premier essai n'a pas posé l'infobulle — le second ne prouverait rien`);
+      instrument151(i1.titre === remise151(L.nom), `${L.nom} : (i) le premier essai n'a pas posé l'infobulle — le second ne prouverait rien`);
       exiger(i2.appels === 1 && i2.titre === "" && i2.meta === A.echec + " — " + A.accuse(A.codes.inconnu),
         `(151i) ${L.nom} : un essai raté APRÈS une remise, sur la même ligne, garde l'infobulle de la remise ou ne dit pas l'échec : « ${i2.meta} » (titre « ${i2.titre.slice(0, 60)} »)`);
       // (h) aucune face neuve ne dit lu / reçu / envoyé.
@@ -29710,7 +29721,7 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
     if (liste151) liste151.replaceChildren();
   }
   if (echecs.length !== echecsAvant151) console.log(`(151) EN ÉCHEC — ${echecs.length - echecsAvant151} écart(s), dits ci-dessus`);
-  else console.log("(151) OK — `P10.33-n` (reste console) : dans les deux langues, l'essai d'un canal dit la remise au service seulement quand le démon la sert — lue sur \`remis_au_service\` seul, \`ok\` divergent joué dans les deux sens —, l'échec sinon, « aucun essai » pour un canal local et « genre de canal inconnu du démon » pour un genre inconnu sur la réponse que le démon leur sert (ni échec d'URL / curl, ni remise), aucun « accusé : » sur un code vide, et l'accusé servi (lecture non vérifiable, local vérifiable sur place, sans objet — codes relus dans le démon ET dans la table de la console quelle que soit leur écriture, égalité jugée), jamais « lu », « reçu » ni « envoyé » ; la phrase de remise est en infobulle et retirée par un essai raté sur la même ligne ; une réponse d'un démon antérieur garde « envoyé » / l'échec d'avant ; la liste des canaux dit l'accusé, et rien sans le champ ; un accusé ou une phrase balisés sont rendus en texte. Ce qu'il NE tient PAS : l'exécution de la route (témoins Rust), la phrase de remise reste française sous LANG='en', la mise en page.");
+  else console.log("(151) OK — `P10.33-n` (reste console) : dans les deux langues, l'essai d'un canal dit la remise au service seulement quand le démon la sert — lue sur \`remis_au_service\` seul, \`ok\` divergent joué dans les deux sens —, l'échec sinon, « aucun essai » pour un canal local et « genre de canal inconnu du démon » pour un genre inconnu sur la réponse que le démon leur sert (ni échec d'URL / curl, ni remise), aucun « accusé : » sur un code vide, et l'accusé servi (lecture non vérifiable, local vérifiable sur place, sans objet — codes relus dans le démon ET dans la table de la console quelle que soit leur écriture, égalité jugée), jamais « lu », « reçu » ni « envoyé » ; la phrase de remise est en infobulle, dans la langue de l'écran, et retirée par un essai raté sur la même ligne ; une réponse d'un démon antérieur garde « envoyé » / l'échec d'avant ; la liste des canaux dit l'accusé, et rien sans le champ ; un accusé ou une phrase balisés sont rendus en texte. Ce qu'il NE tient PAS : l'exécution de la route (témoins Rust), la mise en page.");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -34290,6 +34301,296 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
     const b = bilan186(); if (b) b.remove();
     fermer186();
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// (186s) (187s) (188t) `P10.32-s`, `P10.33-t` (console) — LA LIGNE DE FRAÎCHEUR D'UNE SOURCE ET LA PHRASE DE REMISE D'UN
+// ESSAI DE CANAL PARLENT LA LANGUE DE L'ÉCRAN, ET UNE LECTURE RATÉE ÉCRIT SA CAUSE DANS LE DOCUMENT.
+// (Les numéros 186 à 188 portent déjà `P11.25-f` ; les suffixes nomment les clés : `s` pour `P10.32-s`, `t` pour `P10.33-t`.)
+//
+// MESURÉ AVANT CE LOT (0b9ab116), sous LANG='en', rendu du module PUIS lexique appliqué (`i18nWalk`, ce que fait le
+// navigateur) : (186s) la ligne d'un flux de la fraîcheur disait « il y a 2 min », « dernière donnée <date> »,
+// « continu · 5 min », « cadence déclarée par la sonde « … » », « en retard — aucune donnée depuis … », « · au-delà de … »,
+// la cloche « N alerte(s) non acquittée(s) imputée(s) à … », et « 3 j » pour trois jours — des littéraux COMPOSÉS que le
+// lexique, qui ne traduit qu'un nœud entier, ne rattrape pas ; une lecture ratée (`derniere_collecte_non_etablie`) n'avait
+// sa cause qu'en infobulle, et un flux `non_lu` sans cause ne disait rien. (187s) l'inventaire disait « en retard » et
+// « en attente » (absents du lexique) et la cause d'un `non_lu` n'était que dans l'infobulle de « Dernier vu ». (188t)
+// l'infobulle de l'essai d'un canal remis posait la phrase servie par le démon, française, sous l'anglais.
+// JUGÉ PAR LE RENDU RÉEL DES MODULES, dans les deux langues, chaque face À L'OCTET : sous le français, le texte d'avant ;
+// sous l'anglais, la face anglaise, lexique appliqué. Les phrases servies par le démon sont RELUES dans son arbre.
+// MUTANTS (posés dans web/, vus rouges, remis) : (186s) faces anglaises ignorées par `motDeLaLigne` ; unité des jours
+// revenue à « j » ; cause laissée à l'infobulle (`causeEcrite` retirée de la ligne) ; cause vide peinte (« cause : «  » ») ;
+// « cause non servie » retirée d'un `non_lu` de ligne. (187s) mots courts revenus au français ; cause retirée de la cellule
+// du statut ; cause vide peinte. (188t) la phrase servie posée telle quelle sous l'anglais.
+// CE QU'ILS NE TIENNENT PAS : la mise en page peinte et un navigateur réel ; l'exécution réelle de la route d'essai
+// (témoins Rust de `P10.33-n`) ; les autres textes français des mêmes panneaux (en-têtes, légendes, colonnes de
+// l'inventaire autres que « Dernier vu » et « Statut »).
+// ---------------------------------------------------------------------------------------------
+{
+  const echecsAvant186s = echecs.length;
+  const instrument186s = (vrai, quoi) => exiger(vrai, `(186s-instrument) ${quoi} : ce témoin REFUSE DE CONCLURE`);
+  const T186s = 1_700_000_000;
+  const importerFr186s = (f) => import(pathToFileURL(path.join(WEB, f)).href);
+  const L186s = { fr: { noyau: await importerFr186s("core.js"), fraicheur: await importerFr186s("freshness.js"), sources: await importerFr186s("sources.js"), detection: await importerFr186s("detection_admin.js"), i18n: await importerFr186s("i18n.js") } };
+  const langueOrigine186s = localStorage.getItem("soc_lang");
+  localStorage.setItem("soc_lang", "en");
+  L186s.en = { noyau: await import(adresseSousLaLangue("core.js")), fraicheur: await import(adresseSousLaLangue("freshness.js")), sources: await import(adresseSousLaLangue("sources.js")), detection: await import(adresseSousLaLangue("detection_admin.js")), i18n: await import(adresseSousLaLangue("i18n.js")) };
+  if (langueOrigine186s === null) localStorage.removeItem("soc_lang"); else localStorage.setItem("soc_lang", langueOrigine186s);
+  instrument186s(L186s.fr.noyau.LANG !== "en" && L186s.en.noyau.LANG === "en", "les deux instances de core.js ne portent pas deux langues");
+  instrument186s(typeof L186s.en.i18n.i18nWalk === "function" && typeof L186s.en.fraicheur.renderFreshnessDetail === "function" && typeof L186s.en.sources.renderSourcesInventory === "function" && typeof L186s.en.detection.notifRow === "function",
+    "une surface jugée (renderFreshnessDetail, renderSourcesInventory, notifRow, i18nWalk) n'est plus exposée");
+  const cueillir186s = (el, pred, acc = []) => { if (el && pred(el)) acc.push(el); ((el && el.childNodes) || []).forEach((c) => { if (c && c.tagName) cueillir186s(c, pred, acc); }); return acc; };
+  const aClasse186s = (e, c) => !!(e && e.classList && e.classList.contains(c));
+  const attr186s = (e, a) => (e && typeof e.getAttribute === "function" ? e.getAttribute(a) : null);
+  const titres186s = (el) => cueillir186s(el, (e) => attr186s(e, "title") !== null).map((e) => attr186s(e, "title"));
+  const nu186s = (el) => String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  // Ce qui reste français sous l'anglais, une fois retirés les textes SERVIS (nom, cause) : mots de la ligne d'avant.
+  const FRANCAIS186s = /il y a|dernière donnée|cadence déclarée|aucune cadence|événementiel|en retard|en attente|au-delà|alerte\(s\)|imputée|cause :|non servie|\d j\b|Remis au service|accusé de lecture/;
+  const ecarts186s = [];
+
+  // ══ (186s) LA LIGNE D'UN FLUX DE LA FRAÎCHEUR ═══════════════════════════════════════════════════════════════════
+  const CAUSE186s = "lecture interrompue : database is locked";
+  const XSS186s = "<img src=x onerror=alert(186)>";
+  const flux186s = (o) => Object.assign({ kind: "event", n_24h: 3, active_alerts: 0, last_seen: T186s, observed_interval_s: null, cadence_declaree: null, cadence_interval_s: null, cadence_capteur: null, cadence_par: null, cadence_le: null }, o);
+  const RELEVE186s = { pipeline_fresh: true, feeds: [
+    flux186s({ name: "flux186a", status: "frais", age_s: 120, active_alerts: 2, cadence_declaree: "continue", cadence_interval_s: 300, cadence_capteur: "sonde186", observed_interval_s: 60 }),
+    flux186s({ name: "flux186b", status: "calme", age_s: 3 * 86400, cadence_declaree: "evenementielle", cadence_par: "eve", cadence_le: T186s }),
+    flux186s({ name: "flux186c", status: "calme", age_s: 7200 }),
+    flux186s({ name: "flux186d", status: "en_retard", age_s: 1200, cadence_declaree: "continue", cadence_interval_s: 60, cadence_capteur: "sonde186" }),
+    flux186s({ name: "flux186e", status: "calme", age_s: 7200, derniere_collecte_au_dela_des_lignes: 1024 }),
+    flux186s({ name: "flux186f", status: "non_lu", age_s: 7200, derniere_collecte_non_etablie: CAUSE186s }),
+    flux186s({ name: "flux186g", status: "non_lu", age_s: 60, derniere_collecte_non_etablie: "" }),
+    flux186s({ name: "flux186h", status: "non_lu", age_s: 60, derniere_collecte_non_etablie: 42 }),
+    flux186s({ name: "flux186i", status: "non_lu", age_s: 60 }),
+    flux186s({ name: "flux186j", status: "non_lu", non_lu: true, last_seen: null, age_s: null, n_24h: null }),
+    flux186s({ name: "flux186k", status: "non_lu", non_lu: true, cause: "   ", last_seen: null, age_s: null, n_24h: null }),
+    flux186s({ name: "flux186l", status: "non_lu", non_lu: true, cause: 7, last_seen: null, age_s: null, n_24h: null }),
+    flux186s({ name: "flux186m", status: "non_lu", age_s: 60, derniere_collecte_non_etablie: XSS186s }),
+    flux186s({ name: "flux186n", status: "frais", age_s: 30, kind: "metric", series: [{ name: "serie186", status: "frais", age_s: 45, last_seen: T186s }] }),
+  ] };
+  // Les faces ATTENDUES : des littéraux, jamais relus dans le module jugé. Le français est celui d'avant ce lot.
+  const ATTENDU186s = {
+    fr: (d) => ({
+      a: { age: "il y a 2 min", titreAge: `dernière donnée ${d}`, cadence: "continu · 5 min", titreCadence: "cadence déclarée par la sonde « sonde186 » · rythme observé sur 24 h : ~1 donnée / 60 s", cloche: "2 alerte(s) non acquittée(s) imputée(s) à flux186a, toutes dates (cases comprises) · cliquer pour les ouvrir dans Alertes" },
+      b: { age: "il y a 3 j", cadence: "événementiel — pas de cadence par nature", titreCadence: `cadence déclarée par eve le ${d}` },
+      c: { age: "il y a 2 h", cadence: "aucune cadence déclarée", titreCadence: "personne n'a déclaré de cadence pour cette source — ni une sonde du démon, ni l'exploitant : l'âge ne dit que l'activité, et elle ne peut pas être « en retard »" },
+      d: { titreLigne: "en retard — aucune donnée depuis 20 min pour une cadence déclarée de 60 s (sonde « sonde186 »)", pourquoi: "· au-delà de 60 s" },
+      e: { age: "au moins 2 h — au-delà du plafond de lignes" },
+      cause: (c) => `cause : « ${c} »`, nonServie: "cause non servie", metrique: "il y a 30 s", serie: "il y a 45 s",
+    }),
+    en: (d) => ({
+      a: { age: "2 min ago", titreAge: `last data ${d}`, cadence: "continuous · 5 min", titreCadence: "cadence declared by the probe “sonde186” · rhythm observed over 24 h: ~1 data point / 60 s", cloche: "2 unacknowledged alert(s) attributed to flux186a, all dates (cases included) · click to open them in Alerts" },
+      b: { age: "3 d ago", cadence: "event-driven — no cadence by nature", titreCadence: `cadence declared by eve on ${d}` },
+      c: { age: "2 h ago", cadence: "no declared cadence", titreCadence: "nobody declared a cadence for this source — neither a daemon probe nor the operator: the age only tells the activity, and it cannot be “late”" },
+      d: { titreLigne: "late — no data for 20 min against a declared cadence of 60 s (probe “sonde186”)", pourquoi: "· beyond 60 s" },
+      e: { age: "at least 2 h — beyond the row cap" },
+      cause: (c) => `cause: “${c}”`, nonServie: "cause not served", metrique: "30 s ago", serie: "45 s ago",
+    }),
+  };
+  const rendreLaFraicheur186s = (L, releve) => { const h = new Element("div"); h.innerHTML = L.fraicheur.renderFreshnessDetail(releve); L.i18n.i18nWalk(h); return h; };
+  for (const langue of ["fr", "en"]) {
+    const L = L186s[langue], A = ATTENDU186s[langue](L.noyau.fmtTs(T186s));
+    let h = null;
+    try { h = rendreLaFraicheur186s(L, RELEVE186s); } catch (e) { instrument186s(false, `${langue} : le rendu de la fraîcheur LÈVE : ${e && e.message}`); continue; }
+    const lignes = cueillir186s(h, (e) => aClasse186s(e, "kv"));
+    const ligne = (nom) => lignes.find((r) => nu186s(r).includes(nom)) || null;
+    const age = (r) => cueillir186s(r, (e) => e.tagName === "B").pop() || null;
+    const cadence = (r) => cueillir186s(r, (e) => aClasse186s(e, "fkind") && attr186s(e, "title") !== null)[0] || null;
+    const cause = (r) => cueillir186s(r, (e) => attr186s(e, "data-cause-de-la-lecture-ratee") === "1" || attr186s(e, "data-cause-non-servie") === "1");
+    const voir = (quoi, obtenu, attendu) => { if (obtenu !== attendu) ecarts186s.push(`${langue}/${quoi} : « ${obtenu} » au lieu de « ${attendu} »`); };
+    const noms = ["flux186a", "flux186b", "flux186c", "flux186d", "flux186e", "flux186f", "flux186g", "flux186h", "flux186i", "flux186j", "flux186k", "flux186l", "flux186m", "métriques"];
+    instrument186s(noms.every((n) => n === "métriques" || ligne(n)), `${langue} : une ligne de flux n'est plus isolable dans le rendu`);
+    // frais : l'âge, la date, la cadence et son déclarant, la cloche.
+    const a = ligne("flux186a");
+    voir("frais, âge", nu186s(age(a)), A.a.age); voir("frais, infobulle de l'âge", attr186s(age(a), "title"), A.a.titreAge);
+    voir("frais, cadence", nu186s(cadence(a)), A.a.cadence); voir("frais, déclarant de la cadence", attr186s(cadence(a), "title"), A.a.titreCadence);
+    voir("frais, cloche", attr186s(cueillir186s(a, (e) => aClasse186s(e, "fhot"))[0], "title"), A.a.cloche);
+    // calme : jours, cadence événementielle déclarée par l'exploitant ; calme sans cadence.
+    const b = ligne("flux186b"), c = ligne("flux186c");
+    voir("calme, âge en jours", nu186s(age(b)), A.b.age); voir("calme, cadence événementielle", nu186s(cadence(b)), A.b.cadence); voir("calme, déclarant", attr186s(cadence(b), "title"), A.b.titreCadence);
+    voir("calme sans cadence, âge", nu186s(age(c)), A.c.age); voir("calme sans cadence, cadence", nu186s(cadence(c)), A.c.cadence); voir("calme sans cadence, infobulle", attr186s(cadence(c), "title"), A.c.titreCadence);
+    // en retard : la raison sur la ligne et son rappel court.
+    const dl = ligne("flux186d");
+    voir("en retard, raison", attr186s(dl, "title"), A.d.titreLigne); voir("en retard, rappel", nu186s(cueillir186s(dl, (e) => aClasse186s(e, "fwhy"))[0]), A.d.pourquoi);
+    // borne : déjà bilingue, aucune cause ajoutée.
+    const e = ligne("flux186e");
+    voir("borne, cellule", nu186s(age(e)), A.e.age); voir("borne, nœud de cause", String(cause(e).length), "0");
+    // non lu, cause servie : écrite DANS la ligne, et l'infobulle de la borne la cite encore.
+    const f = ligne("flux186f");
+    voir("non lu (collecte non établie), cause écrite", nu186s(cause(f)[0]), A.cause(CAUSE186s));
+    if (!String(attr186s(age(f), "title") || "").includes(CAUSE186s)) ecarts186s.push(`${langue}/non lu (collecte non établie) : l'infobulle ne cite plus la cause`);
+    // non lu, cause vide, d'une autre forme, absente (santé du pipeline lue) : « cause non servie », jamais un blanc.
+    for (const n of ["flux186g", "flux186h", "flux186i", "flux186j", "flux186k", "flux186l"]) {
+      const r = ligne(n), k = cause(r);
+      voir(`non lu ${n}, cause`, k.length === 1 ? nu186s(k[0]) : `(${k.length} nœud(s) de cause)`, A.nonServie);
+      if (/«\s*»|“\s*”|undefined|null/.test(nu186s(r))) ecarts186s.push(`${langue}/non lu ${n} : une cause vide est peinte : « ${nu186s(r)} »`);
+    }
+    // une cause balisée reste du texte.
+    const m = ligne("flux186m");
+    if (cueillir186s(h, (x) => x.tagName === "IMG").length || nu186s(cause(m)[0]) !== A.cause(XSS186s)) ecarts186s.push(`${langue}/cause balisée : « ${nu186s(cause(m)[0])} », ${cueillir186s(h, (x) => x.tagName === "IMG").length} IMG`);
+    // métriques : l'en-tête et une série.
+    voir("métriques, âge de l'en-tête", nu186s(age(lignes.find((r) => aClasse186s(r, "fmetrichd")))), A.metrique);
+    const serie = lignes.find((r) => aClasse186s(r, "fseries"));
+    voir("série, âge", nu186s(age(serie)), A.serie); voir("série, infobulle", attr186s(age(serie), "title"), `${langue === "en" ? "last data" : "dernière donnée"} ${L.noyau.fmtTs(T186s)}`);
+    // santé du pipeline non lue : aucun nœud de cause par ligne, le bandeau de tête la nomme.
+    // MAIS une dernière collecte non établie, servie avec la santé du pipeline non lue (le démon sert les deux ensemble),
+    // garde sa cause écrite dans la ligne : le bandeau nomme la cause du pipeline, pas celle de cette collecte.
+    const pipeline = rendreLaFraicheur186s(L, { pipeline_fresh: null, error: "la santé du pipeline : base verrouillée", feeds: [
+      flux186s({ name: "flux186p", status: "non_lu", age_s: 60 }),
+      flux186s({ name: "flux186q", status: "non_lu", age_s: 60, derniere_collecte_non_etablie: CAUSE186s }),
+      flux186s({ name: "flux186r", status: "non_lu", age_s: 60, derniere_collecte_non_etablie: "" }),
+    ] });
+    const lignesPipeline = cueillir186s(pipeline, (x) => aClasse186s(x, "kv"));
+    const lignePipeline = (nom) => lignesPipeline.find((r) => nu186s(r).includes(nom)) || null;
+    instrument186s(["flux186p", "flux186q", "flux186r"].every((n) => lignePipeline(n)), `${langue} : une ligne du relevé « pipeline non lu » n'est plus isolable`);
+    voir("pipeline non lu, nœuds de cause sur la ligne sans collecte non établie", String(cause(lignePipeline("flux186p")).length), "0");
+    const kq = cause(lignePipeline("flux186q")), kr = cause(lignePipeline("flux186r"));
+    voir("pipeline non lu ET collecte non établie, cause écrite", kq.length === 1 ? nu186s(kq[0]) : `(${kq.length} nœud(s) de cause)`, A.cause(CAUSE186s));
+    voir("pipeline non lu ET collecte non établie vide, cause", kr.length === 1 ? nu186s(kr[0]) : `(${kr.length} nœud(s) de cause)`, A.nonServie);
+    // LA RANGÉE DE VIGNETTES : le mot court suit un nombre dans le même nœud (« 0 muet »), qu'aucune clé du lexique
+    // n'égale ; chaque mot est jugé seul, dans la langue de l'écran.
+    const MOTS_DE_LA_RANGEE186s = langue === "en" ? ["not read", "down", "late", "pending", "fresh", "quiet"] : ["non lu", "muet", "en retard", "en attente", "frais", "calme"];
+    const vignettes = cueillir186s(h, (x) => aClasse186s(x, "capsum-pill")).map(nu186s);
+    instrument186s(vignettes.length >= MOTS_DE_LA_RANGEE186s.length, `${langue} : la rangée de vignettes n'est plus isolable (${vignettes.length} vignette(s))`);
+    for (const mot of MOTS_DE_LA_RANGEE186s) {
+      if (!vignettes.some((v) => new RegExp(`^\\d+ ${mot}$`).test(v))) ecarts186s.push(`${langue}/vignette « ${mot} » absente de la rangée : ${JSON.stringify(vignettes)}`);
+    }
+    if (langue === "en" && vignettes.some((v) => /\b(muet|frais|calme|en retard|en attente|non lu)\b/.test(v))) ecarts186s.push(`en/rangée de vignettes : du français reste servi : ${JSON.stringify(vignettes)}`);
+    // sous l'anglais, plus aucun mot français sur ces lignes, textes servis retirés.
+    if (langue === "en") {
+      for (const r of lignes) {
+        const brut = [nu186s(r), ...titres186s(r), attr186s(r, "title") || ""].join(" | ").split(CAUSE186s).join("").split("métriques").join("");
+        if (FRANCAIS186s.test(brut)) ecarts186s.push(`en/ligne « ${nu186s(r).slice(0, 40)} » : du français reste servi : « ${brut.slice(0, 300)} »`);
+      }
+    }
+  }
+  exiger(ecarts186s.length === 0, `(186s) \`P10.32-s\` (console) — LA LIGNE D'UN FLUX DE LA FRAÎCHEUR N'EST PAS DANS LA LANGUE DE L'ÉCRAN, LE FRANÇAIS A BOUGÉ, OU UNE LECTURE RATÉE NE DIT PAS SA CAUSE DANS LA LIGNE : ${JSON.stringify(ecarts186s)}`);
+  if (echecs.length !== echecsAvant186s) console.log(`(186s) EN ÉCHEC — ${echecs.length - echecsAvant186s} écart(s), dits ci-dessus`);
+  else console.log("(186s) OK — `P10.32-s` (console) : la ligne d'un flux de la fraîcheur — frais, calme (jours compris), en retard, borne, non lu, en-tête de métriques et série — est en anglais sous LANG='en' (lexique appliqué, aucun mot français restant hors textes servis) et celle d'avant, à l'octet, sous le français ; une lecture ratée écrit sa cause dans la ligne, l'infobulle la citant encore ; une cause vide, d'une autre forme ou absente se dit « cause non servie », jamais un blanc ; une cause balisée reste du texte ; un non lu porté par la santé du pipeline n'ajoute rien à la ligne, mais une dernière collecte non établie servie avec lui garde sa cause ; la rangée de vignettes dit chaque mot court dans la langue. Ce qu'il NE tient PAS : la mise en page, un navigateur réel ; restent en français sous l'anglais les en-têtes de groupe et l'infobulle des vignettes (FSTATE_LBL, web/freshness.js).");
+
+  // ══ (187s) LA LIGNE D'UNE SOURCE DE L'INVENTAIRE : « Dernier vu » ET « Statut » ═════════════════════════════════════
+  const echecsAvant187s = echecs.length;
+  const ecarts187s = [];
+  const source187s = (o) => Object.assign({ source: "src187", expected: true, unexpected: false, in_collectors: true, declaree_par: "ce dépôt", raison_attendue: "émise par un fichier livré", marquage: null,
+    cadence_declarable: false, cadence_declaree: null, cadence_interval_s: null, cadence_capteur: null, cadence_par: null, cadence_le: null, observed_interval_s: null, last_seen: T186s, age_s: 120, n_24h: 3, status: "frais" }, o);
+  const MOTS187s = { fr: { frais: "frais", calme: "calme", en_retard: "en retard", en_attente: "en attente", inconnu: "en attente", dormant: "dormant", muet: "muet", non_lu: "non lu", ilYa: "il y a 2 min" },
+    en: { frais: "fresh", calme: "quiet", en_retard: "late", en_attente: "pending", inconnu: "pending", dormant: "dormant", muet: "down", non_lu: "not read", ilYa: "2 min ago" } };
+  const roleAvant187s = document.body.className;
+  document.body.className = "role-viewer";
+  try {
+    for (const langue of ["fr", "en"]) {
+      const L = L186s[langue], M = MOTS187s[langue], A = ATTENDU186s[langue]("");
+      const rendre = (o) => { const h = new Element("div"); L.sources.renderSourcesInventory(h, { ok: true, pipeline_fresh: true, sources: [source187s(o)] }); L.i18n.i18nWalk(h); return h; };
+      const cellule = (h) => { const dot = cueillir186s(h, (e) => e.tagName === "SPAN" && aClasse186s(e, "fdot"))[0]; return dot ? dot.parentNode : null; };
+      const statut = (h) => { const c = cellule(h); return c ? (c.children.find((e) => e.tagName === "B") || null) : null; };
+      const causes = (h) => cueillir186s(h, (e) => attr186s(e, "data-cause-de-la-lecture-ratee") === "1");
+      for (const status of ["frais", "calme", "en_retard", "en_attente", "inconnu", "dormant", "muet", "non_lu"]) {
+        const extra = status === "dormant" ? { last_seen: null, age_s: null } : status === "non_lu" ? { derniere_collecte_non_etablie: CAUSE186s } : {};
+        const h = rendre({ status, ...extra });
+        const b = statut(h);
+        if (!b || nu186s(b) !== M[status]) ecarts187s.push(`${langue}/statut ${status} : « ${b ? nu186s(b) : "(aucun mot)"} » au lieu de « ${M[status]} »`);
+        const k = causes(h);
+        if (status === "non_lu") {
+          if (k.length !== 1 || nu186s(k[0]) !== A.cause(CAUSE186s) || (cellule(h) && !cellule(h).children.includes(k[0]))) ecarts187s.push(`${langue}/statut non lu : la cause n'est pas écrite à côté du mot : « ${k.map(nu186s).join(" | ")} »`);
+          const borne = cueillir186s(h, (e) => attr186s(e, "data-dernier-vu-borne") === "1")[0];
+          if (!borne || !String(borne.title || "").includes(CAUSE186s)) ecarts187s.push(`${langue}/statut non lu : l'infobulle de « Dernier vu » ne cite plus la cause`);
+        } else if (k.length) ecarts187s.push(`${langue}/statut ${status} : un nœud de cause est posé hors d'une lecture ratée`);
+      }
+      const frais = rendre({});
+      const dernier = cueillir186s(frais, (e) => e.tagName === "SPAN" && nu186s(e) === M.ilYa);
+      if (dernier.length !== 1) ecarts187s.push(`${langue}/« Dernier vu » d'une source fraîche : « ${M.ilYa} » rendu ${dernier.length} fois`);
+      for (const [nom, extra] of [["absente", {}], ["vide", { derniere_collecte_non_etablie: "" }], ["blanche", { derniere_collecte_non_etablie: "  " }], ["nombre", { derniere_collecte_non_etablie: 42 }], ["objet", { derniere_collecte_non_etablie: { x: 1 } }]]) {
+        const h = rendre({ status: "non_lu", ...extra });
+        const k = causes(h);
+        if (k.length !== 1 || nu186s(k[0]) !== A.nonServie) ecarts187s.push(`${langue}/non lu, cause ${nom} : « ${k.map(nu186s).join(" | ")} » au lieu de « ${A.nonServie} »`);
+      }
+      // LA COLONNE CADENCE : les mêmes mots que la ligne d'un flux de la fraîcheur, dans la langue de l'écran. Un élément
+      // dont le texte ENTIER est le mot (la légende ne fait que le citer).
+      for (const [nom, extra, attendu] of [["sans cadence", {}, A.c.cadence], ["événementielle", { cadence_declaree: "evenementielle", cadence_par: "eve" }, A.b.cadence],
+        ["continue", { cadence_declaree: "continue", cadence_interval_s: 300, cadence_capteur: "sonde187" }, A.a.cadence]]) {
+        const h = rendre(extra);
+        if (!cueillir186s(h, (e) => nu186s(e) === attendu).length) ecarts187s.push(`${langue}/colonne Cadence ${nom} : « ${attendu} » n'est rendu par aucun élément`);
+        if (langue === "en" && cueillir186s(h, (e) => /^(aucune cadence déclarée|événementiel — pas de cadence par nature|continu( · .*)?)$/.test(nu186s(e))).length) ecarts187s.push(`en/colonne Cadence ${nom} : du français reste servi`);
+      }
+      const xss = rendre({ status: "non_lu", derniere_collecte_non_etablie: XSS186s });
+      if (cueillir186s(xss, (e) => e.tagName === "IMG").length || nu186s(causes(xss)[0]) !== A.cause(XSS186s)) ecarts187s.push(`${langue}/non lu, cause balisée : « ${nu186s(causes(xss)[0])} »`);
+      if (langue === "en") {
+        for (const status of ["frais", "calme", "en_retard", "en_attente", "dormant", "muet", "non_lu"]) {
+          const c = cellule(rendre({ status, ...(status === "non_lu" ? { derniere_collecte_non_etablie: CAUSE186s } : {}) }));
+          const brut = nu186s(c).split(CAUSE186s).join("");
+          if (FRANCAIS186s.test(brut) || /\b(muet|calme|frais|non lu)\b/.test(brut)) ecarts187s.push(`en/cellule du statut ${status} : du français reste servi : « ${brut} »`);
+        }
+      }
+    }
+  } finally {
+    document.body.className = roleAvant187s;
+  }
+  exiger(ecarts187s.length === 0, `(187s) \`P10.32-s\` (console) — LE STATUT D'UNE SOURCE DE L'INVENTAIRE N'EST PAS DANS LA LANGUE DE L'ÉCRAN, OU LA CAUSE D'UNE LECTURE RATÉE N'EST PAS ÉCRITE À CÔTÉ DE « non lu » : ${JSON.stringify(ecarts187s)}`);
+  if (echecs.length !== echecsAvant187s) console.log(`(187s) EN ÉCHEC — ${echecs.length - echecsAvant187s} écart(s), dits ci-dessus`);
+  else console.log("(187s) OK — `P10.32-s` (console) : dans l'inventaire, le mot du statut (frais, calme, en retard, en attente, dormant, muet, non lu) est en anglais sous LANG='en', lexique appliqué, et celui d'avant sous le français ; « Dernier vu » d'une source fraîche est dans la langue ; un non lu écrit sa cause servie dans la cellule du statut, à côté du mot, l'infobulle de « Dernier vu » la citant encore ; une cause absente, vide, blanche, numérique ou objet se dit « cause non servie » ; une cause balisée reste du texte ; aucune autre ligne ne porte de cause ; la colonne Cadence dit les mêmes mots que la fraîcheur, dans la langue. Ce qu'il NE tient PAS : la mise en page, un navigateur réel ; restent en français sous l'anglais l'infobulle de la colonne Cadence (cadenceTitre, web/sources.js) et les autres colonnes non jugées ici.");
+
+  // ══ (188t) LA PHRASE DE REMISE D'UN ESSAI DE CANAL ═════════════════════════════════════════════════════════════════
+  const echecsAvant188t = echecs.length;
+  const ecarts188t = [];
+  const instrument188t = (vrai, quoi) => exiger(vrai, `(188t-instrument) ${quoi} : ce témoin REFUSE DE CONCLURE`);
+  const notif188t = (() => { try { return readFileSync(path.join(RACINE, "daemon", "src", "handlers", "notifiers.rs"), "utf8"); } catch (e) { return ""; } })();
+  const mPhrase188t = notif188t.match(/const PHRASE_REMIS_AU_SERVICE_SANS_ACCUSE_DE_LECTURE: &str = "((?:[^"\\]|\\[\s\S])*)";/);
+  const PHRASE188t = mPhrase188t ? mPhrase188t[1].replace(/\\\n\s*/g, "").replace(/\\"/g, "\"") : "";
+  instrument188t(!!PHRASE188t && /corps\["remise"\] = json!\(PHRASE_REMIS_AU_SERVICE_SANS_ACCUSE_DE_LECTURE\)/.test(notif188t), "la phrase de remise servie sous `remise` n'est plus lisible dans daemon/src/handlers/notifiers.rs");
+  const REMISE188t = { fr: PHRASE188t, en: "Handed to the service: it accepted the sending. No read receipt exists for this channel — Plume does not know whether anyone receives or consults this message (a topic with no subscriber accepts a publication like any other)." };
+  const VERDICT188t = { fr: "remis au service — accusé : lecture non vérifiable", en: "handed to the service — acknowledgement: read not verifiable" };
+  // Ce que la phrase ne dit jamais : que quelqu'un a lu, reçu, ou que le message a été remis à un destinataire.
+  const LU188t = /(?<![\wÀ-ÿ])(?:lue?s?|reçue?s?|received|delivered to|(?:was|been|is|has been) read)(?![\wÀ-ÿ])/i;
+  instrument188t(!LU188t.test(REMISE188t.en) && LU188t.test("the message was read") && LU188t.test("lu"), "le filtre des mots de lecture ne prend pas « was read » / « lu », ou prend la face attendue");
+  const liste188t = document.querySelector("#notif-list");
+  instrument188t(!!liste188t, "#notif-list (index.html) n'est pas monté");
+  const fetchOrigine188t = globalThis.fetch;
+  let servi188t = {};
+  globalThis.fetch = async (u, init) => {
+    const k = ((init && init.method) || "GET").toUpperCase() + " " + String(u).split("?")[0];
+    const texteServi = JSON.stringify(k === "POST /api/notifiers/188/test" ? servi188t : {});
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => texteServi, json: async () => JSON.parse(texteServi), clone() { return this; } };
+  };
+  const tic188t = () => new Promise((r) => setTimeout(r, 0));
+  try {
+    for (const langue of ["fr", "en"]) {
+      const L = L186s[langue];
+      const essayer = async (corps) => {
+        servi188t = corps;
+        liste188t.replaceChildren();
+        const row = L.detection.notifRow({ id: 188, name: "c188", kind: "ntfy", url: "https://ntfy.example.org/t", min_severity: 2, enabled: true, has_auth: false });
+        liste188t.appendChild(row);
+        const meta = cueillir186s(row, (e) => aClasse186s(e, "rulemeta"))[0];
+        const bouton = cueillir186s(row, (e) => e.tagName === "BUTTON" && nu186s(e) === "Tester")[0];
+        if (!bouton || typeof bouton.onclick !== "function") return { meta: "(bouton « Tester » absent)", titre: "" };
+        await bouton.onclick({ preventDefault() {}, stopPropagation() {} });
+        for (let i = 0; i < 30; i++) await tic188t();
+        L.i18n.i18nWalk(row);
+        return { meta: nu186s(meta), titre: String((meta && meta.title) || "") };
+      };
+      const remis = { ok: true, remis_au_service: true, accuse_de_lecture: "inconnu" };
+      const r = await essayer({ ...remis, remise: PHRASE188t });
+      if (r.titre !== REMISE188t[langue] || r.meta !== VERDICT188t[langue]) ecarts188t.push(`${langue}/phrase du démon : infobulle « ${r.titre} » au lieu de « ${REMISE188t[langue]} », verdict « ${r.meta} »`);
+      if (LU188t.test(r.titre) && langue === "en") ecarts188t.push(`en/phrase du démon : la face dit une lecture : « ${r.titre} »`);
+      if (langue === "en" && FRANCAIS186s.test(r.titre)) ecarts188t.push(`en/phrase du démon : du français reste servi : « ${r.titre} »`);
+      // Un autre texte servi (démon plus récent, phrase retouchée, espace en plus) : rendu TEL QUEL, jamais deviné.
+      for (const autre of ["Remis au service : il a accepté l'envoi.", PHRASE188t + " ", "Handed over: <b>x</b>"]) {
+        const o = await essayer({ ...remis, remise: autre });
+        if (o.titre !== autre) ecarts188t.push(`${langue}/texte inconnu « ${autre.slice(0, 40)} » : infobulle « ${o.titre} »`);
+      }
+      // Une phrase absente ou d'une autre forme : aucune infobulle, jamais « undefined ».
+      for (const [nom, corps] of [["absente", remis], ["nombre", { ...remis, remise: 42 }], ["nulle", { ...remis, remise: null }]]) {
+        const o = await essayer(corps);
+        if (o.titre !== "") ecarts188t.push(`${langue}/phrase ${nom} : infobulle « ${o.titre} »`);
+      }
+    }
+  } finally {
+    globalThis.fetch = fetchOrigine188t;
+    if (liste188t) liste188t.replaceChildren();
+  }
+  exiger(ecarts188t.length === 0, `(188t) \`P10.33-t\` (console) — LA PHRASE DE REMISE D'UN ESSAI DE CANAL N'EST PAS DANS LA LANGUE DE L'ÉCRAN, OU UN TEXTE SERVI INCONNU EST DEVINÉ : ${JSON.stringify(ecarts188t)}`);
+  if (echecs.length !== echecsAvant188t) console.log(`(188t) EN ÉCHEC — ${echecs.length - echecsAvant188t} écart(s), dits ci-dessus`);
+  else console.log("(188t) OK — `P10.33-t` (console) : après l'essai d'un canal remis, l'infobulle porte la phrase de remise du démon (relue dans notifiers.rs) à l'octet sous le français et sa face anglaise sous LANG='en', lexique appliqué, sans jamais dire que le message a été lu ; un autre texte servi est rendu tel quel, une phrase absente ou d'une autre forme ne pose aucune infobulle. Ce qu'il NE tient PAS : l'exécution réelle de la route d'essai (témoins Rust de `P10.33-n`), la mise en page, un navigateur réel.");
 }
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;
 verdictRendu = true;

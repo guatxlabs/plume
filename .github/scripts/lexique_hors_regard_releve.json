@@ -322,15 +322,12 @@
  ],
  "freshness.js": [
   "Enter",
-  "aucune cadence déclarée",
   "calme (collecte saine, source peu active)",
   "en attente — déclaré, pas encore de donnée",
   "en retard — cadence déclarée dépassée",
   "frais (donnée < 15 min)",
   "muet — plus rien n'arrive, toutes sources confondues",
-  "personne n'a déclaré de cadence pour cette source — ni une sonde du démon, ni l'exploitant : l'âge ne dit que l'activité, et elle ne peut pas être « en retard »",
-  "tous hôtes confondus",
-  "événementiel — pas de cadence par nature"
+  "tous hôtes confondus"
  ],
  "help.js": [
   "Aide indisponible",
@@ -540,12 +537,7 @@
   "Tab",
   "sq-del soql-tpl-del"
  ],
- "sources.js": [
-  "aucune cadence déclarée",
-  "en attente",
-  "en retard",
-  "événementiel — pas de cadence par nature"
- ],
+ "sources.js": [],
  "state.js": [],
  "suppressions.js": [
   "Collecteurs hôte — filtres auto-reportés",

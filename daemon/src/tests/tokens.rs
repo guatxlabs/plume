@@ -321,6 +321,9 @@
     #[tokio::test]
     async fn mode1_request_path_isolation_no_cross_tenant_leak() {
         use std::sync::atomic::{AtomicBool, Ordering};
+        // `P10.33-p` : l'ouverture d'une base de tenant en clair lit le levier `PLUME_DB_EN_CLAIR_ASSUME` (environnement
+        // puis fichier), qu'un témoin voisin pose sous le verrou en écriture : lecteur, pour toute la durée du test.
+        let _env = VERROU_ENV_PROCESSUS.read();
         // control-plane temp + 2 tenants sur 2 fichiers temp DISTINCTS (key_ref='' -> en clair pour le test).
         let (cp, _cptmp) = mk_test_control();
         let pa = mk_tmp_path("tenant-a.db");
@@ -371,18 +374,21 @@
         }
 
         // (1) OVERVIEW (count) — handler RÉEL « as A » puis « as B ». Le cache EVENTS_COUNT (R2) ne fuit pas.
+        // `P10.33-p` : les deux bases sont EN CLAIR (`key_ref` vide) ; chacune porte en plus l'aveu de santé posé à son
+        // ouverture, et lui seul — sauf si la configuration ambiante déclare le clair voulu (levier), qui le tait.
+        let aveu_en_clair = if base_en_clair_declaree(&load_config()) { 0 } else { 1 };
         let va = overview(State(st.clone()), Extension(au_a.clone())).await.0;
         let vb = overview(State(st.clone()), Extension(au_b.clone())).await.0;
-        assert_eq!(va["events"].as_i64(), Some(3), "overview A = 3 events");
-        assert_eq!(vb["events"].as_i64(), Some(1), "overview B = 1 event (JAMAIS le count de A)");
+        assert_eq!(va["events"].as_i64(), Some(3 + aveu_en_clair), "overview A = 3 events + l'aveu de sa base");
+        assert_eq!(vb["events"].as_i64(), Some(1 + aveu_en_clair), "overview B = 1 event + l'aveu de sa base (JAMAIS le count de A)");
         assert_eq!(va["open_alerts"].as_i64(), Some(1), "A a 1 alerte 'new'");
         assert_eq!(vb["open_alerts"].as_i64(), Some(0), "B n'a AUCUNE alerte (celle de A ne fuit pas)");
 
         // (2) SEARCH / QUERY — pool read-only keyé par db_path (R1). « as B » ne lit jamais la base de A.
         let ca = run_query(&req_db_path(&st, &au_a), "SELECT COUNT(*) FROM event").unwrap();
         let cb = run_query(&req_db_path(&st, &au_b), "SELECT COUNT(*) FROM event").unwrap();
-        assert_eq!(ca["rows"][0][0].as_i64(), Some(3), "query A = 3");
-        assert_eq!(cb["rows"][0][0].as_i64(), Some(1), "query B = 1");
+        assert_eq!(ca["rows"][0][0].as_i64(), Some(3 + aveu_en_clair), "query A = 3 + l'aveu");
+        assert_eq!(cb["rows"][0][0].as_i64(), Some(1 + aveu_en_clair), "query B = 1 + l'aveu");
         let leak = run_query(&req_db_path(&st, &au_b), "SELECT COUNT(*) FROM event WHERE message LIKE 'A-secret%'").unwrap();
         assert_eq!(leak["rows"][0][0].as_i64(), Some(0), "aucun secret de A visible depuis B");
 

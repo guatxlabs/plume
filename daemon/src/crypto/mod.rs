@@ -814,10 +814,10 @@ pub(crate) fn signaler_la_cle_auto_si_besoin(conn: &Connection) {
 // chiffre la page 1 en entier, en-tête compris). Fichier absent, vide, trop court ou illisible : on
 // ne conclut PAS, et on se tait — un aveu sur une mesure ratée serait un bruit, pas une preuve.
 //
-// CE QUE CET AVEU NE COUVRE PAS : les bases de TENANT. Elles s'ouvrent par `open_keyed`, qui ne passe
-// jamais par la porte de l'aveu, alors que `resolve_tenant_key` peut rendre « pas de clé » (clair)
-// pour un `key_ref` vide ou une variable `env:` absente. Le mode multi-tenant est désactivé par défaut
-// (`PLUME_MULTI_TENANT`) ; une base de tenant en clair reste donc muette, et c'est un reste assumé.
+// LES BASES DE TENANT (mode multi-tenant) s'ouvrent par `open_keyed`, qui ne passe pas par cette porte,
+// avec la clé PROPRE au tenant — et `resolve_tenant_key` rend « pas de clé » (clair) pour un `key_ref`
+// vide ou une variable `env:` absente. Leur aveu est la section suivante
+// (`signaler_la_base_de_tenant_en_clair_selon`), appelée à l'ouverture de la base du tenant.
 // ================================================================================================
 
 /// Le levier par lequel l'exploitant DÉCLARE que la base en clair est voulue (`1/true/yes/on`).
@@ -982,6 +982,164 @@ pub(crate) fn signaler_la_base_en_clair_selon(conn: &Connection, conf: &HashMap<
 /// et pour la même raison : connexion d'écriture de l'environnement, contrat de schéma satisfait.
 pub(crate) fn signaler_la_base_en_clair_si_besoin(conn: &Connection) {
     let _ = signaler_la_base_en_clair_selon(conn, &load_config(), now());
+}
+
+// ================================================================================================
+// UNE BASE DE TENANT NÉE EN CLAIR SE DIT À SON OUVERTURE — MÊME AVEU, MÊME LEVIER, JAMAIS DE REFUS
+// ------------------------------------------------------------------------------------------------
+// OÙ. `TenantDbManager::ready_lu` (state.rs) ouvre la base d'un tenant quand son écrivain n'est pas
+// au cache des écrivains (`PreparedWriter::open`, par `open_keyed` avec la clé PROPRE au tenant), et
+// l'aveu est appelé là, sur la connexion qui vient d'être préparée, AVANT qu'elle n'entre au cache.
+// Un écrivain déjà au cache est rendu sans ouverture, donc sans relecture : le coût est UNE lecture
+// par ouverture de la base du tenant, jamais une par requête. Les tâches de fond ouvrent chaque
+// tenant actif à leur premier tour : l'aveu part donc peu après le démarrage, sans attendre une
+// requête.
+//
+// CE QUI EST LU : la même preuve que pour la base principale, établie PAR LA CONNEXION
+// (`en_tete_par_la_connexion`) et jamais par un second descripteur sur le fichier (`P10.33-u`) ; et
+// seulement quand AUCUNE clé n'est appliquée à ce tenant — une clé présente fait taire sans rien lire.
+// Une lecture qui n'établit rien (zéro page, base illisible sans clé) ne fabrique ni aveu ni refus :
+// silence, comme pour la base principale.
+//
+// OÙ VA L'ÉVÉNEMENT : dans la base DU TENANT, la seule connexion que l'ouverture tient sans contention
+// (écrire dans la base de l'opérateur prendrait le verrou de son écrivain depuis un chemin que des
+// appelants atteignent en le tenant déjà). La ligne de journal, elle, va au journal du démon, une fois
+// par processus et par tenant.
+//
+// LE TENANT EST NOMMÉ par son identifiant de catalogue, passé par la règle de forme du démon
+// (`tenant_slug_ok`, la même qui décide du marqueur de spool) : un identifiant hors de cette forme est
+// nommé `!invalid`. Jamais un chemin de fichier, jamais une clé.
+// ================================================================================================
+
+/// Le nom sous lequel un tenant paraît dans l'aveu : son identifiant s'il a la forme d'un identifiant
+/// de tenant, `!invalid` sinon (forme de `spool_tenant_marker_for`).
+pub(crate) fn tenant_nomme_dans_l_aveu(tenant: &str) -> &str {
+    if crate::state::tenant_slug_ok(tenant) { tenant } else { "!invalid" }
+}
+
+/// LE TEXTE DE L'AVEU D'UNE BASE DE TENANT. Même ouverture que celui de la base principale (une
+/// recherche sur `BASE EN CLAIR SUR LE DISQUE` trouve les deux), mais le remède dit ce qui vaut pour un
+/// tenant : `chiffrer-au-repos` convertit la base désignée par `PLUME_DB`, pas une base de tenant.
+pub(crate) fn aveu_base_de_tenant_en_clair(tenant_nomme: &str) -> String {
+    format!(
+        "BASE EN CLAIR SUR LE DISQUE — tenant `{tenant_nomme}` : aucune clé at-rest n'est appliquée à la base \
+         de ce tenant (sa référence de clé est vide, ou désigne une variable d'environnement absente) et ses \
+         pages se lisent sans clé — un `sqlite3` nu y relit tous ses événements, dossiers et comptes. CE QUE \
+         CELA NE PROTÈGE PAS : le vol du disque, une image de volume, une sauvegarde de fichier, un stockage \
+         mal décommissionné. Un tenant créé par l'API sans référence de clé reçoit une clé engendrée et naît \
+         chiffré ; `plume-daemon chiffrer-au-repos` convertit la base désignée par PLUME_DB, pas une base de \
+         tenant. SI LE CLAIR EST VOULU : poser {CLE_DB_EN_CLAIR_ASSUME}=1 — une DÉCLARATION de l'exploitant, \
+         que le produit ne vérifie pas, et qui vaut pour la base principale comme pour les bases de tenant."
+    )
+}
+
+/// SIGNAL SOC NON PURGEABLE d'une base de tenant — jumeau de `emit_base_en_clair` (source
+/// `plume-config`, `category='health'`, `origin='daemon'`, sévérité 4, déduplication HORAIRE), le
+/// tenant nommé dans le message, dans `fields.tenant` et dans la clé de déduplication. Rend vrai si
+/// une ligne a été écrite.
+pub(crate) fn emit_base_de_tenant_en_clair(conn: &Connection, tenant_nomme: &str, now_ts: i64) -> bool {
+    let bucket = now_ts / 3600;
+    let dedup = format!("plume-base-en-clair-sans-cle-tenant-{tenant_nomme}-{bucket}");
+    let fields = json!({
+        "at_rest": "plaintext",
+        "key_configured": false,
+        "tenant": tenant_nomme,
+        "ack_setting": CLE_DB_EN_CLAIR_ASSUME,
+    })
+    .to_string();
+    let ligne = EventRow {
+        ts: now_ts,
+        source: "plume-config".into(), // NON-PURGEABLE avec origin='daemon' (RETENTION_NONPURGE)
+        category: "health".into(),
+        severity: 4,
+        message: aveu_base_de_tenant_en_clair(tenant_nomme),
+        host: Some("plume-daemon".into()),
+        src_ip: None,
+        dst_ip: None,
+        url: None,
+        dedup: Some(dedup),
+        fields: Some(fields),
+        engagement_id: String::new(),
+        origin: "daemon".into(),
+        env_id: None,
+    };
+    store().insert_event(conn, &ligne).unwrap_or(0) > 0
+}
+
+/// BORNE du mémo des tenants dont la ligne de journal est déjà partie. La population est celle du
+/// catalogue ; à la borne, un tenant neuf est DIT sans être noté (sa ligne revient à chaque ouverture
+/// de sa base, jamais tue) — même forme que `noter_un_tenant_non_ouvert`.
+pub(crate) const TENANTS_EN_CLAIR_JOURNALISES_MAX: usize = 256;
+
+/// PREMIÈRE fois, dans ce processus, que la ligne de journal part pour ce tenant ? Seam PUR sur le mémo
+/// passé (celui du processus est `tenants_en_clair_journalises`).
+pub(crate) fn premiere_fois_pour_ce_tenant(memo: &mut std::collections::HashSet<String>, tenant: &str) -> bool {
+    if memo.contains(tenant) {
+        return false;
+    }
+    if memo.len() < TENANTS_EN_CLAIR_JOURNALISES_MAX {
+        memo.insert(tenant.to_string());
+    }
+    true
+}
+
+fn tenants_en_clair_journalises() -> &'static Mutex<std::collections::HashSet<String>> {
+    static DITS: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    DITS.get_or_init(Default::default)
+}
+
+/// Ce que l'aveu d'un tenant a produit : la ligne de journal, l'événement. Les deux faux = rien dit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct AveuDuTenant {
+    pub(crate) journal: bool,
+    pub(crate) evenement: bool,
+}
+
+/// TÉMOINS — le nombre de lectures de l'en-tête faites pour chaque tenant dans ce processus.
+#[cfg(test)]
+pub(crate) fn lectures_d_en_tete_du_tenant(tenant: &str) -> usize {
+    lectures_d_en_tete_des_tenants().lock().get(tenant).copied().unwrap_or(0)
+}
+
+#[cfg(test)]
+fn lectures_d_en_tete_des_tenants() -> &'static Mutex<HashMap<String, usize>> {
+    static LUES: std::sync::OnceLock<Mutex<HashMap<String, usize>>> = std::sync::OnceLock::new();
+    LUES.get_or_init(Default::default)
+}
+
+/// LE CŒUR INJECTABLE de l'aveu d'un tenant : connexion préparée sur sa base, identifiant de catalogue,
+/// présence d'une clé APPLIQUÉE (vide = aucune, comme `appliquer_une_cle_explicite`), configuration et
+/// instant passés en argument. Ne refuse JAMAIS ; n'écrit qu'un événement dédupliqué et, une fois par
+/// processus et par tenant, une ligne de journal.
+pub(crate) fn signaler_la_base_de_tenant_en_clair_selon(
+    conn: &Connection,
+    tenant: &str,
+    cle_appliquee: bool,
+    conf: &HashMap<String, String>,
+    now_ts: i64,
+) -> AveuDuTenant {
+    if cle_appliquee || base_en_clair_declaree(conf) {
+        return AveuDuTenant::default();
+    }
+    #[cfg(test)]
+    {
+        *lectures_d_en_tete_des_tenants().lock().entry(tenant.to_string()).or_insert(0) += 1;
+    }
+    if !base_en_clair_a_signaler(false, en_tete_par_la_connexion(conn), false) {
+        return AveuDuTenant::default();
+    }
+    let nomme = tenant_nomme_dans_l_aveu(tenant);
+    let journal = premiere_fois_pour_ce_tenant(&mut tenants_en_clair_journalises().lock(), tenant);
+    if journal {
+        eprintln!("[sqlcipher] {}", aveu_base_de_tenant_en_clair(nomme));
+    }
+    AveuDuTenant { journal, evenement: emit_base_de_tenant_en_clair(conn, nomme, now_ts) }
+}
+
+/// L'ADAPTATEUR appelé à l'ouverture de la base d'un tenant (`TenantDbManager::ready_lu`).
+pub(crate) fn signaler_la_base_de_tenant_en_clair_si_besoin(conn: &Connection, tenant: &str, cle: Option<&str>) {
+    let cle_appliquee = cle.is_some_and(|k| !k.is_empty());
+    let _ = signaler_la_base_de_tenant_en_clair_selon(conn, tenant, cle_appliquee, &load_config(), now());
 }
 
 /// P8.7-b — `conf` EXPLICITE. L'appelant unique (`open_and_migrate_db`) tient déjà la configuration :

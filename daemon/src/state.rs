@@ -823,6 +823,12 @@ impl TenantDbManager {
             }
         };
         oublier_le_tenant_non_ouvert(tenant);
+        // `P10.33-p` — UNE BASE DE TENANT EN CLAIR SANS CLÉ SE DIT ICI, À SON OUVERTURE, une fois par ouverture
+        // (l'écrivain au cache, plus haut, est rendu sans passer par ici) et jamais par un refus. Le chemin de la base
+        // `default` est celui de la base du processus, déjà dite par la porte (`signaler_la_base_en_clair_si_besoin`).
+        if path != *self.default_db_path {
+            crate::crypto::signaler_la_base_de_tenant_en_clair_si_besoin(&w.handle().lock(), tenant, key.as_deref());
+        }
         // `or_insert` et non `insert` : deux requêtes concurrentes sur un tenant froid ouvrent chacune
         // leur connexion (le verrou n'est PAS tenu pendant l'ouverture — la préparation peut migrer, on
         // ne bloque pas les autres tenants pendant ce temps) ; la première arrivée reste, la seconde est

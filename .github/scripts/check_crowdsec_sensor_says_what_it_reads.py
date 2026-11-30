@@ -175,8 +175,9 @@ répertoire temporaire. Les scénarios, chacun en un ou deux passages qui partag
                        code 124 rendu par la commande n'est jamais dit « coupé » ; la résolution de la LAPI coupée sur un
                        hôte qui porte `k3s` et `kubectl` : le second outil n'est pas essayé, le battement PART (sévérité 2
                        au moins, celle de l'aveu qui partait seul), les alertes sont en échec sans exécution et avouées,
-                       la coupure dite (`resolution/lapi`) au battement et dans l'aveu, l'agent résolu lu, le passage sous
-                       les 26 exécutions de l'en-tête ; sans agent distinct, l'agent n'a aucune voie (dit) et la LAPI n'est
+                       la coupure dite (`resolution/lapi`) au battement et dans l'aveu, l'agent résolu lu (le plafond
+                       d'exécutions de l'en-tête est jugé là où un passage en fait le plus : vingt pods listés,
+                       `pods/au_dela_de_la_borne`) ; sans agent distinct, l'agent n'a aucune voie (dit) et la LAPI n'est
                        pas lue ; l'absence RÉELLE de toute voie (ni `cscli` ni outil kube, ou la LAPI absente sans
                        coupure) garde l'aveu `missing-dependency` et la sortie sans battement ; la
                        résolution de l'agent coupée : ni `get deploy`, ni lecture de l'agent dans la LAPI, coupure dite ;
@@ -1222,6 +1223,16 @@ PODS_NON_LUS = ("— acquisition : {lus} pod {nom} lu, nombre de pods {nom} non 
                 "par la ressource) : les compteurs ne sont pas ceux du cluster")
 # Liste des pods lue : chaque pod est lu, dans la borne du capteur (16).
 BORNE_PODS = 16
+PLAFOND_D_EXECUTIONS = 26  # « au plus 26 exécutions bornées en mode kube », en-tête du capteur
+
+
+def executions_bornees(d):
+    """Les lignes que la cale de l'outil de délai a écrites pour ce scénario : une par exécution bornée."""
+    p = os.path.join(d, "cs", "timeout.log")
+    if not os.path.exists(p):
+        return []
+    with open(p) as fh:
+        return fh.read().splitlines()
 PODS_PARTIELS = ("— acquisition : {lus} pod(s) {nom} lu(s) sur {n} ({ko} en échec, {nl} non lu(s), au plus 16 lus par "
                  "passage) : les compteurs ne sont pas ceux du cluster")
 # Sorties lues dont le calcul échoue : aucun pod retenu, les sorties dites « lues mais illisibles ».
@@ -1618,6 +1629,12 @@ def pods_et_docker(capteur, declares):
                                                                      nom=AGENT), 1)
         if sum(len(v) for v in execs_par_pod(d).values()) != BORNE_PODS:
             faute(s, f"exécutions hors borne : {execs_par_pod(d)}")
+        # Le plafond que l'en-tête du capteur annonce pour un passage, jugé sur le passage qui exécute le plus (la
+        # borne de pods atteinte) : une exécution de plus par pod, ou un repli retenté, le dépasse.
+        t = executions_bornees(d)
+        if not 1 + BORNE_PODS <= len(t) <= PLAFOND_D_EXECUTIONS:
+            faute(s, f"{len(t)} exécutions bornées pour ce passage (attendu la sonde et {BORNE_PODS} pods au moins, "
+                     f"{PLAFOND_D_EXECUTIONS} au plus, le plafond de l'en-tête du capteur)")
 
         # B6 — la ressource annonce plus de pods que la liste n'en rend : le reste est compté non lu.
         s = "pods/statut_plus_que_liste"
@@ -2530,9 +2547,6 @@ def coupures_et_listes_blanches_par_pod(capteur, declares):
             faute(s, f"l'agent n'est pas lu alors qu'il se résout : {k}")
         court(s, bac)
         bornees(s, d)
-        if len(journal(d, "timeout.log")) > 26:
-            faute(s, f"{len(journal(d, 'timeout.log'))} exécutions bornées ce passage : au-delà des 26 que l'en-tête du "
-                     f"capteur annonce")
 
         # E10 — la résolution de l'agent (`get ds`) ne rend pas : pas de `get deploy` après la coupure, l'agent n'est
         # pas lu dans la LAPI à sa place ; agent injoignable, acquisition illisible, coupure dite et avouée.

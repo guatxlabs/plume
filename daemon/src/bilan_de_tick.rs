@@ -71,6 +71,8 @@ pub(crate) fn tick_aveugle(famille: &str, e: &rusqlite::Error) -> BilanDeTick {
 /// ouverte par un geste qui a rendu la main, vue par `signaler_une_transaction_ouverte_hors_de_tout_geste`). Elle va
 /// au compteur EXISTANT des ticks aveugles (`metrics::compter_un_tick_aveugle`, servi sous `/metrics`
 /// `plume_scheduler_ticks_aveugles_total` et `scheduler.ticks_aveugles.<boucle>.derniere_cause`), pas dans un doublon.
+/// `P10.31-j` — c'est aussi la cause PUBLIÉE par le bilan (membre de `mesure_environnement::CAUSES`) et l'étiquette de
+/// `plume_scheduler_ticks_aveugles_par_cause_total`, qui sépare ces ticks des autres ticks aveugles.
 pub(crate) const CAUSE_TRANSACTION_ORPHELINE: &str = "transaction_orpheline_sur_l_ecrivain";
 
 /// `P10.27-z` — DÉCISION DE L'EXPLOITANT (2026-09-29) : UN TICK QUI TROUVE UNE TRANSACTION ORPHELINE SUR L'ÉCRIVAIN SE DÉCLARE
@@ -80,19 +82,27 @@ pub(crate) const CAUSE_TRANSACTION_ORPHELINE: &str = "transaction_orpheline_sur_
 /// annuler un état qu'aucun geste ne réclame plus n'est pas son rôle), le COMPTE sous la cause nommée, et rend un
 /// bilan illisible qui nomme la famille — les règles restent dues et seront évaluées au premier tick sain.
 ///
-/// L'ÉTIQUETTE DU BILAN RESTE `source_illisible` : elle est publiée en étiquette Prometheus et bornée par l'ensemble
-/// FERMÉ `mesure_environnement::CAUSES` (contrôlé par `exposition_prom_lisible`). La source n'est pas lisible DE
-/// FAÇON COHÉRENTE — ce que l'écrivain lit et écrit vit dans une transaction qu'aucune autre connexion ne voit. La
-/// cause NOMMÉE est portée par le détail et par `scheduler.ticks_aveugles.<boucle>.derniere_cause`.
+/// `P10.31-j` — LA CAUSE PUBLIÉE EST `CAUSE_TRANSACTION_ORPHELINE`, la même clé que celle du compteur des ticks aveugles,
+/// membre de l'ensemble FERMÉ `mesure_environnement::CAUSES` (qui borne l'étiquette Prometheus, contrôlé par
+/// `exposition_prom_lisible`). Elle se publiait `source_illisible`, faute de clé dédiée : l'exploitant lisait « source
+/// illisible » pour un écrivain tenu par une transaction que personne ne termine. `source_illisible` garde ses autres
+/// emplois (liste des dus illisible, corps qui a paniqué).
 pub(crate) fn tick_aveugle_par_transaction_orpheline(boucle: &'static str, famille: &str) -> BilanDeTick {
-    crate::metrics::compter_un_tick_aveugle(boucle, CAUSE_TRANSACTION_ORPHELINE);
-    Mesure::Illisible {
-        cause: CAUSE_SOURCE_ILLISIBLE,
-        detail: format!(
+    aveu_de_transaction_orpheline(
+        boucle,
+        format!(
             "{famille} : aveugle, l'écrivain porte une transaction orpheline ({CAUSE_TRANSACTION_ORPHELINE}) — rien \
              n'est évalué ni écrit par {famille} ce tick, la transaction n'est pas annulée"
         ),
-    }
+    )
+}
+
+/// CE QUE LES TROIS CONSTRUCTEURS DU TICK AVEUGLE PAR ORPHELINE ONT EN COMMUN, écrit une fois : le compte sous la cause
+/// nommée (`metrics::compter_un_tick_aveugle`) et le bilan illisible publié sous cette même cause. Seule la phrase
+/// diffère, selon ce qui a été fait avant la sonde.
+fn aveu_de_transaction_orpheline(boucle: &'static str, detail: String) -> BilanDeTick {
+    crate::metrics::compter_un_tick_aveugle(boucle, CAUSE_TRANSACTION_ORPHELINE);
+    Mesure::Illisible { cause: CAUSE_TRANSACTION_ORPHELINE, detail }
 }
 
 /// `P10.31-j` — LE MÊME AVEU, VU EN REPRENANT LE VERROU POUR ÉCRIRE (`ecrivain_sonde_avant_les_ecritures`, phase 3 de
@@ -100,20 +110,37 @@ pub(crate) fn tick_aveugle_par_transaction_orpheline(boucle: &'static str, famil
 /// devant une famille, fausse ici : la famille a déjà compilé ou évalué (hors du verrou, ou sous un verrou rendu depuis),
 /// et une reprise précédente de ce tick (un tour de boucle, une famille d'avant) a pu écrire, validé hors de toute
 /// orpheline. Ce qui est vrai : rien n'est écrit à CETTE reprise, ce qui l'a été avant reste écrit, la transaction n'est
-/// pas annulée. Tout le reste est commun aux deux : même cause publiée (`source_illisible`, ensemble fermé), même
-/// compteur, même sous-chaîne « (cause nommée) » que lit `les_regles_ont_deja_declare_l_orpheline`, même préfixe
+/// pas annulée. Tout le reste est commun aux deux : même cause publiée (`CAUSE_TRANSACTION_ORPHELINE`, ensemble fermé),
+/// même compteur, même sous-chaîne « (cause nommée) » que lit `les_regles_ont_deja_declare_l_orpheline`, même préfixe
 /// « famille : aveugle, » (le bilan du planificateur ne fait que concaténer le détail ; seuls les témoins découpent ce
 /// préfixe).
 pub(crate) fn tick_aveugle_par_transaction_orpheline_aux_ecritures(boucle: &'static str, famille: &str) -> BilanDeTick {
-    crate::metrics::compter_un_tick_aveugle(boucle, CAUSE_TRANSACTION_ORPHELINE);
-    Mesure::Illisible {
-        cause: CAUSE_SOURCE_ILLISIBLE,
-        detail: format!(
+    aveu_de_transaction_orpheline(
+        boucle,
+        format!(
             "{famille} : aveugle, l'écrivain porte une transaction orpheline ({CAUSE_TRANSACTION_ORPHELINE}) — vue en \
              reprenant le verrou pour écrire, après la compilation ou l'évaluation : rien n'est écrit par {famille} à \
              cette reprise, ce qu'une reprise précédente de ce tick a écrit reste écrit, la transaction n'est pas annulée"
         ),
-    }
+    )
+}
+
+/// `P10.31-j` — LA REPRISE DES ÉCRITURES QUAND RIEN N'A ÉTÉ COMPILÉ NI ÉVALUÉ : la phase 3 de `run_due_rules` sans aucune
+/// règle due décodée (aucune, ou toutes indécodables et déjà comptées en abandons), et la reprise des lignes de base
+/// sans aucune évaluation (`boucles_de_fond::ecrivain_sonde_avant_les_ecritures_sans_evaluation`). La phrase de
+/// `tick_aveugle_par_transaction_orpheline_aux_ecritures` y dirait « après la compilation ou l'évaluation » d'une
+/// évaluation qui n'a pas eu lieu. Ce qui est vrai : la sonde a vu l'orpheline en reprenant le verrou, aucun élément dû
+/// n'a été compilé ni évalué, rien n'est écrit à cette reprise, la transaction n'est pas annulée. Même cause, même
+/// compteur, même préfixe « famille : aveugle, » et même sous-chaîne « (cause nommée) » que les deux autres.
+pub(crate) fn tick_aveugle_par_transaction_orpheline_aux_ecritures_sans_evaluation(boucle: &'static str, famille: &str) -> BilanDeTick {
+    aveu_de_transaction_orpheline(
+        boucle,
+        format!(
+            "{famille} : aveugle, l'écrivain porte une transaction orpheline ({CAUSE_TRANSACTION_ORPHELINE}) — vue en \
+             reprenant le verrou pour écrire, alors qu'aucun élément dû n'a été compilé ni évalué à ce tick : rien n'est \
+             écrit par {famille} à cette reprise, la transaction n'est pas annulée"
+        ),
+    )
 }
 
 /// Le bilan d'un corps de tick qui a PANIQUÉ, rendu tel quel par un corps (`server::boucles_de_fond::

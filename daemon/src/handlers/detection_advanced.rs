@@ -761,8 +761,15 @@ pub(crate) fn run_baselines(db: &Arc<Mutex<Connection>>, db_path: &str) -> crate
     // `interval_s` entier (le bucket raté serait remplacé par le suivant). L'abandon est COMPTÉ dans `abandonnees`,
     // la cause va au journal seul. Chemin nominal inchangé : mêmes lignes, même `last_run`, même `last_bucket`.
     // `P10.31-j` — le verrou de l'évaluation est RENDU ci-dessus (et la requête a lu par le pool, hors de lui) : sonde
-    // reprise avant d'écrire (une orpheline vue = tick aveugle).
-    let conn = match crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures(db, "lignes de base", SITE_ECRITURES_DES_LIGNES_DE_BASE) {
+    // reprise avant d'écrire (une orpheline vue = tick aveugle). Sans aucune évaluation ce tick (toutes les lignes de base
+    // dues ont déjà traité leur tranche, ou aucune ne se décode), l'aveu le dit, au lieu de « après la compilation ou
+    // l'évaluation ».
+    let sondee = if evals.is_empty() {
+        crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures_sans_evaluation(db, "lignes de base", SITE_ECRITURES_DES_LIGNES_DE_BASE)
+    } else {
+        crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures(db, "lignes de base", SITE_ECRITURES_DES_LIGNES_DE_BASE)
+    };
+    let conn = match sondee {
         Ok(c) => c,
         Err(aveugle) => return aveugle,
     };

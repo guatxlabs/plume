@@ -35,8 +35,8 @@
 //! Donc : série numérique ABSENTE + jauge `…_lisible` à 0 portant la cause en étiquette. C'est
 //! exactement la forme déjà retenue pour la ventilation de la base (`plume_db_ventilation_ok{cause=…}`).
 //!
-//! CARDINALITÉ, ET SON PIRE CAS. L'étiquette `cause` ne prend ses valeurs que dans `CAUSES` — cinq
-//! clés, fermées, vérifiées par un test. Chaque série `…_lisible` vaut donc AU PLUS 5 séries de
+//! CARDINALITÉ, ET SON PIRE CAS. L'étiquette `cause` ne prend ses valeurs que dans `CAUSES` — six
+//! clés, fermées, vérifiées par un test. Chaque série `…_lisible` vaut donc AU PLUS 6 séries de
 //! sortie, et une seule à la fois puisque les cas sont exclusifs (la valeur précédente disparaît du
 //! scrape suivant). Le détail libre — message d'erreur du système, chemin tenté — ne part JAMAIS en
 //! étiquette : il n'a aucune borne. Il vit dans le JSON du panneau, où il est lu par un humain.
@@ -61,9 +61,17 @@ pub(crate) const CAUSE_FORME_INCONNUE: &str = "forme_inconnue";
 
 /// L'ENSEMBLE FERMÉ DES CAUSES — c'est LUI qui borne la cardinalité de toutes les séries `…_lisible`.
 /// Une cause ajoutée sans passer par cette table est invisible du test qui compte, ce qui est
-/// exactement la raison d'écrire la table.
-pub(crate) const CAUSES: [&str; 5] =
-    [CAUSE_AUCUNE, CAUSE_SOURCE_ABSENTE, CAUSE_SOURCE_REFUSEE, CAUSE_SOURCE_ILLISIBLE, CAUSE_FORME_INCONNUE];
+/// exactement la raison d'écrire la table. `P10.31-j` — la sixième, `bilan_de_tick::CAUSE_TRANSACTION_ORPHELINE`, est
+/// celle d'un tick de fond rendu aveugle par une transaction orpheline sur l'écrivain (écrite à côté de ses
+/// constructeurs, qui sont seuls à la publier).
+pub(crate) const CAUSES: [&str; 6] = [
+    CAUSE_AUCUNE,
+    CAUSE_SOURCE_ABSENTE,
+    CAUSE_SOURCE_REFUSEE,
+    CAUSE_SOURCE_ILLISIBLE,
+    CAUSE_FORME_INCONNUE,
+    crate::bilan_de_tick::CAUSE_TRANSACTION_ORPHELINE,
+];
 
 /// CE QU'UNE LECTURE D'ENVIRONNEMENT PEUT VALOIR. Deux cas, exclusifs, et AUCUNE valeur par défaut :
 /// il n'existe pas de constructeur qui rende un zéro faute de savoir. C'est la propriété que le type

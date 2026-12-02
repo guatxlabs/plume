@@ -214,8 +214,20 @@ pub(crate) fn sans_adresse_source_de(source: &str) -> Option<u64> {
 /// Cardinalité fermée : les noms sont des littéraux du code. Depuis le démarrage, jamais persisté.
 pub(crate) static TICKS_AVEUGLES_TOTAL: AtomicU64 = AtomicU64::new(0);
 pub(crate) static TICKS_AVEUGLES: std::sync::Mutex<std::collections::BTreeMap<String, (u64, String)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// `P10.31-j` — LES TICKS AVEUGLES PAR TRANSACTION ORPHELINE SUR L'ÉCRIVAIN, SÉPARÉS DES AUTRES. `TICKS_AVEUGLES_TOTAL`
+/// mêle toutes les causes (liste de travail non lue, marqueurs refusés, orpheline) ; ce compte-ci ne tient que les tours
+/// comptés sous `bilan_de_tick::CAUSE_TRANSACTION_ORPHELINE`, et il est servi sous `/metrics` avec cette cause en
+/// étiquette (`plume_scheduler_ticks_aveugles_par_cause_total`). Ensemble FERMÉ d'une valeur : les autres causes de
+/// `compter_un_tick_aveugle` sont du texte libre (message du moteur) et ne partent jamais en étiquette ; leur compte est
+/// la différence avec le total. Compte du PROCESSUS, ni par tenant ni par environnement : en mode multi-tenant, une
+/// étiquette de tenant servirait les identifiants de TOUS les tenants à quiconque lit `/metrics` ou `/api/system/metrics`
+/// (lecteur d'un seul tenant), alors que leur liste est réservée au super-administrateur.
+pub(crate) static TICKS_AVEUGLES_PAR_TRANSACTION_ORPHELINE_TOTAL: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn compter_un_tick_aveugle(balayage: &'static str, cause: &str) {
     TICKS_AVEUGLES_TOTAL.fetch_add(1, Ordering::Relaxed);
+    if cause == crate::bilan_de_tick::CAUSE_TRANSACTION_ORPHELINE {
+        TICKS_AVEUGLES_PAR_TRANSACTION_ORPHELINE_TOTAL.fetch_add(1, Ordering::Relaxed);
+    }
     ticks_aveugles_de_ce_fil::noter(balayage, cause);
     eprintln!("{}", phrase_d_un_tick_aveugle(balayage, cause));
     if let Ok(mut m) = TICKS_AVEUGLES.lock() {
@@ -1352,6 +1364,13 @@ pub(crate) fn gather_json(conn: &Connection, spool: &str, db_path: &str, schema_
             .map(|m| m.iter().map(|(k, (n, c))| (k.clone(), json!({ "n": n, "derniere_cause": c }))).collect::<serde_json::Map<String, Value>>())
             .unwrap_or_default()),
     );
+    // `P10.31-j` — les ticks aveugles par transaction orpheline, par leur cause (ensemble fermé d'une clé).
+    let mut par_cause = serde_json::Map::new();
+    par_cause.insert(
+        crate::bilan_de_tick::CAUSE_TRANSACTION_ORPHELINE.into(),
+        json!(TICKS_AVEUGLES_PAR_TRANSACTION_ORPHELINE_TOTAL.load(Ordering::Relaxed)),
+    );
+    scheduler.insert("ticks_aveugles_par_cause".into(), Value::Object(par_cause));
     // `P10.33-h` — les envois d'alerte qu'un canal n'a pas pris (par genre, dernière cause) et les alertes remises nulle part.
     scheduler.insert("envois_d_alerte_refuses_total".into(), json!(ENVOIS_D_ALERTE_REFUSES_TOTAL.load(Ordering::Relaxed)));
     scheduler.insert(
@@ -1475,8 +1494,8 @@ pub(crate) fn gather_prom(conn: &Connection, spool: &str, db_path: &str, schema_
     // trouve). DÉRIVÉ du verdict écrit par `gather_json`, jamais recalculé : la jauge et le champ JSON
     // ne peuvent pas diverger. Les deux ensemble, parce qu'une série absente ne distingue pas « la
     // lecture a échoué » d'un scrape manqué, et qu'un indicateur seul laisserait le zéro en place.
-    // CARDINALITÉ : l'étiquette `cause` ne prend ses valeurs que dans `CAUSES` (5 clés fermées), et une
-    // seule à la fois puisque les cas sont exclusifs -> au plus 5 séries de sortie par jauge, 1 en régime.
+    // CARDINALITÉ : l'étiquette `cause` ne prend ses valeurs que dans `CAUSES` (6 clés fermées), et une
+    // seule à la fois puisque les cas sont exclusifs -> au plus 6 séries de sortie par jauge, 1 en régime.
     let lisible = |o: &mut String, nom: &str, quoi: &str, ptr_verdict: &str, ptr_cause: &str| {
         let mot = j.pointer(ptr_verdict).and_then(|v| v.as_str()).unwrap_or(mesure_environnement::VERDICT_ILLISIBLE);
         let cause = j.pointer(ptr_cause).and_then(|v| v.as_str()).unwrap_or(mesure_environnement::CAUSE_SOURCE_ILLISIBLE);
@@ -1537,6 +1556,20 @@ pub(crate) fn gather_prom(conn: &Connection, spool: &str, db_path: &str, schema_
     g(&mut o, "plume_scheduler_rule_ticks_total", "counter", "Ticks du scheduler de règles", "/scheduler/rule_ticks_total");
     g(&mut o, "plume_scheduler_rollup_ticks_total", "counter", "Ticks de la boucle de rollup", "/scheduler/rollup_ticks_total");
     g(&mut o, "plume_scheduler_ticks_aveugles_total", "counter", "Tours de balayage de fond suspendus ou interrompus : liste de travail non lue (rien fait ce tour-ci), marqueur d'escalade refusé après la notification (le tour s'arrête là), ou marqueur d'alerte refusé avant tout envoi (rien n'est envoyé pour elle, les suivantes sont traitées) (P10.7-f, P10.33-h ; ventilation par balayage avec la dernière cause dans /api/metrics scheduler.ticks_aveugles)", "/scheduler/ticks_aveugles_total");
+    // `P10.31-j` — LA MÊME FAMILLE, SÉPARÉE PAR CAUSE. La série d'avant reste servie sous son nom, sans étiquette ; celle-ci
+    // ne compte que les tours dont la cause est dans l'ensemble fermé (une clé : la transaction orpheline sur l'écrivain),
+    // dérivée du JSON comme le reste.
+    let cause_orpheline = crate::bilan_de_tick::CAUSE_TRANSACTION_ORPHELINE;
+    if let Some(n) = j.pointer(&format!("/scheduler/ticks_aveugles_par_cause/{cause_orpheline}")) {
+        o.push_str(&format!(
+            "# HELP plume_scheduler_ticks_aveugles_par_cause_total Tours de balayage de fond rendus aveugles, par cause, pour \
+             les causes d'un ensemble fermé : transaction orpheline sur l'écrivain (rien n'est écrit par la famille, la \
+             transaction n'est pas annulée) ; les autres causes sont la différence avec plume_scheduler_ticks_aveugles_total \
+             (P10.31-j ; compte du processus, ni par tenant ni par environnement)\n\
+             # TYPE plume_scheduler_ticks_aveugles_par_cause_total counter\n\
+             plume_scheduler_ticks_aveugles_par_cause_total{{cause=\"{cause_orpheline}\"}} {n}\n"
+        ));
+    }
     g(&mut o, "plume_scheduler_envois_d_alerte_refuses_total", "counter", "Envois d'alerte qu'un canal de notification n'a pas pris, sans renvoi (P10.33-h ; ventilation par genre de canal avec la dernière cause dans /api/metrics scheduler.envois_d_alerte_refuses)", "/scheduler/envois_d_alerte_refuses_total");
     g(&mut o, "plume_scheduler_alertes_sans_aucun_envoi_pris_total", "counter", "Alertes dont aucun des canaux visés n'a pris l'envoi, comptées une fois par alerte, sans renvoi (P10.33-h)", "/scheduler/alertes_sans_aucun_envoi_pris_total");
     g(&mut o, "plume_scheduler_alertes_hors_de_tout_canal_total", "counter", "Alertes non silencées qu'aucun canal ne visait (aucun canal activé, aucun routé, ou tous au-dessus de leur sévérité), comptées une fois par alerte (P10.33-h ; ventilation par raison dans /api/metrics scheduler.alertes_hors_de_tout_canal)", "/scheduler/alertes_hors_de_tout_canal_total");

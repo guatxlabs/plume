@@ -238,13 +238,19 @@ mod mesure_environnement_tests {
     }
 
     /// LA CARDINALITÉ EST BORNÉE, ET SON PIRE CAS EST ÉCRIT. L'étiquette `cause` ne prend ses valeurs
-    /// que dans `CAUSES` : cinq clés, fermées. Chaque jauge `…_lisible` vaut donc AU PLUS 5 séries de
+    /// que dans `CAUSES` : six clés, fermées. Chaque jauge `…_lisible` vaut donc AU PLUS 6 séries de
     /// sortie sur toute la vie d'un déploiement, et UNE SEULE par scrape puisque les cas sont
     /// exclusifs. Aucune cause ne porte de chemin ni de message système — ceux-là n'ont pas de borne
     /// et vivent dans le détail JSON, jamais dans une étiquette.
+    /// `P10.31-j` — ATTENDU CHANGÉ : cinq clés avant, la sixième est la cause d'un tick aveugle par transaction orpheline
+    /// sur l'écrivain ; l'ensemble est désormais épinglé par ses NOMS (un compte se laisse compenser).
     #[test]
     fn la_cardinalite_des_causes_est_bornee_et_aucune_cause_ne_porte_de_texte_libre() {
-        assert_eq!(CAUSES.len(), 5, "l'ensemble des causes est FERMÉ");
+        assert_eq!(
+            CAUSES,
+            ["aucune", "source_absente", "source_refusee", "source_illisible", "forme_inconnue", "transaction_orpheline_sur_l_ecrivain"],
+            "l'ensemble des causes est FERMÉ"
+        );
         let uniques: std::collections::BTreeSet<&str> = CAUSES.iter().copied().collect();
         assert_eq!(uniques.len(), CAUSES.len(), "aucune clé en double");
         for c in CAUSES {

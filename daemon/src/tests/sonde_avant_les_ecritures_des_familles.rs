@@ -42,8 +42,9 @@
 // est jugé « +1 » exactement, ce que permet le fait que la famille ou le tick joué tourne sur le fil du témoin (le
 // crochet `AVANT_LES_ECRITURES_DE_LA_FAMILLE`, local au fil, est appelé dans le même appel que la sonde qui compte).
 // Le compte de processus (`TICKS_AVEUGLES`) reste lu « monte » pour la cause publiée, faute d'isolement entre témoins.
-// CE QUE CES TÉMOINS NE TIENNENT PAS : la cause servie reste `CAUSE_SOURCE_ILLISIBLE` ; aucune cause dédiée à
-// l'orpheline n'est traduite par la console.
+// `P10.31-j` (vague CS) — ATTENDU CHANGÉ : la cause servie est la cause dédiée `CAUSE_TRANSACTION_ORPHELINE` (elle
+// était `source_illisible`) ; phrases, compteurs, préfixe et sous-chaîne inchangés. La traduction console est
+// jugée par les témoins 189 et 190 du harnais.
 // =====================================================================================
 mod sonde_avant_les_ecritures_des_familles {
     use super::*;
@@ -55,7 +56,7 @@ mod sonde_avant_les_ecritures_des_familles {
     use crate::handlers::detection_advanced::{SITE_ECRITURES_DES_CORRELATIONS, SITE_ECRITURES_DES_LIGNES_DE_BASE};
     use crate::handlers::playbooks::{SITE_MARQUEUR_APRES_COMPILATION_REFUSEE, SITE_MARQUEUR_ET_RIPOSTES};
     use crate::handlers::rba::SITE_CONTRIBUTIONS_ET_ETAT_DU_RISQUE;
-    use crate::mesure_environnement::{Mesure, CAUSE_SOURCE_ILLISIBLE};
+    use crate::mesure_environnement::Mesure;
     use crate::server::boucles_de_fond::crochets_de_la_sonde_par_famille::{
         sans_crochet_d_ecritures, AVANT_LES_ECRITURES_DE_LA_FAMILLE, FAMILLES_ADMISES_PAR_LA_SONDE,
     };
@@ -297,7 +298,7 @@ mod sonde_avant_les_ecritures_des_familles {
     fn saef_juger_la_famille_aveugle(famille: &'static str, site: &'static str, issue: &SaefIssue) {
         assert_eq!(
             issue.bilan,
-            Mesure::Illisible { cause: CAUSE_SOURCE_ILLISIBLE, detail: saef_detail(famille) },
+            Mesure::Illisible { cause: CAUSE_TRANSACTION_ORPHELINE, detail: saef_detail(famille) },
             "« {famille} / {site} » : la famille se déclare aveugle, nommée"
         );
         saef_juger_l_orpheline(famille, site, issue);
@@ -670,7 +671,7 @@ mod sonde_avant_les_ecritures_des_familles {
         let issue = saef_jouer(&db, (famille, site), || crate::server::boucles_de_fond::tick_de_detection_d_un_tenant(&db, &p).bilan_de_tick());
         match &issue.bilan {
             Mesure::Illisible { cause, detail } => {
-                assert_eq!(*cause, CAUSE_SOURCE_ILLISIBLE);
+                assert_eq!(*cause, CAUSE_TRANSACTION_ORPHELINE);
                 let tete = format!("1 famille(s) aveugle(s) ce tick — {} ; abandons comptés par ailleurs : ", saef_detail(famille));
                 let reste = detail.strip_prefix(tete.as_str()).unwrap_or_else(|| panic!("« {famille} » par le tick : bilan inattendu : {detail}"));
                 assert!(!reste.is_empty() && reste.bytes().all(|o| o.is_ascii_digit()), "« {famille} » par le tick : bilan inattendu : {detail}");
@@ -792,7 +793,7 @@ mod sonde_avant_les_ecritures_des_familles {
         if !autocommit {
             db2.lock().execute_batch("ROLLBACK").expect("fixture : fermeture de l'orpheline");
         }
-        assert_eq!(bilan, Mesure::Illisible { cause: CAUSE_SOURCE_ILLISIBLE, detail: saef_detail_avant("règles") }, "les règles se déclarent aveugles");
+        assert_eq!(bilan, Mesure::Illisible { cause: CAUSE_TRANSACTION_ORPHELINE, detail: saef_detail_avant("règles") }, "les règles se déclarent aveugles");
         assert_eq!(atteinte, 0, "la sonde de phase 1 arrête AVANT l'évaluation : le crochet des écritures n'est pas atteint");
         assert_eq!(changements, injection, "rien n'est écrit après l'orpheline");
         assert_eq!((autocommit, marque, vues), (false, 1, 1), "l'orpheline est intacte et vue une fois");

@@ -35,7 +35,22 @@ const CAUSE_LBL = {
   source_refusee: 'accès refusé',
   source_illisible: 'source illisible',
   forme_inconnue: 'forme non reconnue',
+  // `P10.31-j` — un tick de fond rendu aveugle par une transaction orpheline sur l'écrivain (cause dédiée du démon,
+  // `bilan_de_tick::CAUSE_TRANSACTION_ORPHELINE`) ; bilingue par construction, comme `COMPOSANT_LBL`.
+  transaction_orpheline_sur_l_ecrivain: LANG === 'en' ? 'orphan transaction on the writer' : 'transaction orpheline sur l\u2019écrivain',
 };
+// `P10.31-j` — LA CAUSE SERVIE, EN MOTS. Une clé de la table est traduite ; une cause que cette console ne connaît pas est
+// montrée TELLE QU'ELLE EST SERVIE (posée en texte par l'appelant, donc échappée). La table n'est lue que par ses PROPRES
+// clés : `CAUSE_LBL['toString']` rendait le texte d'une fonction native, `CAUSE_LBL['__proto__']` « [object Object] ».
+// Une cause absente (`undefined`, `null`, `false`), vide ou faite de blancs se dit « cause non dite », jamais un blanc ni
+// « null » ; une valeur d'une autre forme (un nombre) est montrée sous sa forme JSON.
+function libelleDeCause(brute) {
+  if (typeof brute === 'string') {
+    if (Object.prototype.hasOwnProperty.call(CAUSE_LBL, brute)) return CAUSE_LBL[brute];
+    return brute.trim() ? brute : 'cause non dite';
+  }
+  return brute == null || brute === false ? 'cause non dite' : JSON.stringify(brute);
+}
 const VERDICT_LU = 'lu';
 const VERDICT_ILLISIBLE = 'illisible';
 
@@ -91,7 +106,7 @@ function lireMesure(obj, cle) {
   const verdict = obj[cle + '_verdict'] ?? obj.verdict ?? null;
   const valeur = obj[cle];
   const brute = obj[cle + '_cause'] ?? obj.cause;
-  const cause = CAUSE_LBL[brute] ?? (brute || 'cause non dite');
+  const cause = libelleDeCause(brute);
   const detail = obj[cle + '_detail'] ?? obj.detail ?? '';
   if (verdict === VERDICT_LU) return { verdict, valeur, cause, detail };
   if (verdict !== null) return { verdict, valeur: undefined, cause: cause || 'cause non dite', detail };

@@ -446,10 +446,38 @@ pub(crate) fn ecrivain_sonde_avant_les_ecritures<'a>(
     famille: &'static str,
     site: &'static str,
 ) -> Result<parking_lot::MutexGuard<'a, Connection>, crate::bilan_de_tick::BilanDeTick> {
+    sonder_l_ecrivain_avant_les_ecritures(handle, famille, site, crate::bilan_de_tick::tick_aveugle_par_transaction_orpheline_aux_ecritures)
+}
+
+/// `P10.31-j` — LA MÊME SONDE, QUAND LA FAMILLE N'A RIEN COMPILÉ NI ÉVALUÉ CE TICK (les lignes de base dues ont toutes déjà
+/// traité leur tranche, ou aucune ne se décode) : la phrase de la reprise dirait « après la compilation ou l'évaluation »
+/// d'une évaluation qui n'a pas eu lieu. L'aveu est celui de la phase 3 de `run_due_rules` sans règle évaluée
+/// (`tick_aveugle_par_transaction_orpheline_aux_ecritures_sans_evaluation`) ; tout le reste (crochet, verrou, compte,
+/// retour) est celui de `ecrivain_sonde_avant_les_ecritures`.
+pub(crate) fn ecrivain_sonde_avant_les_ecritures_sans_evaluation<'a>(
+    handle: &'a Arc<Mutex<Connection>>,
+    famille: &'static str,
+    site: &'static str,
+) -> Result<parking_lot::MutexGuard<'a, Connection>, crate::bilan_de_tick::BilanDeTick> {
+    sonder_l_ecrivain_avant_les_ecritures(
+        handle,
+        famille,
+        site,
+        crate::bilan_de_tick::tick_aveugle_par_transaction_orpheline_aux_ecritures_sans_evaluation,
+    )
+}
+
+/// Le corps commun des deux sondes de reprise : seul l'aveu (la phrase) diffère.
+fn sonder_l_ecrivain_avant_les_ecritures<'a>(
+    handle: &'a Arc<Mutex<Connection>>,
+    famille: &'static str,
+    site: &'static str,
+    aveu: fn(&'static str, &str) -> crate::bilan_de_tick::BilanDeTick,
+) -> Result<parking_lot::MutexGuard<'a, Connection>, crate::bilan_de_tick::BilanDeTick> {
     crochets_de_la_sonde_par_famille::avant_les_ecritures(handle, famille, site);
     let conn = handle.lock();
     if crate::handlers::transaction_validee::signaler_une_transaction_ouverte_hors_de_tout_geste(&conn, "tick de détection (écritures)") {
-        return Err(crate::bilan_de_tick::tick_aveugle_par_transaction_orpheline_aux_ecritures(crate::bilan_de_tick::BOUCLE_REGLES, famille));
+        return Err(aveu(crate::bilan_de_tick::BOUCLE_REGLES, famille));
     }
     Ok(conn)
 }

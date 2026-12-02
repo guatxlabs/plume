@@ -9,7 +9,7 @@
 // CE QUE CES TÉMOINS TIENNENT, chacun par égalité de la ligne ENTIÈRE (littéral recopié ici, pas reconstruit depuis le
 // démon) :
 //   * le premier constructeur rend sa phrase d'origine à l'octet ; le second rend la phrase de la reprise, sous la même
-//     cause publiée (`source_illisible`) et en gardant la sous-chaîne « (cause nommée) » que lit
+//     cause publiée (`transaction_orpheline_sur_l_ecrivain` depuis `P10.31-j` vague CS) et en gardant la sous-chaîne « (cause nommée) » que lit
 //     `les_regles_ont_deja_declare_l_orpheline` ;
 //   * la phase 3 de `run_due_rules`, jouée seule puis par le tick (le tick s'arrête derrière elle sans re-sonder : un
 //     seul compte) ;
@@ -27,14 +27,17 @@
 // AN4_SANS_SOUS_CHAINE (la sous-chaîne « (cause) » perdue : le tick re-sonde, double compte), AN4_COMPTE_DOUBLE et
 // AN4_FIL_MUET (le compte par fil faussé).
 //
-// CE QU'ILS NE TIENNENT PAS : la cause servie reste `CAUSE_SOURCE_ILLISIBLE` (ensemble fermé de cinq) ; aucune cause
-// dédiée à l'orpheline n'est traduite par la console (`web/system.js`). Le compte de PROCESSUS (`TICKS_AVEUGLES`) reste
-// lu « monte » : les témoins parallèles de `cargo test` le font bouger ensemble.
+// `P10.31-j` (vague CS) — ATTENDU CHANGÉ : la cause servie est `CAUSE_TRANSACTION_ORPHELINE` (elle était
+// `source_illisible`, ensemble fermé de cinq, six désormais) ; les phrases sont inchangées à l'octet. La
+// traduction console est jugée par les témoins 189 et 190 du harnais.
+// CE QU'ILS NE TIENNENT PAS : le compte de PROCESSUS (`TICKS_AVEUGLES`) reste lu « monte » ici : les témoins parallèles
+// de `cargo test` le font bouger ensemble (jugé exactement, en sous-processus, par
+// `cause_dediee_du_tick_aveugle_par_orpheline.rs`).
 // =====================================================================================
 mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
     use super::*;
     use crate::bilan_de_tick::{BOUCLE_REGLES, CAUSE_TRANSACTION_ORPHELINE};
-    use crate::mesure_environnement::{Mesure, CAUSE_SOURCE_ILLISIBLE};
+    use crate::mesure_environnement::Mesure;
     use crate::server::boucles_de_fond::crochets_de_la_sonde_par_famille::{sans_crochet_de_famille, AVANT_LA_FAMILLE_DU_TICK};
 
     /// La phrase d'origine, recopiée : vraie AVANT toute évaluation.
@@ -134,7 +137,7 @@ mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
     fn pbar_juger_le_bilan_du_tick(bilan: &crate::bilan_de_tick::BilanDeTick, detail_attendu: &str) {
         match bilan {
             Mesure::Illisible { cause, detail } => {
-                assert_eq!(*cause, CAUSE_SOURCE_ILLISIBLE);
+                assert_eq!(*cause, CAUSE_TRANSACTION_ORPHELINE);
                 let tete = format!("1 famille(s) aveugle(s) ce tick — {detail_attendu} ; abandons comptés par ailleurs : ");
                 let reste = detail.strip_prefix(tete.as_str()).unwrap_or_else(|| panic!("bilan du tick inattendu : {detail}"));
                 assert!(!reste.is_empty() && reste.bytes().all(|o| o.is_ascii_digit()), "bilan du tick inattendu : {detail}");
@@ -145,7 +148,7 @@ mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
 
     // ---------------------------------------------------------------- les deux constructeurs
 
-    /// CE QU'IL TIENT : le premier constructeur rend la phrase d'origine à l'octet, sous `source_illisible`, et compte UN
+    /// CE QU'IL TIENT : le premier constructeur rend la phrase d'origine à l'octet, sous la cause dédiée, et compte UN
     /// tick aveugle sur ce fil sous la cause de l'orpheline.
     /// LA MUTATION QUI LE FAIT ROUGIR : AN4_PREMIER_CHANGE (et AN4_FIL_MUET, AN4_COMPTE_DOUBLE).
     #[test]
@@ -155,7 +158,7 @@ mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
         assert_eq!(
             b,
             Mesure::Illisible {
-                cause: CAUSE_SOURCE_ILLISIBLE,
+                cause: CAUSE_TRANSACTION_ORPHELINE,
                 detail: "famille-pbar : aveugle, l'écrivain porte une transaction orpheline (transaction_orpheline_sur_l_ecrivain) — \
                          rien n'est évalué ni écrit par famille-pbar ce tick, la transaction n'est pas annulée"
                     .to_string(),
@@ -164,7 +167,7 @@ mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
         assert_eq!(pbar_fil(), avant + 1, "un tick aveugle compté sur ce fil");
     }
 
-    /// CE QU'IL TIENT : le second constructeur rend la phrase de la reprise à l'octet, sous `source_illisible`, compte UN
+    /// CE QU'IL TIENT : le second constructeur rend la phrase de la reprise à l'octet, sous la cause dédiée, compte UN
     /// tick aveugle sur ce fil, garde le préfixe « famille : aveugle, » et la sous-chaîne que lit
     /// `les_regles_ont_deja_declare_l_orpheline` (qui le reconnaît une fois absorbé).
     /// LES MUTATIONS QUI LE FONT ROUGIR : AN4_SANS_COMPTE, AN4_SANS_SOUS_CHAINE, AN4_COMPTE_DOUBLE, AN4_FIL_MUET.
@@ -176,7 +179,7 @@ mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
         assert_eq!(
             b,
             Mesure::Illisible {
-                cause: CAUSE_SOURCE_ILLISIBLE,
+                cause: CAUSE_TRANSACTION_ORPHELINE,
                 detail: "famille-pbar : aveugle, l'écrivain porte une transaction orpheline (transaction_orpheline_sur_l_ecrivain) — \
                          vue en reprenant le verrou pour écrire, après la compilation ou l'évaluation : rien n'est écrit par \
                          famille-pbar à cette reprise, ce qu'une reprise précédente de ce tick a écrit reste écrit, la \
@@ -184,7 +187,7 @@ mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
                     .to_string(),
             }
         );
-        assert_eq!(b, Mesure::Illisible { cause: CAUSE_SOURCE_ILLISIBLE, detail: pbar_reprise("famille-pbar") }, "instrument : `pbar_reprise`");
+        assert_eq!(b, Mesure::Illisible { cause: CAUSE_TRANSACTION_ORPHELINE, detail: pbar_reprise("famille-pbar") }, "instrument : `pbar_reprise`");
         let mut planificateur = crate::bilan_de_tick::BilanDuPlanificateur::default();
         planificateur.absorber(b);
         assert!(
@@ -210,7 +213,7 @@ mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
         let fil = pbar_fil();
         let (changements, autocommit, marque, vues) = pbar_relever_puis_fermer(&db);
         let injection = PBAR_INJECTION.with(|i| i.get()).expect("instrument : le crochet des écritures des règles n'a pas ouvert l'orpheline");
-        assert_eq!(bilan, Mesure::Illisible { cause: CAUSE_SOURCE_ILLISIBLE, detail: pbar_reprise("règles") }, "phase 3 : la phrase de la reprise");
+        assert_eq!(bilan, Mesure::Illisible { cause: CAUSE_TRANSACTION_ORPHELINE, detail: pbar_reprise("règles") }, "phase 3 : la phrase de la reprise");
         assert_eq!(fil, avant + 1, "un tick aveugle compté sur ce fil");
         assert_eq!(changements, injection, "rien n'est écrit après l'orpheline");
         assert_eq!((autocommit, marque, vues), (false, 1, 1), "l'orpheline est intacte et vue une fois");
@@ -288,7 +291,7 @@ mod phrase_du_bilan_aveugle_a_la_reprise_des_ecritures {
         let bilan = crate::handlers::detection::run_due_rules(&db, &p);
         let fil = pbar_fil();
         let (_, autocommit, marque, vues) = pbar_relever_puis_fermer(&db);
-        assert_eq!(bilan, Mesure::Illisible { cause: CAUSE_SOURCE_ILLISIBLE, detail: pbar_avant("règles") });
+        assert_eq!(bilan, Mesure::Illisible { cause: CAUSE_TRANSACTION_ORPHELINE, detail: pbar_avant("règles") });
         assert_eq!(fil, avant + 1, "un tick aveugle compté sur ce fil");
         assert_eq!((autocommit, marque, vues), (false, 1, 1));
     }

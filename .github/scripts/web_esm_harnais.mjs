@@ -34592,6 +34592,102 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   if (echecs.length !== echecsAvant188t) console.log(`(188t) EN ÉCHEC — ${echecs.length - echecsAvant188t} écart(s), dits ci-dessus`);
   else console.log("(188t) OK — `P10.33-t` (console) : après l'essai d'un canal remis, l'infobulle porte la phrase de remise du démon (relue dans notifiers.rs) à l'octet sous le français et sa face anglaise sous LANG='en', lexique appliqué, sans jamais dire que le message a été lu ; un autre texte servi est rendu tel quel, une phrase absente ou d'une autre forme ne pose aucune infobulle. Ce qu'il NE tient PAS : l'exécution réelle de la route d'essai (témoins Rust de `P10.33-n`), la mise en page, un navigateur réel.");
 }
+
+// ---------------------------------------------------------------------------------------------
+// (189) (190) `P10.31-j` (console) — LA CAUSE D'UN TICK AVEUGLE PAR TRANSACTION ORPHELINE EST DITE DANS LES DEUX LANGUES,
+// ET UNE CAUSE QUE LA CONSOLE NE CONNAÎT PAS EST MONTRÉE TELLE QU'ELLE EST SERVIE.
+//
+// MESURÉ AVANT CE LOT (c2a2f832), rendu réel de `rendreSysteme` sous le français puis sous LANG='en' : (189) la cause
+// neuve du démon, `transaction_orpheline_sur_l_ecrivain` (relue ici dans `daemon/src/bilan_de_tick.rs`), n'avait pas
+// d'entrée dans `CAUSE_LBL` : le bilan de la boucle disait la clé brute (« TICK AVEUGLE — transaction_orpheline_sur_l_ecrivain »)
+// dans les deux langues. (190) une cause inconnue était rendue telle quelle — SAUF une clé qui nomme une propriété
+// héritée d'un objet JavaScript (`toString`, `constructor`, `__proto__`) : la table la « trouvait », et la console
+// affichait le texte d'une fonction native ou « [object Object] » ; une cause faite de blancs était rendue comme un blanc.
+// JUGÉ, chaque face À L'OCTET : la ligne de bilan de la boucle, la pastille du composant, et `lireMesure`.
+// MUTANTS (posés dans web/system.js, vus rouges, remis) : entrée de la cause retirée de `CAUSE_LBL` ; face anglaise
+// rendue française ; recherche revenue à `CAUSE_LBL[brute]` (propriétés héritées) ; blancs rendus tels quels ; cause
+// `null` rendue « null » (`brute === undefined`) ; cause `false` rendue « false ».
+// CE QU'ILS NE TIENNENT PAS : les faces anglaises des quatre causes d'avant (« source illisible »… restent françaises sous
+// LANG='en', comme avant ce lot), le libellé français « abandons du dernier tick » de la pastille sous l'anglais,
+// « cause non dite » sous l'anglais, la mise en page, un navigateur réel.
+// ---------------------------------------------------------------------------------------------
+{
+  const echecsAvant189 = echecs.length;
+  const instrument189 = (vrai, quoi) => exiger(vrai, `(189-instrument) ${quoi} : ce témoin REFUSE DE CONCLURE`);
+  const srcBilan189 = (() => { try { return readFileSync(path.join(RACINE, "daemon", "src", "bilan_de_tick.rs"), "utf8"); } catch (e) { return ""; } })();
+  const CAUSE189 = (srcBilan189.match(/pub\(crate\) const CAUSE_TRANSACTION_ORPHELINE: &str = "([a-z_]+)";/) || [])[1] || "";
+  instrument189(CAUSE189 !== "", "la cause `CAUSE_TRANSACTION_ORPHELINE` n'est plus lisible dans daemon/src/bilan_de_tick.rs");
+  const srcMesure189 = (() => { try { return readFileSync(path.join(RACINE, "daemon", "src", "mesure_environnement.rs"), "utf8"); } catch (e) { return ""; } })();
+  instrument189(/crate::bilan_de_tick::CAUSE_TRANSACTION_ORPHELINE,\s*\]/.test(srcMesure189), "la cause n'est pas (ou plus) dans l'ensemble fermé `CAUSES` du démon : la console n'a rien à traduire");
+  const langueOrigine189 = localStorage.getItem("soc_lang");
+  localStorage.setItem("soc_lang", "en");
+  const sysEn189 = await import(adresseSousLaLangue("system.js"));
+  if (langueOrigine189 === null) localStorage.removeItem("soc_lang"); else localStorage.setItem("soc_lang", langueOrigine189);
+  const S189 = { fr: await import(pathToFileURL(path.join(WEB, "system.js")).href), en: sysEn189 };
+  const VERDICT189 = { fr: "TICK AVEUGLE — ", en: "BLIND TICK — " };
+  const FACE189 = { fr: "transaction orpheline sur l’écrivain", en: "orphan transaction on the writer" };
+  // Rend le panneau avec `cause` servie sous le bilan de la boucle « regles » et sous la pastille du composant ; rend
+  // (texte de la ligne de bilan, éléments sous sa valeur, texte de la pastille).
+  const rendre189 = (S, cause) => {
+    const m = { ...mA, scheduler: poser({ rule_ticks_total: 1, rule_last_tick: 990 }, "regles_abandons", illisible(cause, "règles : aveugle (fabriqué 189)")) };
+    const h = { posture: "red", components: [poser({ component: "detection", state: "red", detail: "scheduler actif" }, "abandons_dernier_tick", illisible(cause, "fabriqué 189"))] };
+    const wrap = new Element("div");
+    S.rendreSysteme(wrap, m, h);
+    const bilans = wrap.children.find((c) => c.classList.contains("sys-bilans"));
+    const ligne = bilans && bilans.children.find((r) => r.classList.contains("kv") && r.children[0] && r.children[0].textContent === "regles");
+    const val = ligne && ligne.children[1];
+    const comps = wrap.children.find((c) => c.classList.contains("sys-comps"));
+    const pastilles = [];
+    const cueillir = (el) => { if (el && el.classList && el.classList.contains("sys-comp-v")) pastilles.push(el.textContent); ((el && el.children) || []).forEach(cueillir); };
+    cueillir(comps);
+    return { bilan: val ? val.textContent : "(ligne de bilan « regles » absente)", enfants: val ? val.children.length : -1, pastille: pastilles.find((p) => p.startsWith("abandons du dernier tick")) || "(pastille absente)" };
+  };
+  instrument189(rendre189(S189.en, "source_illisible").bilan === "BLIND TICK — source illisible" && rendre189(S189.fr, "source_illisible").bilan === "TICK AVEUGLE — source illisible",
+    "les deux instances de system.js ne portent pas deux langues (ou la ligne de bilan a changé de forme)");
+  // (189) la cause neuve, dans les deux langues.
+  const ecarts189 = [];
+  for (const langue of ["fr", "en"]) {
+    const r = rendre189(S189[langue], CAUSE189);
+    if (r.bilan !== VERDICT189[langue] + FACE189[langue]) ecarts189.push(`${langue}/bilan : « ${r.bilan} »`);
+    if (r.pastille !== `abandons du dernier tick : NON LISIBLE (${FACE189[langue]})`) ecarts189.push(`${langue}/pastille : « ${r.pastille} »`);
+    const lu = S189[langue].lireMesure({ x_verdict: "illisible", x_cause: CAUSE189 }, "x").cause;
+    if (lu !== FACE189[langue]) ecarts189.push(`${langue}/lireMesure : « ${lu} »`);
+  }
+  exiger(ecarts189.length === 0, `(189) \`P10.31-j\` (console) — LA CAUSE D'UN TICK AVEUGLE PAR TRANSACTION ORPHELINE N'EST PAS DITE DANS LA LANGUE DE L'ÉCRAN : ${JSON.stringify(ecarts189)}`);
+  // (190) une cause inconnue : telle qu'elle est servie, en texte, jamais un blanc ni une propriété héritée.
+  const ecarts190 = [];
+  const INCONNUES190 = [
+    ["cause_de_demain", "cause_de_demain"],
+    ["toString", "toString"],
+    ["constructor", "constructor"],
+    ["__proto__", "__proto__"],
+    ["hasOwnProperty", "hasOwnProperty"],
+    ["<b>x</b>", "<b>x</b>"],
+    ["   ", "cause non dite"],
+    [42, "42"],
+  ];
+  for (const langue of ["fr", "en"]) {
+    for (const [servie, attendue] of INCONNUES190) {
+      const r = rendre189(S189[langue], servie);
+      if (r.bilan !== VERDICT189[langue] + attendue) ecarts190.push(`${langue}/bilan de ${JSON.stringify(servie)} : « ${r.bilan} »`);
+      if (r.enfants !== 0) ecarts190.push(`${langue}/bilan de ${JSON.stringify(servie)} : ${r.enfants} élément(s) sous la valeur (texte non échappé)`);
+      if (r.pastille !== `abandons du dernier tick : NON LISIBLE (${attendue})`) ecarts190.push(`${langue}/pastille de ${JSON.stringify(servie)} : « ${r.pastille} »`);
+    }
+    // Une cause ABSENTE servie par `lireMesure` (`rendre189` ne peut pas la poser : `x_cause: null ?? sc.cause` donne
+    // `undefined`) : `null` et `false`, sous la clé de la grandeur comme sous `cause`, se disent « cause non dite »,
+    // jamais « null » ni « false ».
+    for (const obj of [{ x_verdict: "illisible", cause: null }, { x_verdict: "illisible", x_cause: null }, { x_verdict: "illisible", x_cause: false }, { x_verdict: "illisible" }]) {
+      const lu = S189[langue].lireMesure(obj, "x").cause;
+      if (lu !== "cause non dite") ecarts190.push(`${langue}/lireMesure de ${JSON.stringify(obj)} : « ${lu} »`);
+    }
+    // Témoin négatif : une cause connue garde son libellé d'avant.
+    const connue = rendre189(S189[langue], "forme_inconnue");
+    if (connue.bilan !== VERDICT189[langue] + "forme non reconnue") ecarts190.push(`${langue}/cause connue : « ${connue.bilan} »`);
+  }
+  exiger(ecarts190.length === 0, `(190) \`P10.31-j\` (console) — UNE CAUSE INCONNUE N'EST PAS MONTRÉE TELLE QU'ELLE EST SERVIE : ${JSON.stringify(ecarts190)}`);
+  if (echecs.length !== echecsAvant189) console.log(`(189) (190) EN ÉCHEC — ${echecs.length - echecsAvant189} écart(s), dits ci-dessus`);
+  else console.log("(189) (190) OK — `P10.31-j` (console) : la cause d'un tick aveugle par transaction orpheline (relue dans bilan_de_tick.rs, membre de l'ensemble fermé du démon) est dite « transaction orpheline sur l’écrivain » sous le français et « orphan transaction on the writer » sous LANG='en', sur la ligne de bilan, la pastille du composant et `lireMesure` ; une cause inconnue est montrée telle qu'elle est servie, en texte, y compris une clé qui nomme une propriété héritée d'un objet, une cause faite de blancs, ou absente (`null`, `false`, non servie) sous `lireMesure`, se dit « cause non dite », une cause connue garde son libellé. Ce qu'il NE tient PAS : les faces anglaises des causes d'avant, la mise en page, un navigateur réel.");
+}
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;
 verdictRendu = true;
 if (echecs.length) {

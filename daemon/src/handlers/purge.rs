@@ -65,7 +65,8 @@ fn scope_from_body(b: &Value) -> Result<PurgeScope, String> {
 
 /// STATUT HTTP d'un refus de purge. Un REFUS n'est pas une erreur serveur : c'est une décision. 409 CONFLICT
 /// porte « l'état LU du système s'y oppose » (hold actif, tier froid, case citant, index désynchronisé, jeton
-/// caduc, inscription et suppression qui divergent) ; 400 les entrées manquantes.
+/// caduc, périmètre changé depuis la confirmation, inscription et suppression qui divergent) ; 400 les entrées
+/// manquantes.
 ///
 /// CHOIX ÉCRIT (`P10.31-x`) — UNE LECTURE NON FAITE A UNE SEULE NATURE, 500, quelle que soit la forme de la
 /// lecture qu'elle frappe. Une même cause (l'interruption par le quota, un verrou, un catalogue illisible)
@@ -120,8 +121,8 @@ pub(crate) const PHRASE_PURGE_TRANSACTION_RESTEE_OUVERTE: &str = "REFUS — la b
      redémarrage du démon : un geste qui ouvre sa propre transaction est refusé, une écriture faite sans transaction propre \
      y est prise puis perdue à la fermeture. La cause est écrite au journal du démon, sous l'identifiant servi.";
 
-/// Phrase SERVIE quand une DÉCISION du produit (`count_mismatch`, `stale_token`, `cold_tier`, `cited_by_case`,
-/// `fts_desync`, `legal_hold` : `purge::est_une_decision`) a refusé la purge PUIS que la base a refusé
+/// Phrase SERVIE quand une DÉCISION du produit (`count_mismatch`, `stale_token`, `scope_changed`, `cold_tier`,
+/// `cited_by_case`, `fts_desync`, `legal_hold` : `purge::est_une_decision`) a refusé la purge PUIS que la base a refusé
 /// l'annulation de sa transaction (`P10.29-l`). Le corps garde le code de la décision dans `refusal` et le statut 409 ; la
 /// phrase et `annulation_refusee` disent l'annulation refusée. Le détail de la décision (comptes, jeton) et la cause du
 /// refus d'annulation sont sur la ligne `[<id>] [purge] ERREUR` écrite par `purge::annuler_la_purge`.
@@ -209,7 +210,7 @@ pub(crate) async fn purge_plan_route(
         Err(e) => return err_json(StatusCode::BAD_REQUEST, e),
     };
     crate::req_conn!(st, au, conn);
-    match purge_plan(&conn, scope) {
+    match purge_simulation(&conn, scope) {
         Ok(p) => Json(purge_plan_json(&p)).into_response(),
         Err(e) => purge_refusal_response(e, &au.tenant),
     }

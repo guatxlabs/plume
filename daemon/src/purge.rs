@@ -37,9 +37,10 @@
 //!
 //!  3. UNE EXÉCUTION SANS SIMULATION. `purge_apply` n'accepte qu'un `ConfirmedPurge` ; un `ConfirmedPurge` ne
 //!     s'obtient que par `PurgePlan::confirm` ; un `PurgePlan` ne s'obtient que par `purge_plan`, qui EST la
-//!     simulation. Il n'y a pas d'autre chemin vers la suppression, donc pas de chemin qui saute les refus
-//!     (legal-hold, tier froid, case citant l'event, FTS désynchronisée). `confirm` prend `self` PAR VALEUR :
-//!     un plan ne se confirme pas deux fois.
+//!     simulation (ou par `purge_simulation`, la même simulation rendue à l'humain, sans empreinte des
+//!     identifiants : `confirm` refuse un tel plan). Il n'y a pas d'autre chemin vers la suppression, donc pas de
+//!     chemin qui saute les refus (legal-hold, tier froid, case citant l'event, FTS désynchronisée). `confirm`
+//!     prend `self` PAR VALEUR : un plan ne se confirme pas deux fois.
 //!
 //!  4. UNE CONFIRMATION QUI NE PROUVE PAS QU'ON A VU. Le jeton est l'EMPREINTE du plan (périmètre canonique +
 //!     cardinalité + bornes d'`id`/`ts` + counts par source). Rejouer une URL ne suffit pas : l'exécution
@@ -308,10 +309,16 @@ pub(crate) enum PurgeRefusal {
     /// L'index plein-texte `event_fts` existe mais son trigger de suppression (`event_ad`) est absent : un
     /// DELETE laisserait les postings — le message resterait CHERCHABLE. Refus (purge qui mentirait).
     FtsDesync,
-    /// Le jeton fourni n'est pas l'empreinte du plan re-simulé (rejeu, périmètre modifié, contenu changé), ou
-    /// n'est plus celle de l'ensemble relu dans la transaction d'exécution, sous le verrou d'écriture, juste avant
-    /// le DELETE (`P10.32-e` : même compte, autre ensemble — lignes neuves venues compenser des lignes tenues).
+    /// Le jeton fourni n'est pas l'empreinte du plan re-simulé (rejeu, périmètre modifié, contenu changé). Rendu par
+    /// la confirmation (`PurgePlan::confirm`), hors de la transaction d'exécution.
     StaleToken { expected: String, got: String },
+    /// `P10.32-e` — L'ENSEMBLE RELU DANS LA TRANSACTION D'EXÉCUTION, sous le verrou d'écriture et juste avant le DELETE,
+    /// n'est plus celui de la confirmation, À COMPTE ÉGAL : lignes neuves venues remplacer des lignes tenues, échange
+    /// d'identifiants, ligne qui a changé de source. Le jeton n'est pas en cause (il a été confirmé) : c'est le périmètre
+    /// qui a bougé après lui. `token` est le jeton confirmé ; `ids_confirmed` et `ids_read` les empreintes des
+    /// identifiants (`empreinte_des_identifiants`) de la confirmation et de la relecture ; `rows` le compte relu, égal au
+    /// compte confirmé. Rien n'est supprimé ni inscrit (l'appelant ROLLBACK, registre compris).
+    ScopeChanged { token: String, ids_confirmed: String, ids_read: String, rows: i64 },
     /// Raison d'opération absente : une destruction de preuves se motive, et la motivation entre au registre.
     ReasonRequired,
     /// Divergence entre ce qui a été INSCRIT et ce qui a été SUPPRIMÉ -> transaction annulée en entier.
@@ -393,6 +400,15 @@ impl std::fmt::Display for PurgeRefusal {
                  re-simulé ({expected}). Soit il est rejoué, soit le contenu a changé depuis la simulation \
                  (ligne ingérée dans la fenêtre, legal-hold posé). Re-simuler et re-confirmer."
             ),
+            PurgeRefusal::ScopeChanged { token, ids_confirmed, ids_read, rows } => write!(
+                f,
+                "REFUS — PÉRIMÈTRE CHANGÉ DEPUIS LA CONFIRMATION : relu sous le verrou d'écriture, juste avant la \
+                 suppression, l'ensemble des {rows} ligne(s) que la purge détruirait n'est plus celui que le jeton \
+                 {token} a confirmé (empreinte des identifiants confirmée {ids_confirmed}, relue {ids_read} ; égales, \
+                 ce sont les mêmes lignes, mais leur ventilation par source ou leurs bornes de `ts` ont changé). Des \
+                 lignes sont entrées dans le périmètre ou en sont sorties (rétention légale posée, ingestion) entre la \
+                 confirmation et l'exécution. Rien n'est supprimé ni inscrit au registre. Re-simuler et re-confirmer."
+            ),
             PurgeRefusal::ReasonRequired => {
                 write!(f, "REFUS — une raison d'opération non vide est requise (elle entre au registre d'intégrité).")
             }
@@ -439,6 +455,7 @@ pub(crate) fn purge_refusal_code(r: &PurgeRefusal) -> &'static str {
         PurgeRefusal::CitedByCase { .. } => "cited_by_case",
         PurgeRefusal::FtsDesync => "fts_desync",
         PurgeRefusal::StaleToken { .. } => "stale_token",
+        PurgeRefusal::ScopeChanged { .. } => "scope_changed",
         PurgeRefusal::ReasonRequired => "reason_required",
         PurgeRefusal::CountMismatch { .. } => "count_mismatch",
         PurgeRefusal::PlanRowUnread { .. } => "plan_row_unread",
@@ -485,6 +502,7 @@ pub(crate) fn est_une_decision(r: &PurgeRefusal) -> bool {
         | PurgeRefusal::CitedByCase { .. }
         | PurgeRefusal::FtsDesync
         | PurgeRefusal::StaleToken { .. }
+        | PurgeRefusal::ScopeChanged { .. }
         | PurgeRefusal::CountMismatch { .. } => true,
         PurgeRefusal::TransactionLeftOpen { decision, .. } => *decision,
         PurgeRefusal::LegalHoldUndetermined
@@ -616,6 +634,10 @@ pub(crate) struct PurgePlan {
     id_sum: i64,
     ts_lo: i64,
     ts_hi: i64,
+    /// `P10.32-e` — empreinte des identifiants du périmètre simulé (`empreinte_des_identifiants`). Hors du jeton, hors
+    /// des rendus : elle passe dans `ConfirmedPurge`, que la transaction d'exécution compare. `None` pour un plan de
+    /// `purge_simulation` (rendu à l'humain, jamais confirmé : `confirm` le refuse), qui épargne ainsi un parcours.
+    empreinte_des_ids: Option<String>,
     sample: Vec<PurgeSampleRow>,
     uncovered: PurgeUncovered,
     digest: String,
@@ -786,8 +808,28 @@ fn cited_by_case(
 /// SIMULATION. **Seul producteur d'un `PurgePlan`**, donc seul chemin vers une suppression. L'ORDRE des refus
 /// est délibéré : d'abord ce qui INTERDIT (rétention légale), puis ce qu'on ne peut pas ATTEINDRE (tier
 /// froid), puis ce qu'on casserait (chaîne de preuve, index plein-texte). Aucune écriture ici : la simulation
-/// est READ-ONLY par construction (que des SELECT).
+/// est READ-ONLY par construction (que des SELECT). Le plan porte l'empreinte des identifiants (`P10.32-e`) : c'est
+/// la forme que `confirm` accepte (re-simulation de l'exécution).
 pub(crate) fn purge_plan(conn: &Connection, scope: PurgeScope) -> Result<PurgePlan, PurgeRefusal> {
+    simuler(conn, scope, AvecEmpreinteDesIds::Oui)
+}
+
+/// `P10.32-e` — LA SIMULATION RENDUE À L'HUMAIN (route `/api/purge/plan`, CLI sans `--confirm`) : mêmes refus, même
+/// mesure, même jeton, même rendu que `purge_plan`, SANS le parcours des identifiants (`empreinte_des_identifiants`),
+/// que rien ne lit sur ce chemin : l'empreinte n'entre ni dans le jeton ni dans le rendu. Le plan rendu n'est pas
+/// confirmable (`confirm` refuse un plan sans empreinte) ; l'exécution re-simule par `purge_plan`.
+pub(crate) fn purge_simulation(conn: &Connection, scope: PurgeScope) -> Result<PurgePlan, PurgeRefusal> {
+    simuler(conn, scope, AvecEmpreinteDesIds::Non)
+}
+
+/// Le plan prend-il l'empreinte des identifiants ? Seule `purge_plan` (plan confirmable) la prend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AvecEmpreinteDesIds {
+    Oui,
+    Non,
+}
+
+fn simuler(conn: &Connection, scope: PurgeScope, empreinte: AvecEmpreinteDesIds) -> Result<PurgePlan, PurgeRefusal> {
     // (1) RÉTENTION LÉGALE, en DEUX temps et dans CET ordre :
     //     (a) l'état des holds est-il seulement DÉTERMINABLE ? Table présente mais illisible -> FAIL-CLOSED,
     //         et ce verdict doit précéder toute lecture détaillée (sinon la même corruption ressortirait en
@@ -818,14 +860,32 @@ pub(crate) fn purge_plan(conn: &Connection, scope: PurgeScope) -> Result<PurgePl
 
     // (5) CARDINALITÉ EXACTE + bornes, (6) VENTILATION PAR SOURCE — `mesurer_le_perimetre`, MÊME prédicat que le
     //     DELETE ; la transaction d'exécution relit la même mesure par la même fonction (`P10.32-e`).
-    let MesureDuPerimetre { rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source } =
-        mesurer_le_perimetre(conn, &pred, &binds).map_err(|e| match e {
-            LectureDuPerimetre::Agregat(e) | LectureDuPerimetre::Ventilation(e) => PurgeRefusal::Db(e.to_string()),
-            LectureDuPerimetre::LigneDeVentilation(e) => PurgeRefusal::PlanRowUnread {
-                site: "la ventilation par source (`purge_plan`)",
-                cause: e.to_string(),
-            },
-        })?;
+    //     L'empreinte des identifiants est prise par la même fonction, après la ventilation, pour un plan confirmable
+    //     seulement ; elle n'entre pas dans le jeton (dont la forme `plume-purge/v1` est gardée), elle entre dans
+    //     `ConfirmedPurge`.
+    let refus_du_plan = |e: LectureDuPerimetre| match e {
+        LectureDuPerimetre::Agregat(e) | LectureDuPerimetre::Ventilation(e) | LectureDuPerimetre::Identifiants(e) => {
+            PurgeRefusal::Db(e.to_string())
+        }
+        LectureDuPerimetre::LigneDeVentilation(e) => {
+            PurgeRefusal::PlanRowUnread { site: "la ventilation par source (`purge_plan`)", cause: e.to_string() }
+        }
+        LectureDuPerimetre::LigneDIdentifiant(e) => {
+            PurgeRefusal::PlanRowUnread { site: "l'empreinte des identifiants (`purge_plan`)", cause: e.to_string() }
+        }
+    };
+    let (rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source, empreinte_des_ids) = match empreinte {
+        AvecEmpreinteDesIds::Oui => {
+            let MesureDuPerimetre { rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source, empreinte_des_ids } =
+                mesurer_le_perimetre(conn, &pred, &binds).map_err(refus_du_plan)?;
+            (rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source, Some(empreinte_des_ids))
+        }
+        AvecEmpreinteDesIds::Non => {
+            let MesureAgregee { rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source } =
+                mesurer_l_agregat_et_la_ventilation(conn, &pred, &binds).map_err(refus_du_plan)?;
+            (rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source, None)
+        }
+    };
 
     // (7) ÉCHANTILLON — les plus VIEILLES et les plus RÉCENTES lignes du périmètre. Prouver « j'ai vu » ne
     //     marche pas sur un seul bout : les deux extrémités montrent si la fenêtre a débordé.
@@ -841,12 +901,26 @@ pub(crate) fn purge_plan(conn: &Connection, scope: PurgeScope) -> Result<PurgePl
     let uncovered = purge_uncovered(conn, scope.window);
 
     let digest = purge_digest(&scope, rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, &per_source);
-    Ok(PurgePlan { scope, rows, per_source, id_lo, id_hi, id_sum, ts_lo, ts_hi, sample, uncovered, digest })
+    Ok(PurgePlan {
+        scope,
+        rows,
+        per_source,
+        id_lo,
+        id_hi,
+        id_sum,
+        ts_lo,
+        ts_hi,
+        empreinte_des_ids,
+        sample,
+        uncovered,
+        digest,
+    })
 }
 
-/// CE QUE LA SIMULATION MESURE DU PÉRIMÈTRE et que l'empreinte (`purge_digest`) lie au périmètre canonique :
-/// cardinalité, bornes et somme des `id`, bornes de `ts`, ventilation par source. Portée par `ConfirmedPurge`
-/// (`P10.32-e`) pour que la transaction d'exécution juge l'ENSEMBLE qu'elle s'apprête à détruire, pas son seul compte.
+/// CE QUE LA SIMULATION MESURE DU PÉRIMÈTRE : cardinalité, bornes et somme des `id`, bornes de `ts`, ventilation par
+/// source — que l'empreinte du plan (`purge_digest`) lie au périmètre canonique —, et l'empreinte des identifiants
+/// (`empreinte_des_identifiants`), qui n'entre pas dans le jeton. Portée par `ConfirmedPurge` (`P10.32-e`) pour que la
+/// transaction d'exécution juge l'ENSEMBLE qu'elle s'apprête à détruire, ligne à ligne, pas son seul compte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MesureDuPerimetre {
     rows: i64,
@@ -856,6 +930,9 @@ struct MesureDuPerimetre {
     ts_lo: i64,
     ts_hi: i64,
     per_source: Vec<(String, i64)>,
+    /// SHA-256 hexadécimal de la suite ORDONNÉE des identifiants du périmètre : dépend de chaque identifiant, de
+    /// leur nombre et de leur ordre. Deux ensembles distincts ne la partagent qu'au prix d'une collision SHA-256.
+    empreinte_des_ids: String,
 }
 
 /// Lecture de la mesure NON FAITE, par étape : chaque appelant la rend sous son refus (la simulation garde ses
@@ -867,6 +944,10 @@ enum LectureDuPerimetre {
     Ventilation(rusqlite::Error),
     /// Une ligne de la ventilation par source.
     LigneDeVentilation(rusqlite::Error),
+    /// La préparation ou l'ouverture du parcours des identifiants (`empreinte_des_identifiants`).
+    Identifiants(rusqlite::Error),
+    /// Une ligne du parcours des identifiants.
+    LigneDIdentifiant(rusqlite::Error),
 }
 
 impl LectureDuPerimetre {
@@ -875,17 +956,45 @@ impl LectureDuPerimetre {
             LectureDuPerimetre::Agregat(e) => format!("compte, bornes et somme des identifiants : {e}"),
             LectureDuPerimetre::Ventilation(e) => format!("ventilation par source : {e}"),
             LectureDuPerimetre::LigneDeVentilation(e) => format!("ligne de la ventilation par source : {e}"),
+            LectureDuPerimetre::Identifiants(e) => format!("empreinte des identifiants : {e}"),
+            LectureDuPerimetre::LigneDIdentifiant(e) => format!("ligne de l'empreinte des identifiants : {e}"),
         }
     }
 }
 
 /// MESURE DU PÉRIMÈTRE sous le prédicat `pred` (celui du DELETE). Seule source de la mesure, pour la simulation
-/// ET pour la relecture de la transaction d'exécution (`P10.32-e`) : les deux ne peuvent pas diverger de calcul.
+/// confirmable (`purge_plan`) ET pour la relecture de la transaction d'exécution (`P10.32-e`) : les deux ne peuvent
+/// pas diverger de calcul. L'agrégat et la ventilation viennent de `mesurer_l_agregat_et_la_ventilation`, que la
+/// simulation rendue à l'humain (`purge_simulation`) appelle seule.
 fn mesurer_le_perimetre(
     conn: &Connection,
     pred: &str,
     binds: &[SqlValue],
 ) -> Result<MesureDuPerimetre, LectureDuPerimetre> {
+    let MesureAgregee { rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source } =
+        mesurer_l_agregat_et_la_ventilation(conn, pred, binds)?;
+    // EMPREINTE DES IDENTIFIANTS (`P10.32-e`), sous le même prédicat, bornée par les bornes que l'agrégat vient de lire.
+    let empreinte_des_ids = empreinte_des_identifiants(conn, pred, binds, id_lo, id_hi)?;
+    Ok(MesureDuPerimetre { rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source, empreinte_des_ids })
+}
+
+/// La part AGRÉGÉE de la mesure : cardinalité, bornes et somme des `id`, bornes de `ts`, ventilation par source.
+struct MesureAgregee {
+    rows: i64,
+    id_lo: i64,
+    id_hi: i64,
+    id_sum: i64,
+    ts_lo: i64,
+    ts_hi: i64,
+    per_source: Vec<(String, i64)>,
+}
+
+/// Agrégat puis ventilation, sous `pred`, dans cet ordre ; seul calcul de cette part, pour toutes les mesures.
+fn mesurer_l_agregat_et_la_ventilation(
+    conn: &Connection,
+    pred: &str,
+    binds: &[SqlValue],
+) -> Result<MesureAgregee, LectureDuPerimetre> {
     // CARDINALITÉ EXACTE + bornes. Un seul balayage, et c'est le MÊME prédicat que le DELETE.
     let agg_sql = format!(
         "SELECT COUNT(*), COALESCE(MIN(event.id),0), COALESCE(MAX(event.id),0), COALESCE(SUM(event.id),0), \
@@ -911,7 +1020,97 @@ fn mesurer_le_perimetre(
         .map_err(LectureDuPerimetre::Ventilation)?;
     let per_source: Vec<(String, i64)> =
         lignes.collect::<Result<Vec<(String, i64)>, _>>().map_err(LectureDuPerimetre::LigneDeVentilation)?;
-    Ok(MesureDuPerimetre { rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source })
+    Ok(MesureAgregee { rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source })
+}
+
+/// Domaine de l'empreinte des identifiants : versionné, distinct du domaine du jeton (`plume-purge/v1`).
+const EMPREINTE_DES_IDS_DOMAINE: &[u8] = b"plume-purge-ids/v1";
+
+/// Requête du parcours des identifiants. `NOT INDEXED` interdit tout index sur `event` : le parcours se fait sur la
+/// clé primaire (`id` est l'alias du `rowid`), restreint à `[id_lo, id_hi]` par les deux premiers paramètres liés, donc
+/// dans l'ordre croissant des identifiants sans trieur. `ORDER BY event.id` fixe cet ordre au lieu de le laisser au
+/// planificateur ; avec la clé primaire, il ne coûte aucun tri.
+fn sql_de_l_empreinte_des_identifiants(pred: &str) -> String {
+    format!(
+        "SELECT event.id FROM event NOT INDEXED WHERE event.id >= ? AND event.id <= ? AND ({pred}) ORDER BY event.id"
+    )
+}
+
+/// EMPREINTE DES IDENTIFIANTS DU PÉRIMÈTRE — SHA-256 de `plume-purge-ids/v1` suivi de chaque identifiant en 8 octets
+/// gros-boutistes, dans l'ordre croissant. Seule fonction de l'empreinte : la simulation (dont la mesure passe dans
+/// `ConfirmedPurge`) et la transaction d'exécution (sous le verrou d'écriture, avant le DELETE) l'appellent par
+/// `mesurer_le_perimetre`.
+///
+/// COÛT : un parcours de la clé primaire sur `[id_lo, id_hi]`, linéaire dans le nombre de lignes d'`event` de cette
+/// plage (le périmètre et les lignes hors périmètre qui s'y intercalent). MÉMOIRE : une ligne à la fois et l'état du
+/// hachage côté Rust, aucun trieur côté SQLite (pas de B-arbre temporaire, `temp_store` en mémoire ou non) ; les pages
+/// lues passent par le cache de pages de la connexion, déjà borné par `cache_size`.
+fn empreinte_des_identifiants(
+    conn: &Connection,
+    pred: &str,
+    binds: &[SqlValue],
+    id_lo: i64,
+    id_hi: i64,
+) -> Result<String, LectureDuPerimetre> {
+    use sha2::{Digest, Sha256};
+    let mut liaisons: Vec<SqlValue> = Vec::with_capacity(binds.len() + 2);
+    liaisons.push(SqlValue::Integer(id_lo));
+    liaisons.push(SqlValue::Integer(id_hi));
+    liaisons.extend(binds.iter().cloned());
+    let mut st = conn.prepare(&sql_de_l_empreinte_des_identifiants(pred)).map_err(LectureDuPerimetre::Identifiants)?;
+    let mut lignes = st.query(rusqlite::params_from_iter(liaisons.iter())).map_err(LectureDuPerimetre::Identifiants)?;
+    let mut h = Sha256::new();
+    h.update(EMPREINTE_DES_IDS_DOMAINE);
+    let mut lus: u64 = 0;
+    while let Some(ligne) = lignes.next().map_err(LectureDuPerimetre::LigneDIdentifiant)? {
+        let id: i64 = ligne.get(0).map_err(LectureDuPerimetre::LigneDIdentifiant)?;
+        h.update(id.to_be_bytes());
+        lus += 1;
+    }
+    #[cfg(test)]
+    temoin_des_parcours_d_identifiants::noter(conn.is_autocommit(), lus);
+    #[cfg(not(test))]
+    let _ = lus;
+    Ok(hex_encode(&h.finalize()))
+}
+
+/// `P10.32-e` — COMPTE DE TÉMOIN des parcours d'identifiants, par fil : parcours hors transaction (simulation),
+/// parcours dans une transaction (exécution), identifiants lus. Les témoins mesurent ainsi le coût ajouté par
+/// l'empreinte, sans chronomètre.
+#[cfg(test)]
+pub(crate) mod temoin_des_parcours_d_identifiants {
+    thread_local! {
+        static COMPTE: std::cell::Cell<(u64, u64, u64)> = const { std::cell::Cell::new((0, 0, 0)) };
+    }
+
+    pub(crate) fn noter(hors_transaction: bool, lus: u64) {
+        COMPTE.with(|c| {
+            let (hors, dans, ids) = c.get();
+            c.set(if hors_transaction { (hors + 1, dans, ids + lus) } else { (hors, dans + 1, ids + lus) });
+        });
+    }
+
+    /// Rend `(parcours hors transaction, parcours dans une transaction, identifiants lus)` et remet à zéro.
+    pub(crate) fn relever() -> (u64, u64, u64) {
+        COMPTE.with(|c| c.replace((0, 0, 0)))
+    }
+}
+
+/// `P10.32-e` — POUR LES TÉMOINS : l'empreinte des identifiants du périmètre `scope` sur `[bornes.0, bornes.1]`, par la
+/// fonction de production SEULE (ni agrégat ni ventilation), avec la requête et les liaisons qu'elle exécute (pour
+/// `EXPLAIN QUERY PLAN`).
+#[cfg(test)]
+pub(crate) fn empreinte_des_identifiants_pour_temoin(
+    conn: &Connection,
+    scope: &PurgeScope,
+    bornes: (i64, i64),
+) -> Result<(String, String, Vec<SqlValue>), String> {
+    let guard = hold_guard(conn).map_err(|e| e.to_string())?;
+    let (pred, binds) = scope_predicate(scope, &guard);
+    let empreinte = empreinte_des_identifiants(conn, &pred, &binds, bornes.0, bornes.1).map_err(|e| e.decrire())?;
+    let mut liaisons = vec![SqlValue::Integer(bornes.0), SqlValue::Integer(bornes.1)];
+    liaisons.extend(binds);
+    Ok((empreinte, sql_de_l_empreinte_des_identifiants(&pred), liaisons))
 }
 
 fn purge_sample(
@@ -983,6 +1182,10 @@ fn purge_uncovered(conn: &Connection, w: PurgeWindow) -> PurgeUncovered {
 /// une preuve cryptographique d'égalité d'ensembles (deux ensembles distincts de même cardinalité, même
 /// somme d'`id`, mêmes bornes et même ventilation par source auraient la même empreinte — un cas que
 /// l'unicité et la monotonie d'`event.id` rendent difficile à provoquer, pas impossible à imaginer).
+/// `P10.32-e` : la transaction d'exécution ne s'en remet pas à ce jeton pour juger l'ensemble qu'elle détruit, elle
+/// compare la mesure confirmée, empreinte des identifiants comprise (`empreinte_des_identifiants`), à celle qu'elle
+/// relit. Le jeton, lui, reste agrégé : entre la simulation vue par l'humain et la re-simulation qui confirme, un
+/// échange à mesure agrégée égale n'est pas vu.
 #[allow(clippy::too_many_arguments)]
 fn purge_digest(
     scope: &PurgeScope,
@@ -1015,8 +1218,9 @@ fn purge_digest(
 #[derive(Debug, Clone)]
 pub(crate) struct ConfirmedPurge {
     scope: PurgeScope,
-    /// La mesure CONFIRMÉE (celle dont `digest` est l'empreinte) : la transaction d'exécution la relit et la
-    /// compare avant le DELETE (`P10.32-e`). Aucun contenu de ligne : des comptes, des bornes, une somme.
+    /// La mesure CONFIRMÉE (celle dont `digest` est l'empreinte, plus l'empreinte des identifiants) : la transaction
+    /// d'exécution la relit et la compare avant le DELETE (`P10.32-e`). Aucun contenu de ligne : des comptes, des
+    /// bornes, une somme, un hachage des identifiants.
     mesure: MesureDuPerimetre,
     digest: String,
     actor: String,
@@ -1029,7 +1233,9 @@ pub(crate) const PURGE_REASON_MAX: usize = 500;
 impl PurgePlan {
     /// CONFIRMATION. Prend `self` PAR VALEUR : un plan ne se confirme pas deux fois (le compilateur refuse la
     /// réutilisation d'une valeur déplacée). Le jeton doit être l'empreinte de CE plan — comme l'exécution
-    /// re-simule d'abord, un jeton rejoué ou un contenu modifié échouent ici.
+    /// re-simule d'abord, un jeton rejoué ou un contenu modifié échouent ici. Un plan de `purge_simulation` (sans
+    /// empreinte des identifiants) n'est pas confirmable : refus `db` qui le dit, jamais une confirmation que la
+    /// transaction d'exécution ne pourrait juger que sur la mesure agrégée.
     pub(crate) fn confirm(self, token: &str, actor: &str, reason: &str) -> Result<ConfirmedPurge, PurgeRefusal> {
         let reason = reason.trim();
         if reason.is_empty() {
@@ -1042,6 +1248,13 @@ impl PurgePlan {
                 got: token.to_string(),
             });
         }
+        let Some(empreinte_des_ids) = self.empreinte_des_ids else {
+            return Err(PurgeRefusal::Db(
+                "plan de simulation rendue sans empreinte des identifiants (`purge_simulation`) : non confirmable, \
+                 l'exécution re-simule par `purge_plan`"
+                    .to_string(),
+            ));
+        };
         Ok(ConfirmedPurge {
             scope: self.scope,
             mesure: MesureDuPerimetre {
@@ -1052,6 +1265,7 @@ impl PurgePlan {
                 ts_lo: self.ts_lo,
                 ts_hi: self.ts_hi,
                 per_source: self.per_source,
+                empreinte_des_ids,
             },
             digest: self.digest,
             actor: actor.trim().to_string(),
@@ -1198,15 +1412,15 @@ fn purge_delete_rows(
     }
 
     // L'ENSEMBLE CONFIRMÉ RELU DANS LA TRANSACTION (`P10.32-e`), AVANT le DELETE et sous le verrou d'écriture :
-    // même prédicat, même mesure (`mesurer_le_perimetre`) que la simulation. Le contrôle de compte ci-dessous
-    // (`CountMismatch`) ne voyait pas une COMPENSATION : une rétention posée sur N lignes (exclues par `NOT held`)
-    // et N lignes neuves du périmètre validées dans la même fenêtre laissaient `deleted == rows_declared`, et le
-    // DELETE détruisait d'autres lignes que celles du plan pendant que le registre décrivait l'ensemble confirmé.
-    // Ici, mesure relue différente de la mesure confirmée À COMPTE ÉGAL -> refus `StaleToken` (la confirmation
-    // est caduque : l'empreinte du périmètre maintenant n'est plus le jeton), rien supprimé, ROLLBACK de
-    // l'appelant (registre compris). À compte DIFFÉRENT, le DELETE (même prédicat, même verrou) supprime ce compte
-    // relu et `CountMismatch` refuse avec le compte réellement supprimé : contrat servi depuis `P10.32-d`, gardé.
-    // Une relecture non faite refuse en `db` en la nommant : jamais « rien n'a bougé ».
+    // même prédicat, même mesure (`mesurer_le_perimetre`, empreinte des identifiants comprise) que la simulation. Le
+    // contrôle de compte ci-dessous (`CountMismatch`) ne voyait pas une COMPENSATION (rétention posée sur N lignes,
+    // exclues par `NOT held`, et N lignes neuves du périmètre), ni une comparaison agrégée un ÉCHANGE d'identifiants à
+    // compte, bornes, somme et ventilation égaux : le DELETE détruisait d'autres lignes que celles du plan pendant que
+    // le registre décrivait l'ensemble confirmé. Ici, mesure relue différente de la mesure confirmée À COMPTE ÉGAL ->
+    // refus `ScopeChanged`, rien supprimé, ROLLBACK de l'appelant (registre compris). À compte DIFFÉRENT, le DELETE
+    // (même prédicat, même verrou) supprime ce compte relu et `CountMismatch` refuse avec le compte réellement
+    // supprimé : contrat servi depuis `P10.32-d`, gardé. Une relecture non faite refuse en `db` en la nommant : jamais
+    // « rien n'a bougé ». Coût : un parcours de plus du périmètre sous le verrou (`empreinte_des_identifiants`).
     let relue = mesurer_le_perimetre(conn, &pred, &binds).map_err(|e| {
         PurgeRefusal::Db(format!(
             "ensemble confirmé NON RELU dans la transaction d'exécution ({}) — fail-closed, l'ensemble que le \
@@ -1215,10 +1429,11 @@ fn purge_delete_rows(
         ))
     })?;
     if relue != c.mesure && relue.rows == proof.rows_declared {
-        let MesureDuPerimetre { rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, per_source } = &relue;
-        return Err(PurgeRefusal::StaleToken {
-            expected: purge_digest(&c.scope, *rows, *id_lo, *id_hi, *id_sum, *ts_lo, *ts_hi, per_source),
-            got: c.digest.clone(),
+        return Err(PurgeRefusal::ScopeChanged {
+            token: c.digest.clone(),
+            ids_confirmed: c.mesure.empreinte_des_ids.clone(),
+            ids_read: relue.empreinte_des_ids,
+            rows: relue.rows,
         });
     }
 
@@ -1771,7 +1986,7 @@ pub(crate) fn purge_cli_sur(
     let mut sortie = SortieDeLaPurgeCli { stdout: String::new(), stderr: String::new(), code: 0 };
     let result = match confirm {
         // TEMPS 1 — simulation seule (aucune écriture).
-        None => match purge_plan(conn, scope) {
+        None => match purge_simulation(conn, scope) {
             Ok(p) => {
                 if json_out {
                     sortie.stdout = format!("{}\n", serde_json::to_string_pretty(&purge_plan_json(&p)).unwrap_or_default());

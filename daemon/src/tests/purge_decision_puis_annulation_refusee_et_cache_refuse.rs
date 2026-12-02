@@ -17,8 +17,8 @@
 // CE QUE CES TÉMOINS JUGENT :
 //  - par la ROUTE `purge_apply_route` (porte de témoin ouverte, compte admin), ROLLBACK refusé par un autorisateur, pour
 //    quatre décisions provoquées DANS la transaction par un déclencheur : `count_mismatch` (une ligne ignorée par
-//    `RAISE(IGNORE)`), `stale_token` (une ligne du périmètre change de source à l'inscription au registre : même compte,
-//    autre ventilation), `cold_tier` (sceau posé à l'inscription), `cited_by_case` (citation posée à l'inscription) : 409,
+//    `RAISE(IGNORE)`), `scope_changed` (une ligne du périmètre change de source à l'inscription au registre : même compte,
+//    autre ventilation ; `stale_token` avant `P10.32-e` vague CS), `cold_tier` (sceau posé à l'inscription), `cited_by_case` (citation posée à l'inscription) : 409,
 //    corps ENTIER `{ok:false, refusal:<code>, message:<phrase écrite ici>, annulation_refusee:true, id}`, connexion
 //    restée en transaction (fait constaté) ; registre et events intacts après fermeture à la main en DÉCOULENT (cohérence
 //    de la fixture, pas un témoin distinct) ;
@@ -150,12 +150,14 @@ mod purge_decision_puis_annulation_refusee_et_cache_refuse {
         dar_jouer_decision("dar-count", "", DAR_IGNORE_UNE, "count_mismatch").await;
     }
 
+    /// `P10.32-e` (vague CS) — même compte, même ensemble d'identifiants, autre ventilation, relue dans la transaction :
+    /// le refus de la relecture a son code, `scope_changed` (il réutilisait `stale_token`).
     #[tokio::test]
-    async fn dar_stale_token_annulation_refusee_garde_409() {
+    async fn dar_perimetre_change_annulation_refusee_garde_409() {
         let fixture = dar_a_l_inscription(
             "UPDATE event SET source='flux-c' WHERE id = (SELECT MIN(id) FROM event WHERE origin='');",
         );
-        dar_jouer_decision("dar-stale", "", &fixture, "stale_token").await;
+        dar_jouer_decision("dar-perimetre", "", &fixture, "scope_changed").await;
     }
 
     #[tokio::test]
@@ -239,10 +241,11 @@ mod purge_decision_puis_annulation_refusee_et_cache_refuse {
             PurgeRefusal::Db(_) => (11, false),
             PurgeRefusal::TransactionLeftOpen { decision: true, .. } => (12, true),
             PurgeRefusal::TransactionLeftOpen { decision: false, .. } => (13, false),
+            PurgeRefusal::ScopeChanged { .. } => (14, true),
         }
     }
 
-    /// LA LOI DES CODES : chaque forme (les quatorze rangs de `dar_loi_attendue`, jugés présents, pas comptés) face à
+    /// LA LOI DES CODES : chaque forme (les quinze rangs de `dar_loi_attendue`, jugés présents, pas comptés) face à
     /// `purge::est_une_decision` et au statut servi ; puis, pour chaque variante d'origine, la réponse servie pour une
     /// `TransactionLeftOpen` construite ICI (étape = code d'origine, décision lue par `est_une_decision`) : la boucle juge
     /// la réponse par étape, pas le classement fait par `annuler_la_purge` (jugé, pour une lecture non faite dans la
@@ -262,12 +265,13 @@ mod purge_decision_puis_annulation_refusee_et_cache_refuse {
             PurgeRefusal::PlanRowUnread { site: "sources", cause: "x".into() },
             PurgeRefusal::TransactionNotOpened,
             PurgeRefusal::Db("x".into()),
+            PurgeRefusal::ScopeChanged { token: "t".into(), ids_confirmed: "a".into(), ids_read: "b".into(), rows: 1 },
         ];
         let mut formes: Vec<PurgeRefusal> = origines.clone();
         formes.push(PurgeRefusal::TransactionLeftOpen { id: "x".into(), etape: "count_mismatch", decision: true });
         formes.push(PurgeRefusal::TransactionLeftOpen { id: "x".into(), etape: "db", decision: false });
         let rangs: std::collections::BTreeSet<u8> = formes.iter().map(|v| dar_loi_attendue(v).0).collect();
-        assert_eq!(rangs, (0u8..14).collect(), "chaque forme de la loi attendue est jugée");
+        assert_eq!(rangs, (0u8..15).collect(), "chaque forme de la loi attendue est jugée");
         for v in &formes {
             let (_, attendu) = dar_loi_attendue(v);
             assert_eq!(crate::purge::est_une_decision(v), attendu, "loi de `{}`", purge_refusal_code(v));

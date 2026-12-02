@@ -9,6 +9,19 @@
 // le DELETE détruisait les lignes neuves, jamais simulées ni confirmées, et le registre décrivait l'ensemble
 // confirmé. Les lignes tenues restaient protégées ; c'est la preuve (registre = ce qui est détruit) qui mentait.
 //
+// MIS À JOUR PAR `P10.32-e` VAGUE CS : la relecture compare aussi l'empreinte des identifiants
+// (`empreinte_des_identifiants`, même fonction pour la confirmation et l'exécution) et refuse sous son propre code,
+// `scope_changed` (variante `ScopeChanged { token, ids_confirmed, ids_read, rows }`), là où ce fichier exigeait
+// `stale_token` et l'empreinte `plume-purge/v1` de la mesure relue en `expected` : (a), (b), (f) à (j) exigent ce
+// code, le jeton confirmé et les deux empreintes d'identifiants recalculées hors de `purge.rs` ; (e) nomme une
+// troisième lecture, la ligne de l'empreinte des identifiants, frappée après la ventilation. Les mentions de
+// `stale_token` ci-dessous décrivent l'état d'avant. Depuis l'empreinte des identifiants, (a), (b) et (f) à (j) changent
+// tous l'ENSEMBLE des identifiants (rétention plus ligne neuve) : chacun rougit sous un mutant qui retire l'empreinte,
+// aucun ne distingue plus une composante agrégée. Retirer `id_lo`, `id_hi` ou `id_sum` de la comparaison est un mutant
+// ÉQUIVALENT (l'empreinte, qui couvre l'ensemble ordonné, les détermine) ; `ts_lo`, `ts_hi` et la ventilation ont leurs
+// témoins à identifiants égaux dans `purge_ensemble_des_identifiants_relu_dans_la_transaction.rs` (ligne réécrite pendant
+// l'attente du verrou). Les phrases « ne rougit qu'ici », « son témoin propre » et « le seul à rougir » ci-dessous
+// décrivent l'état d'avant.
 // CE QUE CES TÉMOINS JUGENT (déterministes, aucun chronomètre ; point d'arrêt = gestionnaire d'occupation du
 // `BEGIN IMMEDIATE` de `purge_apply`, une seconde connexion tient le verrou et valide l'écriture pendant que la
 // purge attend — instrument de `purge_controles_relus_dans_la_transaction.rs`) :
@@ -234,9 +247,10 @@ fn pec_empreinte_de(m: &(i64, i64, i64, i64, i64, i64, String)) -> String {
     )
 }
 
-/// Refus `stale_token` exigé : le jeton confirmé rendu en `got`, en `expected` l'empreinte de la mesure que le
-/// DELETE aurait atteinte (relue après le ROLLBACK, base inchangée), les lignes d'avant ET les lignes neuves toutes
-/// présentes, aucune inscription au registre.
+/// Refus `scope_changed` exigé (`stale_token` jusqu'à `P10.32-e` vague CS) : le jeton confirmé rendu en `token`, en
+/// `ids_confirmed` l'empreinte des identifiants d'avant, en `ids_read` celle des identifiants que le DELETE aurait
+/// atteints (relus après le ROLLBACK, base inchangée), toutes deux recalculées hors de `purge.rs` ; `rows` le compte
+/// confirmé ; les lignes d'avant ET les lignes neuves toutes présentes, aucune inscription au registre.
 fn pec_exiger_la_confirmation_caduque(
     tag: &str,
     r: Result<PurgeReceipt, PurgeRefusal>,
@@ -245,15 +259,16 @@ fn pec_exiger_la_confirmation_caduque(
     a: &Connection,
 ) {
     match &r {
-        Err(PurgeRefusal::StaleToken { expected, got }) => {
-            assert_eq!(got, jeton, "{tag} : `got` est le jeton confirmé");
-            assert_ne!(expected, jeton, "{tag} : `expected` est l'empreinte relue dans la transaction, autre");
-            let atteinte = pec_mesure_atteinte(a);
-            assert_eq!(
-                expected,
-                &pec_empreinte_de(&atteinte),
-                "{tag} : `expected` est l'empreinte `plume-purge/v1` de la mesure relue {atteinte:?}"
-            );
+        Err(PurgeRefusal::ScopeChanged { token, ids_confirmed, ids_read, rows }) => {
+            assert_eq!(token, jeton, "{tag} : `token` est le jeton confirmé");
+            assert_eq!(ids_confirmed, &pei_empreinte_des_ids(&avant.0), "{tag} : `ids_confirmed` : identifiants d'avant");
+            let atteints = pei_ids_atteints(a);
+            assert_eq!(ids_read, &pei_empreinte_des_ids(&atteints), "{tag} : `ids_read` : identifiants atteints {atteints:?}");
+            assert_eq!(*rows, avant.0.len() as i64, "{tag} : `rows` est le compte confirmé, égal au compte relu");
+            // Le jeton de la mesure relue (forme `plume-purge/v1`, recalculée ici) diffère du jeton confirmé : ces cas
+            // changent une composante agrégée ; l'échange qui n'en change aucune est jugé par
+            // `purge_ensemble_des_identifiants_relu_dans_la_transaction.rs`.
+            assert_ne!(pec_empreinte_de(&pec_mesure_atteinte(a)), *jeton, "{tag} : instrument — une composante agrégée a changé");
         }
         Err(e) => panic!("{tag} : refus inattendu `{}` : {e}", purge_refusal_code(e)),
         Ok(recu) => panic!(
@@ -270,7 +285,7 @@ fn pec_exiger_la_confirmation_caduque(
     assert_eq!(pcr_registre(a), avant.1, "{tag} : aucune inscription au registre (ROLLBACK)");
 }
 
-/// (a) COMPENSATION EXACTE : même compte, même ventilation, autre ensemble -> `stale_token`, rien supprimé ni inscrit.
+/// (a) COMPENSATION EXACTE : même compte, même ventilation, autre ensemble -> `scope_changed`, rien supprimé ni inscrit.
 #[test]
 fn pec_compensation_exacte_pendant_l_attente_refuse_l_execution() {
     let tag = "pec-compensation-exacte";
@@ -283,7 +298,7 @@ fn pec_compensation_exacte_pendant_l_attente_refuse_l_execution() {
     assert_ne!(atteinte, confirmee, "{tag} : instrument — l'ensemble atteint n'est plus celui confirmé");
 }
 
-/// (b) COMPENSATION À BORNES ÉGALES : seule la somme des `id` diffère -> `stale_token`.
+/// (b) COMPENSATION À BORNES ÉGALES : seule la somme des `id` diffère -> `scope_changed`.
 #[test]
 fn pec_compensation_a_bornes_egales_refuse_l_execution() {
     let tag = "pec-bornes-egales";
@@ -302,8 +317,9 @@ fn pec_compensation_a_bornes_egales_refuse_l_execution() {
 }
 
 /// (f) (g) (h) UNE COMPOSANTE DE LA MESURE À LA FOIS : sur la base à identifiants troués, la compensation laisse
-/// toutes les composantes égales sauf une (ventilation, bornes de `ts`, bornes d'`id`) -> `stale_token`, rien
-/// supprimé ni inscrit. Chaque cas est le seul à rougir quand sa composante est retirée de la comparaison.
+/// toutes les composantes égales sauf une (ventilation, bornes de `ts`, bornes d'`id`) -> `scope_changed`, rien
+/// supprimé ni inscrit. Avant l'empreinte des identifiants, chaque cas était le seul à rougir quand sa composante était
+/// retirée de la comparaison ; chacun change maintenant aussi l'ensemble des identifiants (en-tête du fichier).
 fn pec_exiger_le_refus_sur_une_seule_composante(
     tag: &str,
     sql: &'static str,
@@ -380,7 +396,7 @@ fn pec_borne_haute_ts_seule_refuse_l_execution() {
 }
 
 /// (c) Contre-épreuve : la rétention seule fait diverger le COMPTE -> `count_mismatch` (6 déclarées, 3 supprimées),
-/// comme depuis `P10.32-d` ; jamais `stale_token`.
+/// comme depuis `P10.32-d` ; jamais `scope_changed`.
 #[test]
 fn pec_retention_seule_reste_un_ecart_de_compte() {
     let tag = "pec-retention-seule";
@@ -481,7 +497,8 @@ fn pec_simulation_garde_ses_codes_de_refus() {
 }
 
 /// Balayage d'interruptions de l'exécution (e) : rend les rangs nommant le balayage agrégé et ceux nommant la ligne de
-/// la ventilation, après avoir exigé `db`, rien supprimé ni inscrit, un seul libellé par refus, et l'ordre.
+/// la ventilation, après avoir exigé `db`, rien supprimé ni inscrit, un seul libellé par refus, et l'ordre (agrégat,
+/// ligne de la ventilation, puis ligne de l'empreinte des identifiants, `P10.32-e` vague CS).
 fn pec_frappes_de_la_relecture() -> (Vec<u64>, Vec<u64>) {
     let c = pcr_base();
     let (confirme, _) = pcr_confirmer(&c);
@@ -489,7 +506,8 @@ fn pec_frappes_de_la_relecture() -> (Vec<u64>, Vec<u64>) {
         let _ = purge_apply(c, confirme);
     });
     assert!(total > 20, "précondition : l'exécution exécute des instructions ({total})");
-    let sites = ["compte, bornes et somme des identifiants", "ligne de la ventilation par source"];
+    let sites =
+        ["compte, bornes et somme des identifiants", "ligne de la ventilation par source", "ligne de l'empreinte des identifiants"];
     // Rang d'interruption de chaque frappe, par libellé. `mesurer_le_perimetre` exécute le balayage agrégé AVANT
     // de parcourir la ventilation : chaque lecture porte SON libellé si toutes les frappes nommant l'agrégat
     // précèdent toutes celles nommant la ligne de ventilation (libellés échangés -> ordre inversé, rouge).
@@ -520,10 +538,16 @@ fn pec_frappes_de_la_relecture() -> (Vec<u64>, Vec<u64>) {
     assert_eq!(frappes.len(), sites.len(), "chaque lecture de la relecture est frappée et nommée : {frappes:?}");
     let agregat = frappes[sites[0]].clone();
     let ventilation = frappes[sites[1]].clone();
+    let identifiants = &frappes[sites[2]];
     assert!(
         agregat.iter().max() < ventilation.iter().min(),
         "chaque lecture porte son libellé : le balayage agrégé (exécuté d'abord) est frappé avant la ligne de \
          ventilation — rangs nommant l'agrégat {agregat:?}, rangs nommant la ventilation {ventilation:?}"
+    );
+    assert!(
+        ventilation.iter().max() < identifiants.iter().min(),
+        "la ligne de l'empreinte des identifiants (lue après la ventilation) porte son libellé — rangs nommant la \
+         ventilation {ventilation:?}, rangs nommant l'empreinte des identifiants {identifiants:?}"
     );
     (agregat, ventilation)
 }

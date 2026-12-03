@@ -297,30 +297,82 @@ pub(crate) fn tour_des_tenants_sous_bilan(
 
 fn spawn_rule_scheduler(tenants: TenantDbManager) {
         std::thread::spawn(move || loop {
-            // P4.1-r — LE BILAN DU TICK : chaque famille rend ce qu'elle a abandonné, ou l'aveu qu'elle n'a
-            // pas pu lire sa liste ; le planificateur absorbe tout et PUBLIE avant de marquer son tick. Un
-            // tick qui n'a rien évalué ne peut plus passer pour un tick calme sur la surface d'état.
-            // `P10.20-b` — la liste des tenants non lue y entre aussi (`tour_des_tenants_sous_bilan`).
-            let _ = tour_des_tenants_sous_bilan(&tenants, crate::bilan_de_tick::BOUCLE_REGLES, |tid, handle, db_path| {
-                // CONC-2 : corps PAR TENANT isolé par catch_unwind (symétrie avec les boucles connecteurs/
-                // destinations/rapports). Un panic dans l'évaluation d'une règle d'UN tenant est capturé -> les
-                // autres tenants continuent ET le fil planificateur SURVIT (sans ce garde, un panic tuerait le
-                // thread infini -> détection stoppée SILENCIEUSEMENT). Happy path INCHANGÉ.
-                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tick_de_detection_d_un_tenant(handle, db_path)));
-                match res {
-                    Ok(b) => b.bilan_de_tick(),
-                    Err(_) => {
-                        eprintln!("[detect] panic capturé dans le tick de détection (tenant isolé) — planificateur préservé, on continue");
-                        crate::bilan_de_tick::corps_qui_a_panique(tid)
-                    }
-                }
-            });
+            // `P10.31-j` — le tour (bilan publié compris) est `tour_du_planificateur_des_regles`, joué tel quel par les
+            // témoins ; le fil ne garde que le marquage du tick et l'attente entre deux tours.
+            let _ = tour_du_planificateur_des_regles(&tenants);
             // #51 DAY-2 OPS : marque le tick du scheduler de règles (santé « détection » = ce tick récent).
             SCHED_RULE_TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             SCHED_RULE_LAST_TS.store(now(), std::sync::atomic::Ordering::Relaxed);
             // `P10.21-e` — la cadence déclarée une fois, lue aussi par le plancher de fenêtre des playbooks.
             std::thread::sleep(Duration::from_secs(crate::handlers::playbooks::TOUR_DE_DETECTION_S));
         });
+}
+
+/// `P10.31-j` — UN TOUR DU PLANIFICATEUR DES RÈGLES, extrait du fil infini de `spawn_rule_scheduler` (qui l'appelle à
+/// chaque tour, puis marque son tick et dort) pour qu'un témoin joue la composition de production : le tour des tenants
+/// qui PUBLIE sous `regles`, chaque tenant passé par son corps SOUS FILET (`corps_de_detection_sous_filet`). Rend la
+/// mesure publiée.
+pub(crate) fn tour_du_planificateur_des_regles(tenants: &TenantDbManager) -> crate::mesure_environnement::Mesure<u64> {
+    // P4.1-r — LE BILAN DU TICK : chaque famille rend ce qu'elle a abandonné, ou l'aveu qu'elle n'a
+    // pas pu lire sa liste ; le planificateur absorbe tout et PUBLIE avant de marquer son tick. Un
+    // tick qui n'a rien évalué ne peut plus passer pour un tick calme sur la surface d'état.
+    // `P10.20-b` — la liste des tenants non lue y entre aussi (`tour_des_tenants_sous_bilan`).
+    tour_des_tenants_sous_bilan(&tenants, crate::bilan_de_tick::BOUCLE_REGLES, |tid, handle, db_path| {
+        corps_de_detection_sous_filet(&tenants, tid, handle, db_path)
+    })
+}
+
+/// LE CORPS PAR TENANT DU PLANIFICATEUR DES RÈGLES, SOUS FILET (CONC-2) : `tick_de_detection_d_un_tenant` isolé par
+/// `catch_unwind` (symétrie avec les boucles connecteurs/destinations/rapports). Un panic dans l'évaluation d'une règle
+/// d'UN tenant est capturé : les autres tenants continuent ET le fil planificateur SURVIT (sans ce garde, un panic tuerait
+/// le fil infini et la détection s'arrêterait sans un mot). Chemin sain inchangé.
+///
+/// `P10.31-j` — extrait de `spawn_rule_scheduler` ; appelé par `tour_du_planificateur_des_regles`, que le fil et les
+/// témoins jouent. Le bilan d'un corps qui a paniqué est publié et servi à tout lecteur :
+/// il ne nomme le tenant qu'en mode à un tenant (`tenant_nomme_dans_le_bilan_publie`) ; le nom part au journal du démon
+/// (`ligne_du_tick_de_detection_qui_a_panique`).
+pub(crate) fn corps_de_detection_sous_filet(
+    tenants: &TenantDbManager,
+    tid: &str,
+    handle: &Arc<Mutex<Connection>>,
+    db_path: &str,
+) -> crate::bilan_de_tick::BilanDeTick {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tick_de_detection_d_un_tenant(handle, db_path)));
+    match res {
+        Ok(b) => b.bilan_de_tick(),
+        Err(_) => {
+            eprintln!("{}", ligne_du_tick_de_detection_qui_a_panique(tid));
+            crate::bilan_de_tick::corps_qui_a_panique(tenant_nomme_dans_le_bilan_publie(tenants, tid))
+        }
+    }
+}
+
+/// `P10.31-j` — LE TENANT QU'UN BILAN PUBLIÉ PEUT NOMMER : le seul tenant (`default`) en mode à un tenant, personne en mode
+/// multi-tenant. Le bilan des boucles de fond est un état du PROCESSUS, servi à tout lecteur quel que soit son tenant
+/// (`metrics::gather_json`, `/api/system/health`, paquet de diagnostic) ; en mode multi-tenant, l'identifiant d'un tenant
+/// y serait lu par les lecteurs de tous les autres. Mode 0 = pas de plan de contrôle, la forme de `for_each_active_tenant`.
+pub(crate) fn tenant_nomme_dans_le_bilan_publie<'a>(tenants: &TenantDbManager, tid: &'a str) -> Option<&'a str> {
+    if tenants.control.is_none() { Some(tid) } else { None }
+}
+
+/// `P10.31-j` — LA LIGNE DE JOURNAL D'UN TICK DE DÉTECTION QUI A PANIQUÉ : elle nomme le tenant, que le bilan publié ne
+/// nomme plus en mode multi-tenant. Journal du démon (sortie d'erreur), lu par l'exploitant seul ; l'identifiant passe par
+/// la règle de forme du démon (`crypto::tenant_nomme_dans_l_aveu` : `tenant_slug_ok`, sinon `!invalid`).
+pub(crate) fn ligne_du_tick_de_detection_qui_a_panique(tid: &str) -> String {
+    format!(
+        "[detect] panic capturé dans le tick de détection (tenant '{}' isolé) — planificateur préservé, on continue",
+        crate::crypto::tenant_nomme_dans_l_aveu(tid)
+    )
+}
+
+/// `P10.31-j` — LA LIGNE DE JOURNAL D'UNE PASSE DE RÉTENTION QUI A PANIQUÉ, même règle de forme que celle du tick de
+/// détection. Le texte est celui d'avant ; seul l'identifiant passe désormais par `tenant_nomme_dans_l_aveu`.
+pub(crate) fn ligne_de_la_passe_de_retention_qui_a_panique(tid: &str) -> String {
+    format!(
+        "[retention] panic capturé dans la passe de rétention (tenant '{}' isolé) — la boucle qui ANCRE le journal \
+         d'intégrité SURVIT et le dit ; sans ce filet, le fil mourait et l'ancrage s'arrêtait sans aveu",
+        crate::crypto::tenant_nomme_dans_l_aveu(tid)
+    )
 }
 
 /// `P10.27-z` — LE CORPS DU TICK DE DÉTECTION POUR UN TENANT, extrait du planificateur pour être jugé seul.
@@ -450,7 +502,8 @@ pub(crate) fn ecrivain_sonde_avant_les_ecritures<'a>(
 }
 
 /// `P10.31-j` — LA MÊME SONDE, QUAND LA FAMILLE N'A RIEN COMPILÉ NI ÉVALUÉ CE TICK (les lignes de base dues ont toutes déjà
-/// traité leur tranche, ou aucune ne se décode) : la phrase de la reprise dirait « après la compilation ou l'évaluation »
+/// traité leur tranche, ou aucune ne se décode ; les règles de risque dues sont toutes sans cible ; les corrélations dues
+/// ont toutes des étapes indécodables) : la phrase de la reprise dirait « après la compilation ou l'évaluation »
 /// d'une évaluation qui n'a pas eu lieu. L'aveu est celui de la phase 3 de `run_due_rules` sans règle évaluée
 /// (`tick_aveugle_par_transaction_orpheline_aux_ecritures_sans_evaluation`) ; tout le reste (crochet, verrou, compte,
 /// retour) est celui de `ecrivain_sonde_avant_les_ecritures`.
@@ -727,8 +780,8 @@ pub(crate) const BOUCLE_RETENTION: &str = "retention";
 /// LIRE, et un processus qui redémarre souvent ré-ancre à chaque boot, donc n'est jamais accusé.
 ///
 /// REPRENDRE, ET NON MOURIR — LA RAISON EST MESURÉE, PAS CHOISIE :
-///   1. c'est ce que fait le seul filet de boucle qui existe déjà ici (`spawn_rule_scheduler` : un
-///      `catch_unwind` PAR TENANT, `bilan.panique(tid)`, `eprintln`, et on continue) ;
+///   1. c'est ce que fait le seul filet de boucle qui existe déjà ici (`spawn_rule_scheduler`, par
+///      `corps_de_detection_sous_filet` : un `catch_unwind` PAR TENANT, l'aveu au bilan, `eprintln`, et on continue) ;
 ///   2. le verrou d'écriture est un `parking_lot::Mutex` (`main.rs`), qui N'EMPOISONNE PAS : un panic
 ///      tenu sous le verrou le rend proprement, donc la passe suivante peut écrire. Sous
 ///      `std::sync::Mutex`, reprendre fabriquerait une boucle qui panique à chaque `lock()` — c'est
@@ -759,12 +812,9 @@ pub(crate) fn passe_de_retention_sous_filet(
         // pas les autres d'être purgés ni leur chaîne d'être ancrée.
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| passe(handle, db_path)));
         if res.is_err() {
-            bilan.panique(tid);
-            eprintln!(
-                "[retention] panic capturé dans la passe de rétention (tenant '{tid}' isolé) — la boucle \
-                 qui ANCRE le journal d'intégrité SURVIT et le dit ; sans ce filet, le fil mourait et \
-                 l'ancrage s'arrêtait sans aveu"
-            );
+            // `P10.31-j` — le bilan publié ne nomme le tenant qu'en mode à un tenant ; le journal le nomme toujours.
+            bilan.panique(tenant_nomme_dans_le_bilan_publie(tenants, tid));
+            eprintln!("{}", ligne_de_la_passe_de_retention_qui_a_panique(tid));
         }
     });
     // `P10.20-b` — une liste des tenants non lue n'a appelé aucune passe : sans son aveu, le bilan publié serait un

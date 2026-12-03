@@ -162,7 +162,7 @@ mod cause_dediee_du_tick_aveugle_par_orpheline {
     fn cdo_source_illisible_garde_ses_autres_emplois() {
         let liste = crate::bilan_de_tick::tick_aveugle("règles", &rusqlite::Error::QueryReturnedNoRows);
         assert_eq!(liste.cause(), CAUSE_SOURCE_ILLISIBLE);
-        assert_eq!(crate::bilan_de_tick::corps_qui_a_panique("t-cdo").cause(), CAUSE_SOURCE_ILLISIBLE);
+        assert_eq!(crate::bilan_de_tick::corps_qui_a_panique(Some("t-cdo")).cause(), CAUSE_SOURCE_ILLISIBLE);
     }
 
     // ---------------------------------------------------------------- C : la reprise de phase 3, zéro ou une règle due

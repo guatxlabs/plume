@@ -316,7 +316,7 @@
             Mesure::Lue(n) => panic!("une famille aveugle a été absorbée dans un compte ({n})"),
         }
         let mut p = BilanDuPlanificateur::default();
-        p.panique("t1");
+        p.panique(Some("t1"));
         assert!(matches!(p.mesure(), Mesure::Illisible { .. }), "un tick qui a paniqué n'est pas un tick calme");
 
         // L'état de surface, dérivé — les quatre cas.

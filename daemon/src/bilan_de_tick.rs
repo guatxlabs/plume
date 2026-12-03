@@ -126,8 +126,10 @@ pub(crate) fn tick_aveugle_par_transaction_orpheline_aux_ecritures(boucle: &'sta
 }
 
 /// `P10.31-j` — LA REPRISE DES ÉCRITURES QUAND RIEN N'A ÉTÉ COMPILÉ NI ÉVALUÉ : la phase 3 de `run_due_rules` sans aucune
-/// règle due décodée (aucune, ou toutes indécodables et déjà comptées en abandons), et la reprise des lignes de base
-/// sans aucune évaluation (`boucles_de_fond::ecrivain_sonde_avant_les_ecritures_sans_evaluation`). La phrase de
+/// règle due décodée (aucune, ou toutes indécodables et déjà comptées en abandons), et, par
+/// `boucles_de_fond::ecrivain_sonde_avant_les_ecritures_sans_evaluation`, la reprise des lignes de base sans aucune
+/// évaluation, celle des règles de risque dues toutes sans cible (`rba::run_risk_rules`) et celle des corrélations dues
+/// toutes aux étapes indécodables (`detection_advanced::run_correlations`). La phrase de
 /// `tick_aveugle_par_transaction_orpheline_aux_ecritures` y dirait « après la compilation ou l'évaluation » d'une
 /// évaluation qui n'a pas eu lieu. Ce qui est vrai : la sonde a vu l'orpheline en reprenant le verrou, aucun élément dû
 /// n'a été compilé ni évalué, rien n'est écrit à cette reprise, la transaction n'est pas annulée. Même cause, même
@@ -144,13 +146,28 @@ pub(crate) fn tick_aveugle_par_transaction_orpheline_aux_ecritures_sans_evaluati
 }
 
 /// Le bilan d'un corps de tick qui a PANIQUÉ, rendu tel quel par un corps (`server::boucles_de_fond::
-/// tour_des_tenants_sous_bilan`) ou absorbé par `BilanDuPlanificateur::panique` : le même aveu, écrit une fois.
-pub(crate) fn corps_qui_a_panique(tenant: &str) -> BilanDeTick {
-    Mesure::Illisible {
-        cause: CAUSE_SOURCE_ILLISIBLE,
-        detail: format!("tenant {tenant} : le corps du tick a paniqué, le reste des familles n'a pas été évalué"),
-    }
+/// corps_de_detection_sous_filet`) ou absorbé par `BilanDuPlanificateur::panique` : le même aveu, écrit une fois.
+///
+/// `P10.31-j` — CE BILAN EST PUBLIÉ, ET SERVI À TOUT LECTEUR QUEL QUE SOIT SON TENANT (`scheduler.<boucle>_abandons_detail`
+/// de `/api/system/metrics`, détail des composants de `/api/system/health`, paquet de diagnostic). Il nommait le tenant
+/// dans tous les modes : en mode multi-tenant, le lecteur du tenant A lisait l'identifiant du tenant B, alors que la liste
+/// des tenants est réservée au super-administrateur. `tenant_seul` porte le nom du tenant en mode à UN tenant seulement
+/// (`Some`, le seul tenant `default` : la phrase d'avant, à l'octet) ; en mode multi-tenant il vaut `None`, le constructeur
+/// ne reçoit pas l'identifiant et la phrase dit qu'UN tenant a vu son corps paniquer, sans le nommer. Plusieurs tenants
+/// paniqués au même tour donnent autant de phrases, et le bilan du planificateur compte déjà ses familles aveugles. Le nom
+/// part au journal du démon, que seul l'exploitant lit (`server::boucles_de_fond`, lignes du planificateur et de la
+/// rétention).
+pub(crate) fn corps_qui_a_panique(tenant_seul: Option<&str>) -> BilanDeTick {
+    let detail = match tenant_seul {
+        Some(tenant) => format!("tenant {tenant} : le corps du tick a paniqué, le reste des familles n'a pas été évalué"),
+        None => CORPS_D_UN_TENANT_QUI_A_PANIQUE.to_string(),
+    };
+    Mesure::Illisible { cause: CAUSE_SOURCE_ILLISIBLE, detail }
 }
+
+/// `P10.31-j` — la phrase publiée d'un corps qui a paniqué en mode multi-tenant : aucun identifiant de tenant.
+pub(crate) const CORPS_D_UN_TENANT_QUI_A_PANIQUE: &str = "un tenant (nommé au seul journal du démon) : le corps du tick a \
+     paniqué, le reste des familles de ce tenant n'a pas été évalué";
 
 /// LE BILAN D'UN TICK DU PLANIFICATEUR, toutes familles et tous tenants confondus. Additif : chaque
 /// famille y verse son bilan, et le résultat reste ILLISIBLE dès qu'une seule l'a été — la première
@@ -173,9 +190,9 @@ impl BilanDuPlanificateur {
     }
 
     /// Un corps de tick qui a PANIQUÉ (capturé par le planificateur) n'a rien évalué de ce qu'il
-    /// restait à faire : c'est un tick aveugle, pas un tick calme.
-    pub(crate) fn panique(&mut self, tenant: &str) {
-        self.absorber(corps_qui_a_panique(tenant));
+    /// restait à faire : c'est un tick aveugle, pas un tick calme. `tenant_seul` : voir `corps_qui_a_panique`.
+    pub(crate) fn panique(&mut self, tenant_seul: Option<&str>) {
+        self.absorber(corps_qui_a_panique(tenant_seul));
     }
 
     /// Le même bilan, au format d'UNE famille — pour une boucle qui absorbe des sous-bilans (une

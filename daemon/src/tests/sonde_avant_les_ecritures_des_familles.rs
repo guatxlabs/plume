@@ -164,9 +164,16 @@ mod sonde_avant_les_ecritures_des_familles {
             .unwrap();
     }
 
-    /// Étapes vides : l'évaluation échoue, `last_run` avance quand même (une écriture après la reprise).
+    /// Une étape qui COMPILE et dont l'évaluation échoue (pas de colonne `ts`) : `last_run` avance quand même (une écriture
+    /// après la reprise). `P10.31-j` (vague CT) — les étapes étaient `'[]'`, refusées par `parse_corr_steps` avant toute
+    /// compilation : la reprise y dit désormais « sans évaluation », et ce témoin juge la reprise d'après la compilation.
     fn saef_correlation(db: &Arc<Mutex<Connection>>) {
-        db.lock().execute("INSERT INTO correlation(name,enabled,steps,interval_s) VALUES('saef',1,'[]',300)", []).unwrap();
+        db.lock()
+            .execute(
+                "INSERT INTO correlation(name,enabled,steps,interval_s) VALUES('saef',1,'[{\"query\":\"search source=saef | stats count by source\"}]',300)",
+                [],
+            )
+            .unwrap();
     }
 
     fn saef_ligne_de_base(db: &Arc<Mutex<Connection>>) {

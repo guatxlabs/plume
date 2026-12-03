@@ -159,7 +159,16 @@ struct CorrEval {
     window_s: i64,
     matched: Vec<(String, String)>, // (entity, detail)
     ok: bool,
+    /// `P10.31-j` — la corrélation a-t-elle atteint la compilation de ses étapes ? Faux quand ses étapes ne se décodent
+    /// pas (`parse_corr_steps` refuse : JSON invalide, `'[]'` — le défaut de la colonne `steps`) : elle est comptée en
+    /// échec d'éval sans qu'aucune requête ait été compilée, et l'aveu de la reprise le dit si aucune autre ne l'a été.
+    /// Vrai dès les étapes décodées, quelle que soit l'issue de leur compilation (comme une règle de risque refusée).
+    compilee: bool,
 }
+
+/// `P10.31-j` — le nom de corrélation qui, sous les témoins seuls, fait paniquer le fil d'évaluation (`eval_correlation`).
+#[cfg(test)]
+pub(crate) const CORRELATION_QUI_PANIQUE_SOUS_LES_TEMOINS: &str = "temoin-correlation-qui-panique";
 
 /// Évalue une corrélation : exécute chaque étape (connexion lecture read-only, budget interactif), extrait
 /// (entité, ts) par étape, puis apparie la séquence par entité. FAIL-CLOSED : toute étape en erreur / sans
@@ -168,14 +177,22 @@ fn eval_correlation(
     db_path: &str, id: i64, name: &str, key_field: &str, entity_type: &str, steps_json: &str,
     window_s: i64, severity: i64, mitre: &str, risk_score: i64,
 ) -> CorrEval {
+    // `P10.31-j` — SOUS LES TÉMOINS SEULS : la corrélation qui porte ce nom fait paniquer son fil d'évaluation, pour juger
+    // le repli de `run_correlations` (fil joint en erreur). Absent du binaire de production.
+    #[cfg(test)]
+    if name == CORRELATION_QUI_PANIQUE_SOUS_LES_TEMOINS {
+        panic!("panique fabriquée par un témoin dans le fil d'évaluation d'une corrélation");
+    }
     let mut fail = CorrEval {
         id, name: name.to_string(), entity_type: entity_type.to_string(), key_field: key_field.to_string(),
-        severity, mitre: mitre.to_string(), risk_score, window_s, matched: Vec::new(), ok: false,
+        severity, mitre: mitre.to_string(), risk_score, window_s, matched: Vec::new(), ok: false, compilee: false,
     };
     let steps = match parse_corr_steps(steps_json) {
         Ok(s) => s,
-        Err(_) => return fail, // config cassée -> échec d'éval (jamais un « tout clair »)
+        Err(_) => return fail, // config cassée -> échec d'éval (jamais un « tout clair »), rien de compilé
     };
+    // Étapes décodées (au moins une, `parse_corr_steps` refuse un tableau vide) : la compilation de la première suit.
+    fail.compilee = true;
     // Par étape : map entité -> timestamps triés. Toute étape en échec -> abandon fail-closed.
     let mut per_step: Vec<HashMap<String, Vec<i64>>> = Vec::with_capacity(steps.len());
     for st in &steps {
@@ -264,7 +281,8 @@ fn ecrire_l_etat_de_la_correlation(conn: &Connection, id: i64, now_ts: i64, a_ti
 /// ratée, ou (`P10.20-b`) une écriture au moins refusée par le moteur — alerte, contribution de risque, résolution,
 /// `last_fired`, `last_run` —, une par corrélation quel que soit le nombre de ses refus.
 /// `P10.31-j` — `Illisible` aussi, nommant « corrélations », si l'écrivain porte une transaction orpheline quand la phase 3
-/// reprend le verrou : rien n'est écrit.
+/// reprend le verrou : rien n'est écrit. L'aveu dit « après la compilation ou l'évaluation » si une corrélation due au
+/// moins a décodé ses étapes, et qu'aucun élément dû n'a été compilé ni évalué sinon.
 pub(crate) fn run_correlations(db: &Arc<Mutex<Connection>>, db_path: &str) -> crate::bilan_de_tick::BilanDeTick {
     let now_ts = now();
     let mut abandonnees = 0u32;
@@ -313,14 +331,23 @@ pub(crate) fn run_correlations(db: &Arc<Mutex<Connection>>, db_path: &str) -> cr
                 // DURCISSEMENT (#25) : un worker EMPOISONNÉ (panic dans eval_correlation) ne doit PAS avorter
                 // TOUT le balayage. On le traite comme un ÉCHEC D'ÉVAL (ok=false, id=0 -> UPDATE no-op en
                 // phase 3) : aucun groupe ouvert résolu, aucune contribution risk fabriquée (fail-closed).
-                .map(|h| h.join().unwrap_or_else(|_| CorrEval { id: 0, name: String::new(), entity_type: String::new(), key_field: String::new(), severity: 0, mitre: String::new(), risk_score: 0, window_s: 0, matched: Vec::new(), ok: false }))
+                // `P10.31-j` — `compilee` vrai : l'étape de la panique est inconnue, l'aveu de la reprise reste celui d'après
+                // la compilation ou l'évaluation (le décodage des étapes ne panique pas, il rend une erreur).
+                .map(|h| h.join().unwrap_or_else(|_| CorrEval { id: 0, name: String::new(), entity_type: String::new(), key_field: String::new(), severity: 0, mitre: String::new(), risk_score: 0, window_s: 0, matched: Vec::new(), ok: false, compilee: true }))
                 .collect()
         });
         results.extend(chunk_res);
     }
     // Phase 3 : écritures groupées sous verrou.
     // `P10.31-j` — la phase 2 a tourné hors du verrou : sonde reprise avant d'écrire (une orpheline vue = tick aveugle).
-    let conn = match crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures(db, "corrélations", SITE_ECRITURES_DES_CORRELATIONS) {
+    // Aucune corrélation due n'a atteint la compilation (toutes aux étapes indécodables) : l'aveu est celui de la reprise
+    // sans évaluation, comme les règles de risque toutes sans cible ; sinon celui d'après la compilation ou l'évaluation.
+    let sondee = if results.iter().any(|ev| ev.compilee) {
+        crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures(db, "corrélations", SITE_ECRITURES_DES_CORRELATIONS)
+    } else {
+        crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures_sans_evaluation(db, "corrélations", SITE_ECRITURES_DES_CORRELATIONS)
+    };
+    let conn = match sondee {
         Ok(c) => c,
         Err(aveugle) => return aveugle,
     };

@@ -143,7 +143,9 @@ pub(crate) const SITE_CONTRIBUTIONS_ET_ETAT_DU_RISQUE: &str = "contributions et 
 /// d'une règle évaluée qui ne rapporte rien. `P10.20-b` : compte aussi une règle dont une contribution au moins a
 /// été refusée par le moteur (une par règle, `last_run` non avancé ; la dédup n'est pas un refus).
 /// `P10.31-j` — `Illisible` aussi, nommant « règles de risque », si l'écrivain porte une transaction orpheline quand la
-/// phase 3 reprend le verrou : aucune contribution ni `last_run` écrits.
+/// phase 3 reprend le verrou : aucune contribution ni `last_run` écrits. L'aveu dit « après la compilation ou
+/// l'évaluation » si une règle due au moins a été compilée, et qu'aucun élément dû n'a été compilé ni évalué sinon (toutes
+/// sans cible).
 pub(crate) fn run_risk_rules(db: &Arc<Mutex<Connection>>, db_path: &str) -> crate::bilan_de_tick::BilanDeTick {
     let now_ts = now();
     let mut abandonnees = 0u32;
@@ -185,6 +187,9 @@ pub(crate) fn run_risk_rules(db: &Arc<Mutex<Connection>>, db_path: &str) -> crat
     struct Contrib { rule_id: i64, entity_type: String, entity: String, score: i64, reason: String, mitre: String, severity: i64, window_s: i64 }
     let mut contribs: Vec<Contrib> = Vec::new();
     let ran: Vec<i64> = due.iter().map(|d| d.0).collect();
+    // `P10.31-j` — une règle due au moins a-t-elle atteint sa compilation ce tick ? Une règle sans cible est comptée et
+    // sautée AVANT : si toutes les dues sont dans ce cas, rien n'a été compilé ni évalué, et l'aveu de la reprise le dit.
+    let mut une_regle_compilee = false;
     for (id, name, query, is_soql, window_s, severity, risk_score, mitre, etype, efield) in &due {
         // Sans entité cible (type/champ), impossible d'attribuer le risque -> aucune contribution (fail-safe),
         // mais une règle de risque sans cible est une règle qui ne contribuera JAMAIS : comptée.
@@ -192,6 +197,7 @@ pub(crate) fn run_risk_rules(db: &Arc<Mutex<Connection>>, db_path: &str) -> crat
             abandonnees += 1;
             continue;
         }
+        une_regle_compilee = true;
         let sql = match rule_sql(query, *is_soql, *window_s) {
             Ok(s) => s,
             Err(_) => {
@@ -244,7 +250,14 @@ pub(crate) fn run_risk_rules(db: &Arc<Mutex<Connection>>, db_path: &str) -> crat
     }
     // Phase 3 : écritures groupées sous un seul verrou (contributions dédupliquées + avance de last_run).
     // `P10.31-j` — la phase 2 a tourné hors du verrou : sonde reprise avant d'écrire (une orpheline vue = tick aveugle).
-    let conn = match crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures(db, "règles de risque", SITE_CONTRIBUTIONS_ET_ETAT_DU_RISQUE) {
+    // Aucune règle due compilée (toutes sans cible) : l'aveu est celui de la reprise sans évaluation, comme la phase 3 de
+    // `run_due_rules` et les lignes de base ; avec une règle compilée au moins (même refusée), celui d'après l'évaluation.
+    let sondee = if une_regle_compilee {
+        crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures(db, "règles de risque", SITE_CONTRIBUTIONS_ET_ETAT_DU_RISQUE)
+    } else {
+        crate::server::boucles_de_fond::ecrivain_sonde_avant_les_ecritures_sans_evaluation(db, "règles de risque", SITE_CONTRIBUTIONS_ET_ETAT_DU_RISQUE)
+    };
+    let conn = match sondee {
         Ok(c) => c,
         Err(aveugle) => return aveugle,
     };

@@ -322,11 +322,6 @@
  ],
  "freshness.js": [
   "Enter",
-  "calme (collecte saine, source peu active)",
-  "en attente — déclaré, pas encore de donnée",
-  "en retard — cadence déclarée dépassée",
-  "frais (donnée < 15 min)",
-  "muet — plus rien n'arrive, toutes sources confondues",
   "tous hôtes confondus"
  ],
  "help.js": [

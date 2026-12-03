@@ -135,18 +135,31 @@ function cadenceLabel(s) {
   return faceDansLaLangue(MOTS_DE_LA_CADENCE_DECLAREE.sans_cadence);
 }
 // D'OÙ vient la cadence affichée, en clair : la sonde du démon, l'exploitant (avec sa date), ou personne.
+// `P10.32-s` — l'infobulle de la colonne Cadence, dans la langue de l'écran : des faces rangées côte à côte, le français
+// celui d'avant à l'octet. Le nom du déclarant et `cadence_declarant` sont des valeurs servies, collées telles quelles.
+const MOTS_DE_L_INFOBULLE_DE_CADENCE = {
+  evenementielle_par: { fr: 'déclarée événementielle par {qui}{le}', en: 'declared event-driven by {qui}{le}' },
+  evenementielle: {
+    fr: ' — le débit dépend d\'une activité extérieure : un silence ne prouve rien, cette source ne sera jamais « en retard ».',
+    en: ' — the flow depends on an outside activity: a silence proves nothing, this source will never be “late”.' },
+  continue: { fr: ' — au-delà de trois cycles sans donnée, le statut passe « en retard ».', en: ' — beyond three cycles without data, the status turns “late”.' },
+  rythme: { fr: ' Rythme observé sur 24 h : ~1 donnée / {age}.', en: ' Rhythm observed over 24 h: ~1 data point / {age}.' },
+  personne: {
+    fr: 'Personne ne l\'a déclarée : ni une sonde du démon, ni l\'exploitant. Ce n\'est pas un défaut de collecte — la console ignore simplement le rythme attendu, donc cette source ne peut pas être « en retard ».',
+    en: 'Nobody declared it: neither a daemon probe nor the operator. This is not a collection fault — the console simply does not know the expected rhythm, so this source cannot be “late”.' },
+};
 function cadenceTitre(s) {
+  const le = s.cadence_le ? faceDansLaLangue(MOTS_DE_L_INVENTAIRE_DES_SOURCES.le, { date: fmtTs(s.cadence_le) }) : '';
+  const rythme = s.observed_interval_s ? faceDansLaLangue(MOTS_DE_L_INFOBULLE_DE_CADENCE.rythme, { age: humanAge(s.observed_interval_s) }) : '';
   if (s.cadence_declaree === 'evenementielle') {
-    return (s.cadence_par ? 'déclarée événementielle par ' + s.cadence_par + (s.cadence_le ? ' le ' + fmtTs(s.cadence_le) : '') : s.cadence_declarant || '')
-      + ' — le débit dépend d\'une activité extérieure : un silence ne prouve rien, cette source ne sera jamais « en retard ».';
+    return (s.cadence_par ? faceDansLaLangue(MOTS_DE_L_INFOBULLE_DE_CADENCE.evenementielle_par, { qui: s.cadence_par, le }) : s.cadence_declarant || '')
+      + faceDansLaLangue(MOTS_DE_L_INFOBULLE_DE_CADENCE.evenementielle);
   }
   if (s.cadence_declaree === 'continue') {
-    return (s.cadence_par ? 'déclarée par ' + s.cadence_par + (s.cadence_le ? ' le ' + fmtTs(s.cadence_le) : '') : s.cadence_declarant || '')
-      + ' — au-delà de trois cycles sans donnée, le statut passe « en retard ».'
-      + (s.observed_interval_s ? ' Rythme observé sur 24 h : ~1 donnée / ' + humanAge(s.observed_interval_s) + '.' : '');
+    return (s.cadence_par ? faceDansLaLangue(MOTS_DE_L_INVENTAIRE_DES_SOURCES.declaree_par, { qui: s.cadence_par, le }) : s.cadence_declarant || '')
+      + faceDansLaLangue(MOTS_DE_L_INFOBULLE_DE_CADENCE.continue) + rythme;
   }
-  return 'Personne ne l\'a déclarée : ni une sonde du démon, ni l\'exploitant. Ce n\'est pas un défaut de collecte — la console ignore simplement le rythme attendu, donc cette source ne peut pas être « en retard ».'
-    + (s.observed_interval_s ? ' Rythme observé sur 24 h : ~1 donnée / ' + humanAge(s.observed_interval_s) + '.' : '');
+  return faceDansLaLangue(MOTS_DE_L_INFOBULLE_DE_CADENCE.personne) + rythme;
 }
 
 // Le marquage / acquittement est un geste ÉDITORIAL : editor et admin (miroir du path-guard RBAC editor+).

@@ -111,7 +111,7 @@ function rangeeDeChiffres(chiffres) {
 const RENVOIS = {
   '#freshness-view': {
     nom: LANG === 'en' ? 'Source freshness' : 'Fraîcheur des sources',
-    titre: LANG === 'en' ? 'Collection health per feed, grouped by state (fresh / quiet / late / waiting / mute): Data → Source freshness.' : 'Santé de collecte par flux, groupée par état (frais / calme / en retard / en attente / muet) : Données → Fraîcheur des sources.',
+    titre: LANG === 'en' ? 'Collection health per feed, grouped by state (fresh / quiet / late / pending / down): Data → Source freshness.' : 'Santé de collecte par flux, groupée par état (frais / calme / en retard / en attente / muet) : Données → Fraîcheur des sources.',
   },
   '#sources': {
     nom: LANG === 'en' ? 'Source inventory' : 'Inventaire des sources',
@@ -447,16 +447,25 @@ function motDesComptesNonLus(comptes) {
 const pastilleDEtat = (etat) => (ETAT_DE_SOURCE[etat] ? ETAT_DE_SOURCE[etat].dot : 'calme');
 const couleurDEtat = (etat) => (ETAT_DE_SOURCE[etat] ? ETAT_DE_SOURCE[etat].txt : 'bad');
 // libellé d'en-tête de groupe quand on regroupe PAR ÉTAT
-const FSTATE_LBL = { muet: 'muet — plus rien n\'arrive, toutes sources confondues', en_retard: 'en retard — cadence déclarée dépassée', attente: 'en attente — déclaré, pas encore de donnée', frais: 'frais (donnée < 15 min)', calme: 'calme (collecte saine, source peu active)' };
-// `P10.20-b` (rang 2) — LE LIBELLÉ LONG DE `non_lu` VIT HORS DE LA TABLE, et c'est mesuré plutôt que
-// stylistique : posé DANS le littéral d'objet, son choix `LANG` faisait sortir ses CINQ voisins de la
-// colonne hors-regard de la garde du lexique — cinq libellés avoués depuis toujours cessaient de
-// l'être sans que rien n'ait changé pour eux. Il est bilingue par construction, ses voisins restent
-// jugés comme avant, et il DIT que ce mot n'est pas un état de collecte.
+// `P10.32-s` — en-tête de groupe ET infobulle de vignette : une table à deux langues, le français celui d'avant à l'octet.
+const MOTS_DU_LIBELLE_LONG_D_ETAT = {
+  muet: { fr: 'muet — plus rien n\'arrive, toutes sources confondues', en: 'down — nothing arrives any more, all sources combined' },
+  en_retard: { fr: 'en retard — cadence déclarée dépassée', en: 'late — declared cadence exceeded' },
+  attente: { fr: 'en attente — déclaré, pas encore de donnée', en: 'pending — declared, no data yet' },
+  frais: { fr: 'frais (donnée < 15 min)', en: 'fresh (data < 15 min)' },
+  calme: { fr: 'calme (collecte saine, source peu active)', en: 'quiet (healthy collection, source not very active)' },
+};
+const MOTS_DE_L_EN_TETE_DE_GROUPE = { plier: { fr: 'Plier / déplier {etat}', en: 'Collapse / expand {etat}' } };
+// `P10.20-b` (rang 2) — LE LIBELLÉ LONG DE `non_lu` VIT HORS DE LA TABLE : un choix `LANG` posé dans un
+// littéral d'objet fait sortir tous ses voisins de la colonne hors-regard de la garde du lexique. Ses
+// cinq voisins sont désormais des faces {fr, en} de `MOTS_DU_LIBELLE_LONG_D_ETAT` (`P10.32-s`) et ont
+// quitté le relevé hors-regard ; lui reste un choix `LANG`, bilingue par construction, et il DIT que ce
+// mot n'est pas un état de collecte.
 const FSTATE_LBL_NON_LU = LANG === 'en'
   ? 'NOT READ — the daemon could not judge this feed; this is not a collection state'
   : 'NON LU — le démon n\'a pas pu juger ce flux ; ce n\'est pas un état de collecte';
-const libelleLongDEtat = (etat) => (etat === 'non_lu' ? FSTATE_LBL_NON_LU : (FSTATE_LBL[etat] || etat));
+const libelleLongDEtat = (etat) => (etat === 'non_lu' ? FSTATE_LBL_NON_LU
+  : MOTS_DU_LIBELLE_LONG_D_ETAT[etat] ? faceDansLaLangue(MOTS_DU_LIBELLE_LONG_D_ETAT[etat]) : etat);
 // LE RANG DE TRI vient de la même table canonique : panne en haut ; puis en retard, en attente, frais, calme.
 // `P10.32-s` — l'unité des jours suit la langue (« j » / « d »), comme `humanAge` de core.js ; le français est inchangé.
 const age = s => s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + (LANG === 'en' ? ' d' : ' j');
@@ -778,10 +787,11 @@ function blocDesFamillesNonLues(familles) {
     ? 'The statement that LISTS this whole family of feeds did not start. This is not “no feed of this kind is reporting”: the list served carries NONE of them.'
     : "L'énoncé qui LISTE cette famille entière de flux n'a pas démarré. Ce n'est pas « aucun flux de ce type ne remonte » : la liste servie n'en porte AUCUN.";
   const lignes = familles.map(f => {
-    const cause = String(f.cause != null ? f.cause : '').trim();
+    // `P10.32-s` — la cause par la formulation partagée (`faceDeLaCause`) : dans la langue de l'écran, et une cause
+    // absente, vide, faite de blancs ou d'une autre forme qu'un texte se dit « cause non servie », jamais un blanc.
     return `<div class="kv" title="${esc(survol)}"><span><span class="fdot ${pastilleDEtat('non_lu')}"></span>${esc(f.name)}` +
       ` <span class="muted fkind">${esc(motDuGroupeDeSources())}</span>` +
-      (cause ? ` <span class="muted fkind">${esc('« ' + cause + ' »')}</span>` : '') +
+      ` <span class="muted fkind" data-cause-de-la-famille="1">${esc(faceDeLaCause(f.cause))}</span>` +
       `</span><b class="${couleurDEtat('non_lu')}">${esc(mot)}</b></div>`;
   }).join('');
   return `<div class="bad" style="font-weight:600;margin-bottom:8px">${ic('warn')} ${esc(motDesFamillesNonLues(familles.length))}</div>${lignes}`;
@@ -910,14 +920,15 @@ function renderFreshnessDetail(d) {
     // dont RIEN n'a été mesuré. La cause est collée telle quelle, sur la ligne, pour le lecteur qui
     // parcourt la liste sans remonter au bandeau.
     if (f.non_lu) {
-      // `P10.32-s` — une cause absente ou d'une autre forme qu'un texte se dit « cause non servie », jamais un blanc.
+      // `P10.32-s` — la cause passe par la formulation partagée (`faceDeLaCause`), dans la langue de l'écran ; une cause
+      // absente ou d'une autre forme qu'un texte se dit « cause non servie », jamais un blanc.
       const cause = causeServie(f.cause);
       const mot = LANG === 'en' ? 'not read' : 'non lu';
       const survol = LANG === 'en'
         ? 'The daemon could not read this feed this time. Neither its age nor its volume is established, and this feed is NOT silent — it was not observed.'
         : "Le démon n'a pas pu lire ce flux cette fois-ci. Ni son âge ni son volume ne sont établis, et ce flux n'est PAS muet — il n'a pas été observé.";
       return `<div class="kv" title="${esc(survol)}"><span><span class="fdot ${pastilleDEtat(st)}"></span>${esc(f.name)}` +
-        (cause !== null ? ` <span class="muted fkind">${esc('« ' + cause + ' »')}</span>` : ` <span class="muted fkind" data-cause-non-servie="1">${esc(faceDeLaCause(null))}</span>`) +
+        (cause !== null ? ` <span class="muted fkind" data-cause-de-la-lecture-ratee="1">${esc(faceDeLaCause(cause))}</span>` : ` <span class="muted fkind" data-cause-non-servie="1">${esc(faceDeLaCause(null))}</span>`) +
         `</span><b class="${couleurDEtat(st)}">${esc(mot)}</b></div>`;
     }
     if (f.kind === 'metric') {
@@ -1005,7 +1016,7 @@ function renderFreshnessDetail(d) {
     const collapsed = S.freshCollapsed.has('cat:' + cat);
     const lbl = libelleLongDEtat(cat);
     html += `<div class="fgroup${collapsed ? ' collapsed' : ''}" data-cat="${esc(cat)}">` +
-      `<button type="button" class="fgrouphd" aria-expanded="${collapsed ? 'false' : 'true'}" title="Plier / déplier ${esc(lbl)}">` +
+      `<button type="button" class="fgrouphd" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(faceDansLaLangue(MOTS_DE_L_EN_TETE_DE_GROUPE.plier, { etat: lbl }))}">` +
       `${ic('chevdown')}<span class="fdot ${pastilleDEtat(cat)}"></span><span class="fglbl">${esc(lbl)}</span><span class="fgcount">${arr.length}</span></button>` +
       // `P11.21-b` — LE PANNEAU PORTE UN NOM, ET CE NOM EST DÉRIVÉ, JAMAIS INVENTÉ. `disclosure` ne pose
       // `aria-controls` que depuis l'identifiant du panneau ; sans lui, le bouton ne NOMME pas la région

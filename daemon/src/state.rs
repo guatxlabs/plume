@@ -1411,7 +1411,8 @@ static LISTE_DES_TENANTS_ACTIFS_NON_LUE_DITE: std::sync::atomic::AtomicBool = st
 
 /// LE TOUR SAUTÉ, COMPTÉ À CHAQUE APPEL et DIT UNE FOIS par panne (la forme de `ingest::dire_le_catalogue_non_lu` :
 /// la ligne à la première occurrence, oubliée à la prochaine lecture réussie, si bien qu'une panne suivante est dite
-/// à son tour). La cause du moteur va au journal et à la dernière cause du compte, jamais ailleurs.
+/// à son tour). La cause du moteur va au journal et à la dernière cause du compte, jamais ailleurs ; `P10.31-j` — la
+/// dernière cause est servie par la phrase fixe de `metrics::cause_servie_d_un_tick_aveugle`, jamais par ce texte.
 fn dire_la_liste_des_tenants_actifs_non_lue(cause: &rusqlite::Error) {
     use std::sync::atomic::Ordering::Relaxed;
     crate::metrics::TICKS_AVEUGLES_TOTAL.fetch_add(1, Relaxed);
@@ -1487,12 +1488,15 @@ pub(crate) fn for_each_active_tenant<F: FnMut(&str, &Arc<Mutex<Connection>>, &st
             tenants
         }
         Err(cause) => {
+            // `P10.31-j` — le bilan est publié à tout lecteur de tout tenant : il porte la classe de cause, jamais le
+            // texte du moteur du plan de contrôle, qui part au journal (une ligne par panne, ci-dessus).
             dire_la_liste_des_tenants_actifs_non_lue(&cause);
             return crate::mesure_environnement::Mesure::Illisible {
                 cause: crate::bilan_de_tick::cause_sql(&cause),
                 detail: format!(
-                    "liste des tenants actifs NON LUE ({cause}) : aucun tenant n'a été parcouru ce tour \
-                     ({BALAYAGE_DE_LA_LISTE_DES_TENANTS_ACTIFS})"
+                    "liste des tenants actifs NON LUE ({}) : aucun tenant n'a été parcouru ce tour \
+                     ({BALAYAGE_DE_LA_LISTE_DES_TENANTS_ACTIFS})",
+                    crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL
                 ),
             };
         }

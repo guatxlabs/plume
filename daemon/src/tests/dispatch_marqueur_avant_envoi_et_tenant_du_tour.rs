@@ -577,10 +577,11 @@ mod dispatch_marqueur_avant_envoi_et_tenant_du_tour {
             "ventilation par raison : {s}"
         );
         // refus_1, refus_2, sans_effet, les deux tenants, le mode 0 et hors_marqueur_refuse (le corps qui panique ne
-        // dispatche rien).
+        // dispatche rien). `P10.31-j` (vague CV) — la dernière cause servie est la phrase fixe : le texte du moteur
+        // (`AW6_CAUSE_MARQUEUR`) est sur les lignes de journal jugées plus haut, jamais dans ce qui est servi.
         assert_eq!(
             s["ticks_aveugles"]["dispatch_marqueur"],
-            json!({ "n": 7, "derniere_cause": AW6_CAUSE_MARQUEUR }),
+            json!({ "n": 7, "derniere_cause": "cause au seul journal du démon" }),
             "un compte par alerte dont le marqueur est refusé : {s}"
         );
         let prom: Vec<String> = stdout.lines().filter_map(|l| l.split_once(&format!("{AW6_OBS}prom:")).map(|(_, r)| r.to_string())).collect();

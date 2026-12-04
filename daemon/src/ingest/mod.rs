@@ -1074,6 +1074,9 @@ fn oublier_le_tenant_non_ouvert_au_spool(tenant: &str) {
     }
 }
 
+/// `P10.31-j` — le chemin et le texte du système d'un spool non énuméré, dits au journal une fois par cause.
+static SPOOL_NON_ENUMERE_AU_JOURNAL: crate::bilan_de_tick::DetailAuJournal = crate::bilan_de_tick::DetailAuJournal::neuf();
+
 /// UN PASSAGE SUR LE SPOOL. REND SON BILAN (`P4.1-r`) : `Illisible` si le répertoire n'a pas pu être
 /// énuméré — la voie fichier de l'ingestion est alors MORTE pour ce passage, et le dire vaut mieux qu'un
 /// retour muet qui laissait la boucle tourner « normalement » ; `Lue(n)` sinon, `n` = fichiers
@@ -1081,11 +1084,24 @@ fn oublier_le_tenant_non_ouvert_au_spool(tenant: &str) {
 /// fichier illisible ou indécodable, batch refusé, panic capturé). Chaque abandon est aussi mis en quarantaine
 /// ou laissé en place, comme avant ; un lot dont la ligne du catalogue n'a pas été lue, ou dont le tenant actif
 /// n'a pas pu être ouvert, est TOUJOURS laissé en place.
+///
+/// `P10.31-j` — le bilan d'un spool non énuméré est publié à tout lecteur : il porte la classe de cause et une phrase
+/// fixe, jamais le chemin du spool ni le texte du système, qui partent au journal une fois tant que la même cause dure
+/// (`SPOOL_NON_ENUMERE_AU_JOURNAL` ; le passage revient toutes les cinq secondes).
 pub(crate) fn ingest_once(mgr: &TenantDbManager, spool: &str) -> crate::bilan_de_tick::BilanDeTick {
     use crate::mesure_environnement::{cause_io, Mesure};
     let rd = match std::fs::read_dir(spool) {
-        Ok(r) => r,
-        Err(e) => return Mesure::Illisible { cause: cause_io(&e), detail: format!("spool {spool} : {e}") },
+        Ok(r) => {
+            SPOOL_NON_ENUMERE_AU_JOURNAL.oublier();
+            r
+        }
+        Err(e) => {
+            SPOOL_NON_ENUMERE_AU_JOURNAL.dire(&format!("spool {spool} : {e}"));
+            return Mesure::Illisible {
+                cause: cause_io(&e),
+                detail: format!("spool : répertoire non énuméré ({})", crate::bilan_de_tick::TEXTE_DU_SYSTEME_AU_JOURNAL),
+            };
+        }
     };
     let mut abandonnes = 0u32;
     // `P10.20-b` — LES TENANTS TROUVÉS NON OUVERTS DANS CE PASSAGE : UNE SEULE TENTATIVE D'OUVERTURE PAR TENANT ET PAR

@@ -315,8 +315,11 @@ mod mesure_environnement_tests {
             "aucun nombre : le champ est ABSENT, pas à zéro");
         assert_eq!(illisible.pointer("/ingest/queue_depth_verdict").and_then(|v| v.as_str()), Some(VERDICT_ILLISIBLE));
         assert_eq!(illisible.pointer("/ingest/queue_depth_cause").and_then(|v| v.as_str()), Some(CAUSE_SOURCE_ABSENTE));
-        assert!(illisible.pointer("/ingest/queue_depth_detail").and_then(|v| v.as_str()).unwrap_or_default().contains("spool-absent"),
-            "le détail libre porte le chemin — il n'est JAMAIS une étiquette de série");
+        // `P10.31-j` (vague CV) — le détail servi ne porte plus le chemin (il part au journal) : une phrase fixe, jamais une
+        // étiquette de série.
+        let detail = illisible.pointer("/ingest/queue_depth_detail").and_then(|v| v.as_str()).unwrap_or_default();
+        assert!(detail.starts_with("file d'ingest : répertoire du spool non lu") && !detail.contains("spool-absent"),
+            "le détail servi est la phrase fixe, sans le chemin : {detail}");
     }
 
     /// LA SURFACE LA PLUS GRAVE : la santé par composant, dont la pastille alimente

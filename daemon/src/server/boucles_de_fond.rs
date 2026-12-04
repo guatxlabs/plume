@@ -1156,8 +1156,8 @@ mod filet_de_l_ancrage {
         assert!(vus.lock().is_empty(), "liste non lue : aucune passe appelée");
         let aveu = Mesure::Illisible {
             cause: CAUSE_FORME_INCONNUE,
-            detail: "1 famille(s) aveugle(s) ce tick — liste des tenants actifs NON LUE (no such table: tenant) : aucun \
-                     tenant n'a été parcouru ce tour (tenants_actifs) ; abandons comptés par ailleurs : 0"
+            detail: "1 famille(s) aveugle(s) ce tick — liste des tenants actifs NON LUE (texte du moteur au seul journal du \
+                     démon) : aucun tenant n'a été parcouru ce tour (tenants_actifs) ; abandons comptés par ailleurs : 0"
                 .to_string(),
         };
         assert_eq!(rendue, aveu, "la mesure RENDUE porte l'aveu de la liste non lue, jamais `Lue(0)`");

@@ -373,7 +373,24 @@ pub(crate) fn defaut_de_la_sentinelle_de_cecite_de(genre: &str) -> u64 {
 pub(crate) fn envoi_d_alerte_refuse_de(genre: &str) -> Option<(u64, String)> {
     ENVOIS_D_ALERTE_REFUSES.lock().ok().and_then(|m| m.get(genre).cloned())
 }
-/// Le compte et la dernière cause d'un balayage (`None` = jamais aveugle depuis le démarrage).
+/// `P10.31-j` — CE QUE LA SURFACE SERT COMME DERNIÈRE CAUSE D'UN TICK AVEUGLE. La ventilation `TICKS_AVEUGLES` est un
+/// état du PROCESSUS, servie à tout lecteur authentifié quel que soit son rôle et son tenant (`scheduler.ticks_aveugles`
+/// de `/api/system/metrics`, paquet de diagnostic) ; ses causes viennent pour la plupart du texte d'une erreur du moteur
+/// (`e.to_string()` aux sites des balayages, de la liste des tenants actifs, des marqueurs du dispatch et des escalades),
+/// qui peut nommer une table, une colonne ou un fragment de requête de la base d'un autre tenant. Une cause de l'ensemble
+/// fermé `mesure_environnement::CAUSES` est servie telle quelle ; toute autre l'est par cette phrase fixe. Le texte
+/// entier reste au journal du démon, écrit par chaque site à chaque tick aveugle (`phrase_d_un_tick_aveugle` et ses
+/// sœurs, une ligne par tick, jamais par lecteur), et dans la ventilation interne, que lit `tick_aveugle_de`.
+pub(crate) const CAUSE_AU_SEUL_JOURNAL: &str = "cause au seul journal du démon";
+pub(crate) fn cause_servie_d_un_tick_aveugle(cause: &str) -> &str {
+    if mesure_environnement::CAUSES.contains(&cause) {
+        cause
+    } else {
+        CAUSE_AU_SEUL_JOURNAL
+    }
+}
+/// Le compte et la dernière cause d'un balayage (`None` = jamais aveugle depuis le démarrage). La cause est le texte
+/// ENTIER du site (celui du journal) ; la surface sert `cause_servie_d_un_tick_aveugle` de ce texte.
 pub(crate) fn tick_aveugle_de(balayage: &str) -> Option<(u64, String)> {
     TICKS_AVEUGLES.lock().ok().and_then(|m| m.get(balayage).cloned())
 }
@@ -556,18 +573,59 @@ pub(crate) fn proc_self_cpu_rss() -> mesure_environnement::Mesure<(f64, u64)> {
 /// Nombre de fichiers en attente dans le spool (profondeur de file d'ingest). `Illisible` quand le
 /// répertoire est absent ou que son parcours s'interrompt — un répertoire disparu N'EST PAS une file
 /// vide.
+///
+/// `P10.31-j` — la mesure est SERVIE (`ingest.queue_depth_*` des métriques, composant `ingest` de la santé, paquet de
+/// diagnostic) à tout lecteur : son aveu porte la classe de cause et une phrase fixe, jamais le chemin du spool ni le
+/// texte du système, qui partent au journal une fois tant que la même cause dure (la mesure est relue à chaque lecture).
 pub(crate) fn spool_queue_depth(spool: &str) -> mesure_environnement::Mesure<u64> {
-    mesure_environnement::profondeur_file_depuis(std::path::Path::new(spool))
+    static AU_JOURNAL: crate::bilan_de_tick::DetailAuJournal = crate::bilan_de_tick::DetailAuJournal::neuf();
+    detail_au_journal(
+        mesure_environnement::profondeur_file_depuis(std::path::Path::new(spool)),
+        &AU_JOURNAL,
+        "file d'ingest",
+        "file d'ingest : répertoire du spool non lu",
+    )
+}
+
+/// `P10.31-j` — UNE MESURE SERVIE DONT L'AVEU PORTAIT UN CHEMIN ET LE TEXTE DU SYSTÈME : lue, elle passe telle quelle et
+/// la panne suivante sera dite ; illisible, le détail part au journal sous `sujet` (une fois par cause) et l'aveu servi
+/// garde sa cause et prend la phrase fixe `publie`.
+fn detail_au_journal<T>(
+    mesure: mesure_environnement::Mesure<T>,
+    au_journal: &crate::bilan_de_tick::DetailAuJournal,
+    sujet: &str,
+    publie: &str,
+) -> mesure_environnement::Mesure<T> {
+    match mesure {
+        mesure_environnement::Mesure::Illisible { cause, detail } => {
+            au_journal.dire(&format!("{sujet} : {detail}"));
+            mesure_environnement::Mesure::Illisible {
+                cause,
+                detail: format!("{publie} ({})", crate::bilan_de_tick::TEXTE_DU_SYSTEME_AU_JOURNAL),
+            }
+        }
+        lue => {
+            au_journal.oublier();
+            lue
+        }
+    }
 }
 
 /// `P4.1-v` — LES LOTS ÉCARTÉS, ET COMBIEN ILS SONT. Distinct de la profondeur de file : celle-ci dit
 /// combien ATTENDENT leur tour, celui-ci dit combien ont QUITTÉ la file sans jamais entrer en base.
 /// Le compte des abandons du DERNIER PASSAGE ne les couvre pas — il retombe à zéro dès la passe
 /// suivante, et un lot écarté ne revient jamais de lui-même. Répertoire absent = vrai zéro.
+/// `P10.31-j` — servie comme la profondeur de file : aveu sans chemin ni texte du système, détail au journal.
 pub(crate) fn spool_quarantine_depth(spool: &str) -> mesure_environnement::Mesure<u64> {
-    mesure_environnement::profondeur_quarantaine_depuis(std::path::Path::new(
-        &crate::state::repertoire_de_quarantaine(spool),
-    ))
+    static AU_JOURNAL: crate::bilan_de_tick::DetailAuJournal = crate::bilan_de_tick::DetailAuJournal::neuf();
+    detail_au_journal(
+        mesure_environnement::profondeur_quarantaine_depuis(std::path::Path::new(&crate::state::repertoire_de_quarantaine(
+            spool,
+        ))),
+        &AU_JOURNAL,
+        "quarantaine du spool",
+        "quarantaine du spool non lue",
+    )
 }
 
 /// Taille de la base (fichier principal + journal d'écriture) en octets — `stat` seulement, jamais un
@@ -857,6 +915,10 @@ pub(crate) fn component_health_avec(
 }
 
 /// LE CORPS DE `component_health`, fraîcheur des ticks ET pertes d'accès EN ENTRÉE.
+/// `P10.31-j` — le texte du moteur d'une santé du pipeline non lue, dit au journal une fois par cause ET PAR BASE : le
+/// composant est lu sur la base du tenant du lecteur, la lecture d'une base saine n'oublie pas la panne d'une autre.
+static PIPELINE_NON_LU_AU_JOURNAL: crate::bilan_de_tick::DetailAuJournalParBase = crate::bilan_de_tick::DetailAuJournalParBase::neuf();
+
 pub(crate) fn component_health_avec_pertes(
     conn: &Connection,
     spool: &str,
@@ -880,6 +942,9 @@ pub(crate) fn component_health_avec_pertes(
     // il ne cherche pas pourquoi sa base ne se lit plus. La lecture est désormais UNE, et son échec est
     // un troisième cas NOMMÉ, jamais un verdict.
     let dernier_point = crate::handlers::freshness::dernier_point_de_donnee(conn);
+    if dernier_point.is_ok() {
+        PIPELINE_NON_LU_AU_JOURNAL.oublier(db_path);
+    }
     let fresh = matches!(&dernier_point, Ok(Some(m)) if now_ts - m < 600);
     let queue = spool_queue_depth(spool);
     let had_data: Option<i64> = dernier_point.as_ref().ok().copied().flatten();
@@ -902,15 +967,24 @@ pub(crate) fn component_health_avec_pertes(
         // pour elle qu'on la prenait. JAUNE, comme la file non lisible juste au-dessus : la voie d'ingest
         // n'est pas constatée en panne (elle n'a pas été regardée), et l'état qui appelle un regard est
         // le seul honnête.
-        Some(_) if dernier_point.is_err() => (
-            "yellow",
-            format!(
-                "santé du pipeline d'ingest NON LUE ({}) : ce n'est PAS « aucune donnée ingérée » et ce \
-                 n'est pas « collecte arrêtée » — la dernière donnée reçue n'a pas pu être lue, donc ni \
-                 la fraîcheur ni l'existence de données ne sont établies ici.",
-                dernier_point.as_ref().err().map(|e| e.to_string()).unwrap_or_else(|| "cause non renseignée".into())
-            ),
-        ),
+        // `P10.31-j` — le détail du composant est servi à tout lecteur : le texte du moteur part au journal, une fois tant
+        // que la même cause dure sur la même base (le composant est relu à chaque lecture), jamais dans la phrase. La ligne
+        // nomme la base (son chemin, qui porte le répertoire du tenant en mode multi-tenant) : aucun tour n'est posé dans
+        // un gestionnaire, et l'exploitant doit savoir laquelle ne se lit pas.
+        Some(_) if dernier_point.is_err() => {
+            if let Err(e) = &dernier_point {
+                PIPELINE_NON_LU_AU_JOURNAL.dire(db_path, &format!("santé du pipeline d'ingest de la base {db_path} : {e}"));
+            }
+            (
+                "yellow",
+                format!(
+                    "santé du pipeline d'ingest NON LUE ({}) : ce n'est PAS « aucune donnée ingérée » et ce \
+                     n'est pas « collecte arrêtée » — la dernière donnée reçue n'a pas pu être lue, donc ni \
+                     la fraîcheur ni l'existence de données ne sont établies ici.",
+                    crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL
+                ),
+            )
+        }
         Some(_) if had_data.is_none() => ("idle", "aucune donnée encore ingérée".to_string()),
         Some(_) if fresh => ("green", "données fraîches (< 10 min)".to_string()),
         Some(_) => ("yellow", "aucune donnée récente (source calme ou collecte arrêtée)".to_string()),
@@ -1357,11 +1431,16 @@ pub(crate) fn gather_json(conn: &Connection, spool: &str, db_path: &str, schema_
     scheduler.insert("rollup_last_tick".into(), json!(SCHED_ROLLUP_LAST_TS.load(Ordering::Relaxed)));
     // `P10.7-f` (lot 106) — les balayages de fond qui n'ont pas pu lire leur liste de travail, par balayage.
     scheduler.insert("ticks_aveugles_total".into(), json!(TICKS_AVEUGLES_TOTAL.load(Ordering::Relaxed)));
+    // `P10.31-j` — la dernière cause servie est celle de l'ensemble fermé, ou la phrase fixe ; jamais le texte du moteur.
     scheduler.insert(
         "ticks_aveugles".into(),
         json!(TICKS_AVEUGLES
             .lock()
-            .map(|m| m.iter().map(|(k, (n, c))| (k.clone(), json!({ "n": n, "derniere_cause": c }))).collect::<serde_json::Map<String, Value>>())
+            .map(|m| {
+                m.iter()
+                    .map(|(k, (n, c))| (k.clone(), json!({ "n": n, "derniere_cause": cause_servie_d_un_tick_aveugle(c) })))
+                    .collect::<serde_json::Map<String, Value>>()
+            })
             .unwrap_or_default()),
     );
     // `P10.31-j` — les ticks aveugles par transaction orpheline, par leur cause (ensemble fermé d'une clé).

@@ -290,11 +290,13 @@ mod catalogue_non_lu_aux_derniers_appelants_de_la_projection {
             vus.sort();
             (vus, bilan)
         };
-        let non_lue = |cause: &'static str, moteur: &str| Mesure::Illisible {
+        // `P10.31-j` (vague CV) — le bilan publié ne porte plus le texte du moteur (`_moteur`, dit au journal, ligne
+        // jugée par `cj7_ligne_liste`) : la classe de cause et la phrase fixe.
+        let non_lue = |cause: &'static str, _moteur: &str| Mesure::Illisible {
             cause,
-            detail: format!(
-                "liste des tenants actifs NON LUE ({moteur}) : aucun tenant n'a été parcouru ce tour (tenants_actifs)"
-            ),
+            detail: "liste des tenants actifs NON LUE (texte du moteur au seul journal du démon) : aucun tenant n'a été \
+                     parcouru ce tour (tenants_actifs)"
+                .to_string(),
         };
         let tous = (vec!["cj7-a".to_string(), "cj7-b".to_string(), "default".to_string()], Mesure::Lue(0));
         assert_eq!(
@@ -360,8 +362,8 @@ mod catalogue_non_lu_aux_derniers_appelants_de_la_projection {
         let attendu = Mesure::Illisible {
             cause: CAUSE_FORME_INCONNUE,
             detail: format!(
-                "1 famille(s) aveugle(s) ce tick — liste des tenants actifs NON LUE ({CJ7_CAUSE_TABLE}) : aucun tenant \
-                 n'a été parcouru ce tour (tenants_actifs) ; abandons comptés par ailleurs : 0"
+                "1 famille(s) aveugle(s) ce tick — liste des tenants actifs NON LUE (texte du moteur au seul journal du \
+                 démon) : aucun tenant n'a été parcouru ce tour (tenants_actifs) ; abandons comptés par ailleurs : 0"
             ),
         };
         assert_eq!(mesure, attendu, "le tour rend l'aveu de la liste, jamais `Lue(0)`");

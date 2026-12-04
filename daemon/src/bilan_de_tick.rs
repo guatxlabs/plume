@@ -98,6 +98,66 @@ pub(crate) fn ligne_d_un_aveu_du_moteur(au_journal: &str) -> String {
     format!("[plume] tick de fond AVEUGLE{} : {au_journal}", tenant_du_tour_par_la_regle_de_forme())
 }
 
+/// `P10.31-j` — CE QU'UN TEXTE SERVI DIT À LA PLACE D'UN CHEMIN ET DU TEXTE DU SYSTÈME. Mêmes surfaces que le bilan des
+/// boucles (`TEXTE_DU_MOTEUR_AU_JOURNAL`) : un chemin du système de fichiers dit l'organisation de l'hôte (et, en mode
+/// multi-tenant, le répertoire d'un tenant) à quiconque lit les métriques.
+pub(crate) const TEXTE_DU_SYSTEME_AU_JOURNAL: &str = "chemin et texte du système au seul journal du démon";
+
+/// `P10.31-j` — LA LIGNE DE JOURNAL D'UN DÉTAIL RETIRÉ D'UN TEXTE SERVI (chemin, texte du système ou du moteur), de même
+/// forme que `ligne_d_un_aveu_du_moteur` : le tenant du tour par la règle de forme quand un tour l'a posé, rien sinon.
+pub(crate) fn ligne_d_un_detail_au_journal(au_journal: &str) -> String {
+    format!("[plume] détail au seul journal{} : {au_journal}", tenant_du_tour_par_la_regle_de_forme())
+}
+
+/// `P10.31-j` — UN DÉTAIL RETIRÉ D'UN TEXTE SERVI, DIT AU JOURNAL UNE FOIS TANT QUE LA MÊME CAUSE DURE. Les sites qui le
+/// portent sont rappelés à chaque passage (le spool toutes les cinq secondes) ou à chaque lecture (la santé, les
+/// métriques) : une ligne par appel en écrirait une par tick et une par lecteur. La ligne est écrite quand le détail
+/// diffère du dernier dit ; `oublier` (lecture réussie) fait dire la panne suivante à son tour.
+pub(crate) struct DetailAuJournal(std::sync::Mutex<Option<String>>);
+
+impl DetailAuJournal {
+    pub(crate) const fn neuf() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    pub(crate) fn dire(&self, au_journal: &str) {
+        let mut dernier = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if dernier.as_deref() != Some(au_journal) {
+            eprintln!("{}", ligne_d_un_detail_au_journal(au_journal));
+            *dernier = Some(au_journal.to_string());
+        }
+    }
+
+    pub(crate) fn oublier(&self) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// `P10.31-j` — LE MÊME MÉMO, UN PAR BASE. Un site relu sur la base du LECTEUR (la santé du pipeline, lue sur la base du
+/// tenant de la requête en mode multi-tenant) ne peut pas partager un mémo de processus : la lecture réussie d'un tenant
+/// sain ferait oublier la panne d'un autre, et chaque lecture du tenant cassé réécrirait sa ligne. Chaque base a donc son
+/// dernier détail dit, et seule sa propre lecture réussie l'oublie. La clé est le chemin de la base ; une entrée est
+/// retirée à la lecture réussie, si bien que la table ne garde que les bases en panne.
+pub(crate) struct DetailAuJournalParBase(std::sync::Mutex<std::collections::BTreeMap<String, String>>);
+
+impl DetailAuJournalParBase {
+    pub(crate) const fn neuf() -> Self {
+        Self(std::sync::Mutex::new(std::collections::BTreeMap::new()))
+    }
+
+    pub(crate) fn dire(&self, base: &str, au_journal: &str) {
+        let mut dits = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if dits.get(base).map(String::as_str) != Some(au_journal) {
+            eprintln!("{}", ligne_d_un_detail_au_journal(au_journal));
+            dits.insert(base.to_string(), au_journal.to_string());
+        }
+    }
+
+    pub(crate) fn oublier(&self, base: &str) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(base);
+    }
+}
+
 /// « (tenant 'x') » quand un tour l'a posé, `x` passé par la règle de forme ; rien sinon. La mention posée vaut
 /// « (tenant '<nom>') » (`metrics::mention_du_tenant_du_tour`) : une mention d'une autre forme rend un nom vide, dit
 /// `!invalid`.

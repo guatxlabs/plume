@@ -74,11 +74,21 @@ pub(crate) struct Chargement {
 impl Chargement {
     /// Ouvre le listing d'un sous-dossier : rend les fichiers à parcourir, et le chargement déjà posé
     /// (vide si le listing est illisible — l'aveu est dans `listing`, le chargeur n'a rien à parcourir).
+    ///
+    /// `P10.31-j` — l'aveu de `listing` entre dans le bilan publié de la passe (`PASSE_OVERLAYS`), servi à tout lecteur :
+    /// il porte la classe de cause et une phrase fixe, jamais le chemin de `config.d` ni le texte du système, qui partent
+    /// au journal, une ligne par listing illisible (la passe est jouée au démarrage). Le refus d'élagage
+    /// (`fichiers_ou_refus`), rendu à l'administrateur par la route d'élagage, garde le chemin.
     pub(crate) fn ouvrir(dir: &Path, retenu: fn(&Path) -> bool) -> (Vec<PathBuf>, Chargement) {
         match lister(dir, retenu) {
             Mesure::Lue(fichiers) => (fichiers, Chargement { charges: 0, ignores: 0, listing: Mesure::Lue(()) }),
             Mesure::Illisible { cause, detail } => {
-                (Vec::new(), Chargement { charges: 0, ignores: 0, listing: Mesure::Illisible { cause, detail } })
+                eprintln!("{}", crate::bilan_de_tick::ligne_d_un_detail_au_journal(&format!("config.d : {detail}")));
+                let publie = format!(
+                    "config.d : sous-dossier d'overlays non listé ({})",
+                    crate::bilan_de_tick::TEXTE_DU_SYSTEME_AU_JOURNAL
+                );
+                (Vec::new(), Chargement { charges: 0, ignores: 0, listing: Mesure::Illisible { cause, detail: publie } })
             }
         }
     }

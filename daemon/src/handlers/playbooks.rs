@@ -692,10 +692,12 @@ pub(crate) fn run_playbooks(db: &Arc<Mutex<Connection>>, db_path: &str) -> crate
             Ok(Some(m)) => m,
             Ok(None) => "observe".into(),
             Err(e) => {
-                return crate::mesure_environnement::Mesure::Illisible {
-                    cause: crate::bilan_de_tick::cause_sql(&e),
-                    detail: format!("{DETAIL_DU_TICK_DE_PLAYBOOKS_MODE_NON_LU} ({e})"),
-                };
+                // `P10.31-j` — le bilan PUBLIÉ ne porte pas le texte du moteur ; il part au journal du démon.
+                return crate::bilan_de_tick::aveu_du_moteur(
+                    crate::bilan_de_tick::cause_sql(&e),
+                    format!("{DETAIL_DU_TICK_DE_PLAYBOOKS_MODE_NON_LU} ({})", crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL),
+                    &format!("{DETAIL_DU_TICK_DE_PLAYBOOKS_MODE_NON_LU} ({e})"),
+                );
             }
         }
     };

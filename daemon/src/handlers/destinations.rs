@@ -464,12 +464,22 @@ where
         all.extend(fparams);
         // Le lot qu'on ne sait pas LIRE : la destination ne transmet rien ce tick, et elle le DIT
         // (`last_error`, `error_count`) au lieu de rendre la main comme si rien n'était dû.
+        // `P10.31-j` — le bilan PUBLIÉ (servi à tout lecteur, de tout tenant) ne nomme ni la destination ni le texte du
+        // moteur ; les deux partent au journal du démon. `last_error`, servi à l'administrateur du tenant seul
+        // (`destinations_list`), garde le texte du moteur comme avant.
         let refus = |conn: &Connection, e: &rusqlite::Error| {
             let _ = conn.execute(
                 "UPDATE destination SET last_run=?1, last_error=?2, error_count=error_count+1 WHERE id=?3",
                 params![now_ts, format!("lecture du lot d'événements refusée : {e}"), id],
             );
-            crate::bilan_de_tick::tick_aveugle(&format!("destination {id}"), e)
+            crate::bilan_de_tick::aveu_du_moteur(
+                crate::bilan_de_tick::cause_sql(e),
+                format!(
+                    "destinations : lot d'événements d'une destination illisible ({})",
+                    crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL
+                ),
+                &format!("destination {id} : lot d'événements illisible : {e}"),
+            )
         };
         let mut stmt = match conn.prepare(&sql) {
             Ok(s) => s,

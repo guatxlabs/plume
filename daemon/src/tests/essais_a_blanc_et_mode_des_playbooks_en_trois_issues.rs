@@ -476,11 +476,17 @@ mod essais_a_blanc_et_mode_des_playbooks_en_trois_issues {
         ak2_sql(&st.db, "UPDATE meta SET value=x'FF' WHERE key='plume_mode';");
         let e = st.db.lock().query_row("SELECT value FROM meta WHERE key='plume_mode'", [], |r| r.get::<_, String>(0)).expect_err("fixture : BLOB");
         crate::ledger::declarer_la_liste_pour_ce_temoin();
+        // `P10.31-j` — le bilan publié ne porte plus le texte du moteur (il part au journal du démon).
+        let bilan = run_playbooks(&st.db, st.db_path.as_str());
         assert_eq!(
-            run_playbooks(&st.db, st.db_path.as_str()),
-            Mesure::Illisible { cause: CAUSE_FORME_INCONNUE, detail: format!("{DETAIL_DU_TICK_DE_PLAYBOOKS_MODE_NON_LU} ({e})") },
+            bilan,
+            Mesure::Illisible {
+                cause: CAUSE_FORME_INCONNUE,
+                detail: format!("{DETAIL_DU_TICK_DE_PLAYBOOKS_MODE_NON_LU} (texte du moteur au seul journal du démon)")
+            },
             "mode en BLOB : tick aveugle, jamais `Lue(0)`"
         );
+        assert!(!bilan.detail().unwrap_or_default().contains(&e.to_string()), "mode en BLOB : sans le texte du moteur");
         assert_eq!(etat(&st), (0, 0), "mode en BLOB : aucune riposte, marqueur non posé (le playbook reste dû)");
 
         // Table `meta` refusée : source illisible.
@@ -492,9 +498,13 @@ mod essais_a_blanc_et_mode_des_playbooks_en_trois_issues {
         ak2_lever(&st.db);
         assert_eq!(
             bilan,
-            Mesure::Illisible { cause: CAUSE_SOURCE_ILLISIBLE, detail: format!("{DETAIL_DU_TICK_DE_PLAYBOOKS_MODE_NON_LU} ({e})") },
+            Mesure::Illisible {
+                cause: CAUSE_SOURCE_ILLISIBLE,
+                detail: format!("{DETAIL_DU_TICK_DE_PLAYBOOKS_MODE_NON_LU} (texte du moteur au seul journal du démon)")
+            },
             "mode refusé : tick aveugle"
         );
+        assert!(!bilan.detail().unwrap_or_default().contains(&e.to_string()), "mode refusé : sans le texte du moteur");
         assert_eq!(etat(&st), (0, 0), "mode refusé : aucune riposte, marqueur non posé");
 
         // Ligne absente : « observe » ÉTABLI.

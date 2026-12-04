@@ -1130,7 +1130,8 @@ pub(crate) fn check_heartbeats(db: &Arc<Mutex<Connection>>) -> crate::bilan_de_t
     // pipeline non lue valait « pas frais » et rendait muets tous les capteurs événementiels ; une dernière
     // collecte non lue valait « jamais vu » et RÉSOLVAIT l'épisode ouvert d'un capteur réellement mort. Ce qui
     // n'a pas été lu est retiré du jugement et versé au bilan du tick (`Mesure::Illisible`, première cause).
-    let mut capteurs_non_lus: Vec<String> = Vec::new();
+    // `P10.31-j` — (capteur, texte du moteur) : le bilan publié nomme le capteur, le journal du démon porte le texte.
+    let mut capteurs_non_lus: Vec<(String, String)> = Vec::new();
     let mut cause_aveugle: Option<&'static str> = None;
     let mut alertes_non_ecrites: u32 = 0;
     // `P10.33-j` — les RÉSOLUTIONS de capteur refusées : chacune reste COMPTÉE (une alerte, un abandon — une base qui
@@ -1143,7 +1144,7 @@ pub(crate) fn check_heartbeats(db: &Arc<Mutex<Connection>>) -> crate::bilan_de_t
         Ok(pf) => Some(pf),
         Err(e) => {
             cause_aveugle = Some(crate::bilan_de_tick::cause_sql(&e));
-            capteurs_non_lus.push(format!("pipeline : {e}"));
+            capteurs_non_lus.push(("pipeline".to_string(), e.to_string()));
             None
         }
     };
@@ -1156,7 +1157,7 @@ pub(crate) fn check_heartbeats(db: &Arc<Mutex<Connection>>) -> crate::bilan_de_t
             Ok(ls) => ls,
             Err(e) => {
                 cause_aveugle = cause_aveugle.or(Some(crate::bilan_de_tick::cause_sql(&e)));
-                capteurs_non_lus.push(format!("{id} : {e}"));
+                capteurs_non_lus.push((id.to_string(), e.to_string()));
                 continue;
             }
         };
@@ -1271,11 +1272,20 @@ pub(crate) fn check_heartbeats(db: &Arc<Mutex<Connection>>) -> crate::bilan_de_t
     let mut b = crate::bilan_de_tick::BilanDuPlanificateur::default();
     // `P10.20-w` — une alerte « capteur muet » refusée par la base = UN abandon par capteur, additionné aux autres.
     b.absorber(crate::mesure_environnement::Mesure::Lue(alertes_non_ecrites));
+    // `P10.31-j` — le bilan PUBLIÉ (servi à tout lecteur, de tout tenant) nomme les capteurs non lus sans le texte du
+    // moteur ; ce texte part au journal du démon, une ligne pour le tick (`aveu_du_moteur`).
     if !capteurs_non_lus.is_empty() {
-        b.absorber(crate::mesure_environnement::Mesure::Illisible {
-            cause: cause_aveugle.unwrap_or(crate::mesure_environnement::CAUSE_SOURCE_ILLISIBLE),
-            detail: format!("capteurs : {} — ni levée ni résolution pour ce qui n'a pas été lu", capteurs_non_lus.join(" ; ")),
-        });
+        let publies: Vec<String> = capteurs_non_lus.iter().map(|(quoi, _)| format!("{quoi} : non lu")).collect();
+        let au_journal: Vec<String> = capteurs_non_lus.iter().map(|(quoi, e)| format!("{quoi} : {e}")).collect();
+        b.absorber(crate::bilan_de_tick::aveu_du_moteur(
+            cause_aveugle.unwrap_or(crate::mesure_environnement::CAUSE_SOURCE_ILLISIBLE),
+            format!(
+                "capteurs : {} — ni levée ni résolution pour ce qui n'a pas été lu ({})",
+                publies.join(" ; "),
+                crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL
+            ),
+            &format!("capteurs : {} — ni levée ni résolution pour ce qui n'a pas été lu", au_journal.join(" ; ")),
+        ));
     }
     b.absorber(verifier_flotte_muette(&conn, now_ts));
     b.absorber(crate::sonde_du_magasin_de_secrets::verifier_le_magasin_de_secrets(&conn, now_ts));
@@ -1301,11 +1311,16 @@ fn verifier_flotte_muette(conn: &Connection, now_ts: i64) -> crate::bilan_de_tic
     // cet aveu, il s'éteignait en silence et la santé « détection » restait verte.
     let f = match flotte_muette(conn, now_ts) {
         Ok(f) => f,
+        // `P10.31-j` — le texte du moteur part au journal du démon, pas au bilan publié (`aveu_du_moteur`).
         Err(e) => {
-            return crate::mesure_environnement::Mesure::Illisible {
-                cause: crate::bilan_de_tick::cause_sql(&e),
-                detail: format!("flotte muette : `host_rollup` illisible ou une ligne indécodable ({e}) — le parc n'a pas été observé ce tick"),
-            };
+            return crate::bilan_de_tick::aveu_du_moteur(
+                crate::bilan_de_tick::cause_sql(&e),
+                format!(
+                    "flotte muette : `host_rollup` illisible ou une ligne indécodable ({}) — le parc n'a pas été observé ce tick",
+                    crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL
+                ),
+                &format!("flotte muette : `host_rollup` illisible ou une ligne indécodable ({e}) — le parc n'a pas été observé ce tick"),
+            );
         }
     };
     let ouverte = f.cle_dedup();

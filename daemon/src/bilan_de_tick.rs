@@ -63,8 +63,51 @@ pub(crate) fn cause_sql(e: &rusqlite::Error) -> &'static str {
 /// Le tick d'une famille est AVEUGLE : sa liste d'éléments dus n'a pas pu être lue. `famille` nomme
 /// ce qui n'a pas été évalué (« règles », « corrélations »…), parce qu'un aveu sans le sujet ne se
 /// répare pas.
+///
+/// `P10.31-j` — le texte du moteur n'entre plus dans le bilan publié : il part au journal du démon (`aveu_du_moteur`).
 pub(crate) fn tick_aveugle(famille: &str, e: &rusqlite::Error) -> BilanDeTick {
-    Mesure::Illisible { cause: cause_sql(e), detail: format!("{famille} : liste des éléments dus illisible ({e})") }
+    aveu_du_moteur(
+        cause_sql(e),
+        format!("{famille} : liste des éléments dus illisible ({TEXTE_DU_MOTEUR_AU_JOURNAL})"),
+        &format!("{famille} : liste des éléments dus illisible : {e}"),
+    )
+}
+
+/// `P10.31-j` — CE QUE LE BILAN PUBLIÉ DIT À LA PLACE DU TEXTE DU MOTEUR. Le bilan des boucles de fond est un état du
+/// PROCESSUS, servi à tout lecteur authentifié quel que soit son rôle et, en mode multi-tenant, quel que soit son tenant
+/// (`<boucle>_abandons_detail` de `/api/system/metrics`, détail des composants de `/api/system/health`, paquet de
+/// diagnostic). Le texte d'une erreur du moteur peut y porter un nom de table, un chemin, un fragment de requête, et
+/// l'identifiant d'un objet y nommerait une ligne de la base d'un autre tenant.
+pub(crate) const TEXTE_DU_MOTEUR_AU_JOURNAL: &str = "texte du moteur au seul journal du démon";
+
+/// `P10.31-j` — UN TICK AVEUGLE CAUSÉ PAR UNE ERREUR DU MOTEUR, DIT EN DEUX PARTS. `publie` est la phrase du bilan : la
+/// famille et ce qui n'a pas été fait, jamais le numéro de ligne d'un objet, un nom donné par un utilisateur ni le texte
+/// du moteur ; elle est publiée sous `cause`, clé de l'ensemble fermé `mesure_environnement::CAUSES` (en pratique
+/// `cause_sql`). `au_journal` est le détail complet (objet, texte du moteur), écrit au journal du démon, que seul
+/// l'exploitant lit, par `ligne_d_un_aveu_du_moteur` : une ligne par appel, donc par tick aveugle, jamais par lecteur.
+pub(crate) fn aveu_du_moteur(cause: &'static str, publie: String, au_journal: &str) -> BilanDeTick {
+    eprintln!("{}", ligne_d_un_aveu_du_moteur(au_journal));
+    Mesure::Illisible { cause, detail: publie }
+}
+
+/// `P10.31-j` — LA LIGNE DE JOURNAL D'UN TICK AVEUGLE CAUSÉ PAR LE MOTEUR. Elle nomme le tenant du tour quand la boucle
+/// de fond l'a posé (`state::for_each_active_tenant` en mode multi-tenant, lu par `metrics::mention_du_tenant_du_tour` ;
+/// rien en mode à un tenant ni hors des tours), par la règle de forme du démon (`crypto::tenant_nomme_dans_l_aveu` : un
+/// identifiant hors de la forme est dit `!invalid`, il ne forge pas de ligne).
+pub(crate) fn ligne_d_un_aveu_du_moteur(au_journal: &str) -> String {
+    format!("[plume] tick de fond AVEUGLE{} : {au_journal}", tenant_du_tour_par_la_regle_de_forme())
+}
+
+/// « (tenant 'x') » quand un tour l'a posé, `x` passé par la règle de forme ; rien sinon. La mention posée vaut
+/// « (tenant '<nom>') » (`metrics::mention_du_tenant_du_tour`) : une mention d'une autre forme rend un nom vide, dit
+/// `!invalid`.
+fn tenant_du_tour_par_la_regle_de_forme() -> String {
+    let mention = crate::metrics::mention_du_tenant_du_tour();
+    if mention.is_empty() {
+        return String::new();
+    }
+    let nom = mention.strip_prefix(" (tenant '").and_then(|r| r.strip_suffix("')")).unwrap_or_default();
+    format!(" (tenant '{}')", crate::crypto::tenant_nomme_dans_l_aveu(nom))
 }
 
 /// `P10.27-z` — LA CAUSE NOMMÉE d'un tick aveugle parce que l'écrivain porte une transaction ORPHELINE (laissée

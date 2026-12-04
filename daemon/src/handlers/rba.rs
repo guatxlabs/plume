@@ -324,11 +324,15 @@ fn register_attack_tactic(conn: &Connection) {
 /// des éléments dus illisible » : vrai pour une LECTURE ratée, faux pour un `SAVEPOINT`, un `DELETE`, un `INSERT` ou un
 /// `RELEASE` refusés. La phrase est construite ICI ; l'étiquette `cause` reste `cause_sql(e)`, donc dans l'ensemble
 /// fermé `mesure_environnement::CAUSES` (aucune étiquette Prometheus neuve).
+///
+/// `P10.31-j` — le bilan PUBLIÉ ne porte plus le texte du moteur : il part au journal du démon (`aveu_du_moteur`).
 fn tick_ecriture_du_rollup_refusee(sujet: &str, e: &rusqlite::Error) -> crate::bilan_de_tick::BilanDeTick {
-    crate::mesure_environnement::Mesure::Illisible {
-        cause: crate::bilan_de_tick::cause_sql(e),
-        detail: format!("{sujet} : écriture refusée, aucune alerte de risque évaluée ce tick ({e})"),
-    }
+    let tete = format!("{sujet} : écriture refusée, aucune alerte de risque évaluée ce tick");
+    crate::bilan_de_tick::aveu_du_moteur(
+        crate::bilan_de_tick::cause_sql(e),
+        format!("{tete} ({})", crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL),
+        &format!("{tete} ({e})"),
+    )
 }
 
 /// MATÉRIALISE `risk_rollup` (agrégat par entité sur la fenêtre) puis évalue les incidents de risque.
@@ -580,26 +584,30 @@ fn risk_incidents_eval(conn: &Connection, conf: &HashMap<String, String>, n: i64
     // d'une liste illisible.
     // Chaque aveu est une VALEUR (cause, phrase) présente seulement si sa perte a eu lieu : aucune branche
     // ici ne sépare un succès d'un échec, l'absence d'aveu EST l'absence de perte (`refusees == 0`, clé lue).
+    // `P10.31-j` — chaque aveu est dit en deux parts : la phrase PUBLIÉE (servie à tout lecteur, de tout tenant), sans le
+    // texte du moteur, et le détail du journal du démon, qui le porte (`aveu_du_moteur`, une ligne pour le tick).
+    let au_journal = crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL;
     let aveu_refus = premier_refus.as_ref().map(|(quoi, e)| {
-        (
-            crate::bilan_de_tick::cause_sql(e),
-            format!(
-                "incidents de risque : écriture refusée ({refusees} écriture(s) d'alerte de risque refusée(s) ; \
-                 première refusée : {quoi}, {e})"
-            ),
-        )
+        let tete = format!(
+            "incidents de risque : écriture refusée ({refusees} écriture(s) d'alerte de risque refusée(s) ; première \
+             refusée : {quoi}"
+        );
+        (crate::bilan_de_tick::cause_sql(e), format!("{tete}, {au_journal})"), format!("{tete}, {e})"))
     });
     let aveu_cle = cle_illisible.as_ref().map(|(motif, e)| {
-        (
-            crate::bilan_de_tick::cause_sql(e),
-            format!(
-                "incidents de risque : {motif}, résolution des alertes de risque ouvertes SUSPENDUE ce tick ({e})"
-            ),
-        )
+        let tete = format!("incidents de risque : {motif}, résolution des alertes de risque ouvertes SUSPENDUE ce tick");
+        (crate::bilan_de_tick::cause_sql(e), format!("{tete} ({au_journal})"), format!("{tete} ({e})"))
     });
-    let (causes, aveux): (Vec<&'static str>, Vec<String>) = aveu_refus.into_iter().chain(aveu_cle).unzip();
+    let mut causes: Vec<&'static str> = Vec::new();
+    let mut publies: Vec<String> = Vec::new();
+    let mut journaux: Vec<String> = Vec::new();
+    for (cause, publie, journal) in aveu_refus.into_iter().chain(aveu_cle) {
+        causes.push(cause);
+        publies.push(publie);
+        journaux.push(journal);
+    }
     match causes.first() {
-        Some(&cause) => crate::mesure_environnement::Mesure::Illisible { cause, detail: aveux.join(" ; ") },
+        Some(&cause) => crate::bilan_de_tick::aveu_du_moteur(cause, publies.join(" ; "), &journaux.join(" ; ")),
         None => crate::mesure_environnement::Mesure::Lue(abandonnees),
     }
 }

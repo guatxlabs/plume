@@ -369,8 +369,8 @@ fn ptn_une_interruption_n_a_qu_une_nature_de_refus() {
     assert_eq!(statut_du_refus_de_purge(&PurgeRefusal::ReasonRequired).as_u16(), 400, "une entrée manquante reste 400");
 }
 
-/// CHEMIN NOMINAL : le jeton est l'empreinte d'avant (recalculée par la formule de `purge_digest`), et la
-/// purge aboutit avec ce jeton.
+/// CHEMIN NOMINAL : le jeton est l'empreinte recalculée par la formule de `purge_digest` (forme `plume-purge-v2:`
+/// depuis `P10.32-e` vague CV, `pjl_jeton_attendu`), et la purge aboutit avec ce jeton.
 #[test]
 fn ptn_jeton_nominal_inchange() {
     let (c, ids) = ptn_base();
@@ -378,14 +378,9 @@ fn ptn_jeton_nominal_inchange() {
     let canonique = scope.canonical();
     let p = purge_plan(&c, scope).expect("plan nominal");
     let somme: i64 = ids.iter().sum();
-    let attendu = sha256_hex(
-        format!(
-            "plume-purge/v1|{canonique}|rows=6|id=[{},{}]|idsum={somme}|ts=[1000,1005]|src=flux-a:3,flux-b:3",
-            ids[0], ids[5]
-        )
-        .as_bytes(),
-    );
-    assert_eq!(p.digest(), attendu, "le jeton nominal est l'empreinte d'avant, octet pour octet");
+    let attendu =
+        pjl_jeton_attendu(&canonique, (6, ids[0], ids[5], somme, 1000, 1005), &ids, &[("flux-a", 3), ("flux-b", 3)]);
+    assert_eq!(p.digest(), attendu, "le jeton nominal est l'empreinte de la formule, octet pour octet");
     let r = purge_confirm_and_apply(&c, ptn_scope(), &attendu, "t", "témoin P10.31-x").expect("purge nominale");
     assert_eq!(r.rows_deleted, 6);
     assert_eq!(ptn_events_ingeres(&c), 0);

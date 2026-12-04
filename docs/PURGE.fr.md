@@ -30,13 +30,21 @@ Les deux temps ouvrent la base pour y écrire au besoin, et la **créent** si el
 premier démarrage du démon ([`INSTALLER-SANS-OUVRIR-DE-BRECHE.md` §1.1](INSTALLER-SANS-OUVRIR-DE-BRECHE.fr.md#11-démarrer-le-démon-une-fois-avant-toute-sous-commande-qui-écrit-dans-la-base)).
 
 Le jeton n'est pas un identifiant de session : c'est **l'empreinte du résultat de la simulation** (périmètre
-canonique, cardinalité, bornes d'`id` et de `ts`, ventilation par source). L'exécution **re-simule** et
+canonique, cardinalité, bornes d'`id` et de `ts`, empreinte de l'ensemble des `id` du périmètre, ventilation
+par source). Il commence par le préfixe lisible `plume-purge-v2:`. L'exécution **re-simule** et
 recalcule cette empreinte. Donc :
 
 * confirmer sans avoir simulé est impossible (il n'y a pas de jeton à rendre) ;
 * rejouer une confirmation échoue (le contenu a changé — les lignes ne sont plus là) ;
 * si une ligne entre ou sort du périmètre entre les deux temps (ingest concurrent, relais en retard,
-  legal-hold posé), l'empreinte change et **la confirmation devient caduque**.
+  legal-hold posé), même quand une autre ligne prend sa place à compte et bornes égaux, l'empreinte
+  change et **la confirmation devient caduque** ;
+* un jeton de la forme antérieure (64 chiffres hexadécimaux nus, sans le préfixe) est refusé sous le
+  code `stale_token`, par une phrase qui dit que le format a changé : re-simuler pour obtenir un
+  jeton de la forme courante. Aucun chemin n'accepte l'ancienne forme.
+
+Le jeton ne lie pas le contenu des lignes (message, champs, date qui reste entre les bornes) :
+l'échantillon le montre, le jeton non.
 
 Codes de sortie : `0` simulation rendue ou purge exécutée · `2` arguments invalides / base inouvrable ·
 `3` **refus motivé** (un refus a son propre code, pour qu'un runbook ne l'avale pas comme un succès).

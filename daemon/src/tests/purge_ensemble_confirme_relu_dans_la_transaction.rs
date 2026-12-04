@@ -22,6 +22,8 @@
 // témoins à identifiants égaux dans `purge_ensemble_des_identifiants_relu_dans_la_transaction.rs` (ligne réécrite pendant
 // l'attente du verrou). Les phrases « ne rougit qu'ici », « son témoin propre » et « le seul à rougir » ci-dessous
 // décrivent l'état d'avant.
+// MIS À JOUR PAR `P10.32-e` VAGUE CV : le jeton porte un préfixe de version et lie l'empreinte des identifiants ;
+// les mentions de l'empreinte `plume-purge/v1` dans ce fichier décrivent, elles aussi, l'état d'avant.
 // CE QUE CES TÉMOINS JUGENT (déterministes, aucun chronomètre ; point d'arrêt = gestionnaire d'occupation du
 // `BEGIN IMMEDIATE` de `purge_apply`, une seconde connexion tient le verrou et valide l'écriture pendant que la
 // purge attend — instrument de `purge_controles_relus_dans_la_transaction.rs`) :
@@ -234,17 +236,21 @@ fn pec_executer_pendant_l_attente_du_verrou(
     (r, jeton, avant, mesure_confirmee, a, p)
 }
 
-/// Empreinte `plume-purge/v1` recalculée ici, hors de `purge_digest`, sur une mesure lue par `pec_mesure_atteinte`
-/// et le périmètre canonique de `pcr_scope` : ce que `expected` doit valoir quand la relecture voit cette mesure.
-fn pec_empreinte_de(m: &(i64, i64, i64, i64, i64, i64, String)) -> String {
+/// Jeton recalculé ici, hors de `purge_digest` (`pjl_jeton_attendu`, forme `plume-purge-v2:` depuis `P10.32-e` vague
+/// CV), sur une mesure agrégée lue par `pec_mesure_atteinte`, les identifiants `ids` et le périmètre canonique de
+/// `pcr_scope`. Appelé avec les identifiants CONFIRMÉS, il diffère du jeton confirmé si et seulement si une composante
+/// agrégée a changé.
+fn pec_empreinte_de(m: &(i64, i64, i64, i64, i64, i64, String), ids: &[i64]) -> String {
     let (rows, id_lo, id_hi, id_sum, ts_lo, ts_hi, src) = m;
-    sha256_hex(
-        format!(
-            "plume-purge/v1|{}|rows={rows}|id=[{id_lo},{id_hi}]|idsum={id_sum}|ts=[{ts_lo},{ts_hi}]|src={src}",
-            pcr_scope().canonical()
-        )
-        .as_bytes(),
-    )
+    let ventilation: Vec<(&str, i64)> = src
+        .split(',')
+        .filter(|x| !x.is_empty())
+        .map(|x| {
+            let (s, n) = x.rsplit_once(':').expect("source:compte");
+            (s, n.parse::<i64>().expect("compte"))
+        })
+        .collect();
+    pjl_jeton_attendu(&pcr_scope().canonical(), (*rows, *id_lo, *id_hi, *id_sum, *ts_lo, *ts_hi), ids, &ventilation)
 }
 
 /// Refus `scope_changed` exigé (`stale_token` jusqu'à `P10.32-e` vague CS) : le jeton confirmé rendu en `token`, en
@@ -265,10 +271,11 @@ fn pec_exiger_la_confirmation_caduque(
             let atteints = pei_ids_atteints(a);
             assert_eq!(ids_read, &pei_empreinte_des_ids(&atteints), "{tag} : `ids_read` : identifiants atteints {atteints:?}");
             assert_eq!(*rows, avant.0.len() as i64, "{tag} : `rows` est le compte confirmé, égal au compte relu");
-            // Le jeton de la mesure relue (forme `plume-purge/v1`, recalculée ici) diffère du jeton confirmé : ces cas
-            // changent une composante agrégée ; l'échange qui n'en change aucune est jugé par
-            // `purge_ensemble_des_identifiants_relu_dans_la_transaction.rs`.
-            assert_ne!(pec_empreinte_de(&pec_mesure_atteinte(a)), *jeton, "{tag} : instrument — une composante agrégée a changé");
+            // Le jeton de la mesure relue, recalculé ici avec les identifiants confirmés, diffère du jeton confirmé : ces
+            // cas changent une composante agrégée ; l'échange qui n'en change aucune est jugé par
+            // `purge_ensemble_des_identifiants_relu_dans_la_transaction.rs`. La formule recalculée est jugée égale au jeton
+            // servi par `pjl_purge_nominale_a_l_octet_hors_la_forme_du_jeton`.
+            assert_ne!(pec_empreinte_de(&pec_mesure_atteinte(a), &avant.0), *jeton, "{tag} : instrument — une composante agrégée a changé");
         }
         Err(e) => panic!("{tag} : refus inattendu `{}` : {e}", purge_refusal_code(e)),
         Ok(recu) => panic!(

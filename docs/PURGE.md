@@ -30,13 +30,21 @@ Both steps open the database to write to it if needed, and **create** it if it i
 daemon's first start ([`INSTALLER-SANS-OUVRIR-DE-BRECHE.md` §1.1](INSTALLER-SANS-OUVRIR-DE-BRECHE.md#11-start-the-daemon-once-before-any-subcommand-that-writes-to-the-database)).
 
 The token is not a session identifier: it is **the fingerprint of the simulation's result** (canonical
-scope, cardinality, `id` and `ts` bounds, breakdown by source). Execution **re-simulates** and
+scope, cardinality, `id` and `ts` bounds, a fingerprint of the set of `id` in the scope, breakdown by
+source). It starts with the readable prefix `plume-purge-v2:`. Execution **re-simulates** and
 recomputes this fingerprint. Therefore:
 
 * confirming without having simulated is impossible (there is no token to return);
 * replaying a confirmation fails (the content has changed — the rows are no longer there);
 * if a row enters or leaves the scope between the two steps (concurrent ingest, late relay,
-  legal-hold set), the fingerprint changes and **the confirmation becomes void**.
+  legal-hold set), even when another row takes its place with the same count and bounds, the
+  fingerprint changes and **the confirmation becomes void**;
+* a token of the earlier form (64 bare hexadecimal digits, without the prefix) is refused with the
+  `stale_token` code and a sentence saying that the format changed: simulate again to get a token
+  of the current form. No path accepts the earlier form.
+
+The token does not bind the content of the rows (message, fields, a date that stays between the
+bounds): the sample shows it, the token does not.
 
 Exit codes: `0` simulation returned or purge executed · `2` invalid arguments / database cannot be opened ·
 `3` **reasoned refusal** (a refusal has its own code, so that a runbook does not swallow it as a success).

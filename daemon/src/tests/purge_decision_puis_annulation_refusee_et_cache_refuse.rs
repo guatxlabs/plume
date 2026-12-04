@@ -242,10 +242,11 @@ mod purge_decision_puis_annulation_refusee_et_cache_refuse {
             PurgeRefusal::TransactionLeftOpen { decision: true, .. } => (12, true),
             PurgeRefusal::TransactionLeftOpen { decision: false, .. } => (13, false),
             PurgeRefusal::ScopeChanged { .. } => (14, true),
+            PurgeRefusal::TokenFormatChanged => (15, true),
         }
     }
 
-    /// LA LOI DES CODES : chaque forme (les quinze rangs de `dar_loi_attendue`, jugés présents, pas comptés) face à
+    /// LA LOI DES CODES : chaque forme (les seize rangs de `dar_loi_attendue`, jugés présents, pas comptés) face à
     /// `purge::est_une_decision` et au statut servi ; puis, pour chaque variante d'origine, la réponse servie pour une
     /// `TransactionLeftOpen` construite ICI (étape = code d'origine, décision lue par `est_une_decision`) : la boucle juge
     /// la réponse par étape, pas le classement fait par `annuler_la_purge` (jugé, pour une lecture non faite dans la
@@ -266,12 +267,13 @@ mod purge_decision_puis_annulation_refusee_et_cache_refuse {
             PurgeRefusal::TransactionNotOpened,
             PurgeRefusal::Db("x".into()),
             PurgeRefusal::ScopeChanged { token: "t".into(), ids_confirmed: "a".into(), ids_read: "b".into(), rows: 1 },
+            PurgeRefusal::TokenFormatChanged,
         ];
         let mut formes: Vec<PurgeRefusal> = origines.clone();
         formes.push(PurgeRefusal::TransactionLeftOpen { id: "x".into(), etape: "count_mismatch", decision: true });
         formes.push(PurgeRefusal::TransactionLeftOpen { id: "x".into(), etape: "db", decision: false });
         let rangs: std::collections::BTreeSet<u8> = formes.iter().map(|v| dar_loi_attendue(v).0).collect();
-        assert_eq!(rangs, (0u8..15).collect(), "chaque forme de la loi attendue est jugée");
+        assert_eq!(rangs, (0u8..16).collect(), "chaque forme de la loi attendue est jugée");
         for v in &formes {
             let (_, attendu) = dar_loi_attendue(v);
             assert_eq!(crate::purge::est_une_decision(v), attendu, "loi de `{}`", purge_refusal_code(v));

@@ -17,8 +17,8 @@
 //  - chemin nominal et coût : une purge confirmée parcourt les identifiants deux fois, une à la re-simulation (hors
 //    transaction) et une dans la transaction d'exécution, chacune sur les N lignes du périmètre (compteur de témoin
 //    de `empreinte_des_identifiants`, aucun chronomètre) ; reçu au jeton du plan, une inscription ; la simulation
-//    rendue à l'humain (`purge_simulation` : route `/api/purge/plan`, CLI sans `--confirm`) n'en fait AUCUN, rend le
-//    même jeton, et son plan n'est pas confirmable (refus `db` nommé) ;
+//    rendue à l'humain (route `/api/purge/plan`, CLI sans `--confirm`) en fait UN et rend le même jeton (vague CV ;
+//    jusque-là `purge_simulation` n'en faisait aucun) ;
 //  - MÊMES IDENTIFIANTS, UNE AUTRE COMPOSANTE : `ts` d'une ligne réécrit pendant l'attente du verrou (borne basse,
 //    borne haute) ou source réécrite (ventilation) -> `scope_changed` avec deux empreintes d'identifiants ÉGALES,
 //    phrase qui le dit, rien supprimé ni inscrit ; chacune des trois composantes rougit seule quand elle est retirée
@@ -57,12 +57,13 @@
 // et CLI rendent `purge_plan`) : rouges ; `CS2_SANS_IDS_AGREGES` (`id_lo`, `id_hi`, `id_sum` relus remplacés) : 265
 // verts, mutant équivalent, l'empreinte des identifiants les détermine.
 // CE QUE CES TÉMOINS NE TIENNENT PAS :
-//  - le JETON reste agrégé (forme `plume-purge/v1`, épinglée à l'octet par deux témoins et écrite au registre) : un
-//    échange à mesure agrégée égale entre la simulation vue par l'humain et la re-simulation qui confirme n'est pas vu ;
-//    l'exécution, elle, ne détruit que l'ensemble de la re-simulation ;
+//  - (levé par la vague CV, `purge_jeton_lie_les_identifiants_et_la_ventilation.rs`) le jeton était agrégé : un
+//    échange à mesure agrégée égale entre la simulation vue par l'humain et la re-simulation qui confirme n'était pas
+//    vu. Le jeton de la forme `plume-purge-v2:` lie l'empreinte des identifiants ;
 //  - coût mesuré en parcours et en lignes, pas en durée sur une base réelle ; le parcours couvre toute la plage
 //    `[id_lo, id_hi]`, lignes hors périmètre comprises (pour un périmètre étroit par source, l'essentiel de la
-//    plage), deux fois par purge confirmée dont une sous le verrou d'écriture. Un hachage d'ensemble indépendant de
+//    plage), deux fois par purge confirmée dont une sous le verrou d'écriture, plus une fois à la simulation montrée
+//    depuis la vague CV. Un hachage d'ensemble indépendant de
 //    l'ordre lirait par l'index du périmètre sans trieur, mais les formes simples (XOR ou somme modulo 2^256 de
 //    hachés par identifiant) se laissent mettre en collision par qui choisit les identifiants insérés (système
 //    linéaire sur GF(2) pour le XOR, anniversaire généralisé de Wagner pour la somme) : non retenu ;
@@ -122,15 +123,17 @@ mod purge_ensemble_des_identifiants_relu_dans_la_transaction {
     const PEI_IDS_CONFIRMES: [i64; 6] = [10, 20, 30, 40, 50, 60];
     const PEI_IDS_ATTEINTS: [i64; 6] = [10, 25, 30, 40, 45, 60];
 
-    /// Phrase de `scope_changed` écrite ICI.
+    /// Phrase de `scope_changed` écrite ICI. `P10.32-e` vague CV : la même phrase pour les trois cas (ligne entrée ou
+    /// sortie, date changée, source changée), qui les nomme tous sans dire lequel ; l'ancienne disait « des lignes sont
+    /// entrées ou sorties » même quand seule la date ou la source d'une ligne avait changé.
     fn pei_phrase(jeton: &str, confirmee: &str, relue: &str) -> String {
         format!(
             "REFUS — PÉRIMÈTRE CHANGÉ DEPUIS LA CONFIRMATION : relu sous le verrou d'écriture, juste avant la \
-             suppression, l'ensemble des 6 ligne(s) que la purge détruirait n'est plus celui que le jeton {jeton} a \
-             confirmé (empreinte des identifiants confirmée {confirmee}, relue {relue} ; égales, ce sont les mêmes \
-             lignes, mais leur ventilation par source ou leurs bornes de `ts` ont changé). Des lignes sont entrées dans \
-             le périmètre ou en sont sorties (rétention légale posée, ingestion) entre la confirmation et l'exécution. \
-             Rien n'est supprimé ni inscrit au registre. Re-simuler et re-confirmer."
+             suppression, le périmètre de 6 ligne(s) n'est plus celui que le jeton {jeton} a confirmé. Entre la \
+             confirmation et l'exécution, au moins une ligne est entrée dans le périmètre ou en est sortie (rétention \
+             légale posée, ingestion), ou une ligne du périmètre a changé de date ou de source ; la relecture ne dit pas \
+             lequel de ces cas s'est produit. Empreintes des identifiants : confirmée {confirmee}, relue {relue}. Rien \
+             n'est supprimé ni inscrit au registre. Re-simuler et re-confirmer."
         )
     }
 
@@ -544,11 +547,8 @@ mod purge_ensemble_des_identifiants_relu_dans_la_transaction {
                 assert_eq!(ids_confirmed, &empreinte, "{tag} : `ids_confirmed`");
                 assert_eq!(ids_read, &empreinte, "{tag} : `ids_read` : mêmes identifiants");
                 assert_eq!(*rows, 6, "{tag} : `rows`");
-                let m = e.to_string();
-                assert!(
-                    m.contains(&format!("confirmée {empreinte}, relue {empreinte} ; égales, ce sont les mêmes lignes")),
-                    "{tag} : la phrase dit les deux empreintes égales : {m}"
-                );
+                // `P10.32-e` vague CV : phrase ENTIÈRE, la même que pour l'échange (route), empreintes égales citées.
+                assert_eq!(e.to_string(), pei_phrase(&jeton, &empreinte, &empreinte), "{tag} : phrase du refus");
             }
             Err(e) => panic!("{tag} : refus `{}` : {e}", purge_refusal_code(e)),
             Ok(recu) => panic!(
@@ -596,31 +596,24 @@ mod purge_ensemble_des_identifiants_relu_dans_la_transaction {
         );
     }
 
-    /// LA SIMULATION RENDUE À L'HUMAIN ne parcourt pas les identifiants : `purge_simulation`, la route
-    /// `/api/purge/plan` et la CLI sans `--confirm` rendent le plan et le jeton de `purge_plan` avec zéro parcours ; le
-    /// plan de `purge_simulation` n'est pas confirmable (refus `db` qui le nomme), même au bon jeton.
+    /// LA SIMULATION RENDUE À L'HUMAIN parcourt les identifiants, UNE fois (`P10.32-e` vague CV : le jeton les lie, et
+    /// le jeton montré doit être celui que la re-simulation recalcule) : la route `/api/purge/plan` et la CLI sans
+    /// `--confirm` rendent le jeton de `purge_plan` avec un parcours hors transaction des six identifiants. Jusqu'à la
+    /// vague CV, elles n'en faisaient aucun (`purge_simulation`, retirée avec le jeton agrégé).
     #[tokio::test]
-    async fn pei_simulation_rendue_sans_parcours_des_identifiants() {
+    async fn pei_simulation_rendue_parcourt_les_identifiants_une_fois() {
         let releve = crate::purge::temoin_des_parcours_d_identifiants::relever;
         let c = test_db();
         pec_semer_troue(&c);
         let _ = releve();
-        let jeton = purge_plan(&c, pcr_scope()).expect("plan confirmable").digest().to_string();
-        assert_eq!(releve(), (1, 0, 6), "instrument : `purge_plan` parcourt les six identifiants");
-        let simulation = purge_simulation(&c, pcr_scope()).expect("simulation rendue");
-        assert_eq!(releve(), (0, 0, 0), "`purge_simulation` : aucun parcours des identifiants");
-        assert_eq!(simulation.digest(), jeton, "même jeton que le plan confirmable");
-        assert_eq!(simulation.rows(), 6, "même compte");
-        let refus = simulation.confirm(&jeton, "t", "témoin P10.32-e").err().expect("plan de simulation confirmé");
-        assert_eq!(purge_refusal_code(&refus), "db", "{refus}");
-        assert!(refus.to_string().contains("`purge_simulation`) : non confirmable"), "le refus se nomme : {refus}");
-        assert_eq!(releve(), (0, 0, 0), "le refus de confirmation ne parcourt rien");
+        let jeton = purge_plan(&c, pcr_scope()).expect("plan").digest().to_string();
+        assert_eq!(releve(), (1, 0, 6), "`purge_plan` parcourt les six identifiants, une fois, hors transaction");
 
         let s = crate::purge::purge_cli_sur(&c, pcr_scope(), None, "", "cli:t", true);
         assert_eq!(s.code, 0, "CLI sans `--confirm` : plan rendu : {}", s.stderr);
         let plan_cli: Value = serde_json::from_str(&s.stdout).expect("plan JSON de la CLI");
         assert_eq!(plan_cli["token"], json!(jeton), "CLI : jeton du plan");
-        assert_eq!(releve(), (0, 0, 0), "CLI sans `--confirm` : aucun parcours des identifiants");
+        assert_eq!(releve(), (1, 0, 6), "CLI sans `--confirm` : un parcours des six identifiants");
 
         let _ouverte = porte_de_purge_de_temoin::ouvrir();
         let path = ff_tmp_path("pei-simulation-route");
@@ -636,6 +629,6 @@ mod purge_ensemble_des_identifiants_relu_dans_la_transaction {
         let (statut, plan) = pcr_plan(&st, &au).await;
         assert_eq!(statut, 200, "route : plan servi : {plan}");
         assert_eq!(plan["token"], json!(jeton), "route : jeton du plan");
-        assert_eq!(releve(), (0, 0, 0), "route `/api/purge/plan` : aucun parcours des identifiants");
+        assert_eq!(releve(), (1, 0, 6), "route `/api/purge/plan` : un parcours des six identifiants");
     }
 }

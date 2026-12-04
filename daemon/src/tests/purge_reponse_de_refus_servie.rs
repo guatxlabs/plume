@@ -121,6 +121,7 @@ async fn prs_chaque_refus_est_servi_avec_sa_nature() {
         PurgeRefusal::CitedByCase { ids: vec![1], total: 1 },
         PurgeRefusal::FtsDesync,
         PurgeRefusal::StaleToken { expected: "a".into(), got: "b".into() },
+        PurgeRefusal::TokenFormatChanged,
         PurgeRefusal::ScopeChanged { token: "t".into(), ids_confirmed: "a".into(), ids_read: "b".into(), rows: 1 },
         PurgeRefusal::ReasonRequired,
         PurgeRefusal::CountMismatch { declared: 2, deleted: 1 },
@@ -150,6 +151,7 @@ async fn prs_chaque_refus_est_servi_avec_sa_nature() {
             | PurgeRefusal::CitedByCase { .. }
             | PurgeRefusal::FtsDesync
             | PurgeRefusal::StaleToken { .. }
+            | PurgeRefusal::TokenFormatChanged
             | PurgeRefusal::ScopeChanged { .. }
             | PurgeRefusal::CountMismatch { .. } => 409,
         };

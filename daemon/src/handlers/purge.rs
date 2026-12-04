@@ -65,8 +65,8 @@ fn scope_from_body(b: &Value) -> Result<PurgeScope, String> {
 
 /// STATUT HTTP d'un refus de purge. Un REFUS n'est pas une erreur serveur : c'est une décision. 409 CONFLICT
 /// porte « l'état LU du système s'y oppose » (hold actif, tier froid, case citant, index désynchronisé, jeton
-/// caduc, périmètre changé depuis la confirmation, inscription et suppression qui divergent) ; 400 les entrées
-/// manquantes.
+/// caduc ou d'une forme antérieure, périmètre changé depuis la confirmation, inscription et suppression qui
+/// divergent) ; 400 les entrées manquantes.
 ///
 /// CHOIX ÉCRIT (`P10.31-x`) — UNE LECTURE NON FAITE A UNE SEULE NATURE, 500, quelle que soit la forme de la
 /// lecture qu'elle frappe. Une même cause (l'interruption par le quota, un verrou, un catalogue illisible)
@@ -193,7 +193,8 @@ pub(crate) fn purge_refusal_response(e: PurgeRefusal, tenant: &str) -> Response 
 }
 
 /// POST /api/purge/plan — TEMPS 1 : SIMULE. Aucune écriture (que des SELECT). Rend le compte EXACT, la
-/// ventilation par source, un échantillon des deux extrémités, ce qui N'EST PAS couvert, et le JETON.
+/// ventilation par source, un échantillon des deux extrémités, ce qui N'EST PAS couvert, et le JETON, calculé par la
+/// même simulation (`purge_plan`) que la re-simulation de l'exécution.
 pub(crate) async fn purge_plan_route(
     State(st): State<AppState>,
     Extension(au): Extension<AuthUser>,
@@ -210,7 +211,7 @@ pub(crate) async fn purge_plan_route(
         Err(e) => return err_json(StatusCode::BAD_REQUEST, e),
     };
     crate::req_conn!(st, au, conn);
-    match purge_simulation(&conn, scope) {
+    match purge_plan(&conn, scope) {
         Ok(p) => Json(purge_plan_json(&p)).into_response(),
         Err(e) => purge_refusal_response(e, &au.tenant),
     }

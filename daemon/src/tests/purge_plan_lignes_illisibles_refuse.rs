@@ -213,7 +213,8 @@ fn pli_identifiant_cite_illisible_refuse_au_lieu_d_une_liste_tronquee() {
 }
 
 /// Chemin NOMINAL octet pour octet : le jeton est l'empreinte que `purge_digest` définit, recalculée ici depuis
-/// la formule et les valeurs attendues (pas depuis le plan), ventilation et échantillon exacts.
+/// la formule et les valeurs attendues (pas depuis le plan), ventilation et échantillon exacts. Formule de la forme
+/// `plume-purge-v2:` depuis `P10.32-e` vague CV (`pjl_jeton_attendu`), qui lie aussi les identifiants.
 #[test]
 fn pli_plan_nominal_et_son_jeton_sont_inchanges() {
     let (c, ids) = pli_base();
@@ -221,14 +222,13 @@ fn pli_plan_nominal_et_son_jeton_sont_inchanges() {
     let canonique = scope.canonical();
     let p = purge_plan(&c, scope).expect("plan nominal");
     let somme: i64 = ids.iter().sum();
-    let attendu = sha256_hex(
-        format!(
-            "plume-purge/v1|{canonique}|rows=11|id=[{},{}]|idsum={somme}|ts=[1000,1010]|src=flux-a:5,flux-b:1,flux-c:5",
-            ids[0], ids[10]
-        )
-        .as_bytes(),
+    let attendu = pjl_jeton_attendu(
+        &canonique,
+        (11, ids[0], ids[10], somme, 1000, 1010),
+        &ids,
+        &[("flux-a", 5), ("flux-b", 1), ("flux-c", 5)],
     );
-    assert_eq!(p.digest(), attendu, "le jeton nominal est l'empreinte d'avant, octet pour octet");
+    assert_eq!(p.digest(), attendu, "le jeton nominal est l'empreinte de la formule, octet pour octet");
     assert_eq!(p.rows(), 11);
     let echantillon: Vec<i64> = p.sample().iter().map(|r| r.id).collect();
     let mut attendus: Vec<i64> = ids[0..5].to_vec();

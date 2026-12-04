@@ -36,7 +36,9 @@ mod purge_cli_executee_en_sous_processus {
     const BB1C_ENFANT: &str = "P1029L_BB1C_ENFANT_MAIN";
     const BB1C_MARQUE_ENFANT: &str = "P1029L-BB1C-ENFANT-APPELLE-MAIN";
     const BB1C_CLE: &str = "cle-de-temoin-bb1c-purge";
-    const BB1C_JETON_FAUX: &str = "jeton-bb1c-faux";
+    /// Jeton de la forme courante (`PURGE_TOKEN_PREFIX`) mais faux : refus `stale_token` par comparaison. Sans le préfixe
+    /// (forme antérieure), le refus porterait la phrase du format changé (`P10.32-e`), pas « CONFIRMATION CADUQUE ».
+    const BB1C_JETON_FAUX: &str = "plume-purge-v2:jeton-bb1c-faux";
     const BB1C_SOURCE: &str = "flux-bb1c";
     /// Phrase du `Display` de `StaleToken`, écrite ICI.
     const BB1C_CADUQUE: &str = "REFUS — CONFIRMATION CADUQUE";

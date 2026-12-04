@@ -639,17 +639,45 @@ fn backup_compressed_stream(db_path: &str, dest: &str, pass: &str, recipient: Op
 /// L'ARCHIVE PORTE LA SIGNATURE DE SON ÉMETTEUR quand une clé de signature est réglée (`signature_d_archive`) : la clé
 /// est lue UNE fois par sauvegarde (`cle_de_signature_reglee`), et sert au format qui écrit l'archive, repli compris.
 /// Sans clé lisible, l'archive est produite non signée et `BackupStats::signature` le dit.
+///
+/// UNE CLÉ DE SIGNATURE RÉVOQUÉE NE SAUTE PAS LA SAUVEGARDE. Quand la clé est lue, les clés révoquées que règle la
+/// configuration (`PLUME_BACKUP_REVOKED_SIGNERS`) sont lues aussi ; si la clé y figure, l'archive est produite et signée
+/// quand même, `BackupStats::signature` vaut `SigneeParUneCleRevoquee`, et une ligne `[backup]` le dit à chaque
+/// sauvegarde. Une liste de révocation mal formée ne saute pas non plus la sauvegarde : elle est dite au journal, et la
+/// révocation n'est pas jugée. Réglage absent : la sauvegarde est celle d'avant, à l'octet.
 pub(crate) fn backup_compressed(db_path: &str, dest: &str, key: Option<&str>, recipient: Option<&str>) -> Result<BackupStats, String> {
-    backup_compressed_avec_la_cle(db_path, dest, key, recipient, &cle_de_signature_reglee())
+    let cle = cle_de_signature_reglee();
+    let revoquees = match &cle {
+        CleDeSignature::Lue(_) => cles_revoquees_reglees().unwrap_or_else(|e| {
+            eprintln!("{}", ligne_de_la_revocation_illisible_par_l_ecrivain(&e));
+            Vec::new()
+        }),
+        CleDeSignature::NonLue(_) => Vec::new(),
+    };
+    backup_compressed_avec_la_cle_et_la_revocation(db_path, dest, key, recipient, &cle, &revoquees)
 }
 
-/// `backup_compressed` avec une clé de signature déjà lue (les témoins la passent sans toucher à l'environnement).
+/// `backup_compressed` avec une clé de signature déjà lue (les témoins la passent sans toucher à l'environnement),
+/// sans clé révoquée.
+#[cfg(test)]
 pub(crate) fn backup_compressed_avec_la_cle(
     db_path: &str,
     dest: &str,
     key: Option<&str>,
     recipient: Option<&str>,
     cle_de_signature: &CleDeSignature,
+) -> Result<BackupStats, String> {
+    backup_compressed_avec_la_cle_et_la_revocation(db_path, dest, key, recipient, cle_de_signature, &[])
+}
+
+/// `backup_compressed` avec une clé de signature et des clés révoquées déjà lues.
+pub(crate) fn backup_compressed_avec_la_cle_et_la_revocation(
+    db_path: &str,
+    dest: &str,
+    key: Option<&str>,
+    recipient: Option<&str>,
+    cle_de_signature: &CleDeSignature,
+    revoquees: &[ed25519_dalek::VerifyingKey],
 ) -> Result<BackupStats, String> {
     refuser_une_destination_qui_designe_la_base(db_path, dest)?;
     let en_cours = format!("{dest}{SUFFIXE_SAUVEGARDE_EN_COURS}");
@@ -667,7 +695,12 @@ pub(crate) fn backup_compressed_avec_la_cle(
             if !st.objets_omis.is_empty() {
                 eprintln!("{}", ligne_des_objets_omis(&st.objets_omis));
             }
-            Ok(st)
+            // LA CLÉ QUI A SIGNÉ EST-ELLE RÉVOQUÉE ? Dit ici, une fois par sauvegarde, quel que soit le chemin d'écriture.
+            let signature = signature_ecrite_sous_la_revocation(st.signature, cle_de_signature, revoquees);
+            if let SignatureEcrite::SigneeParUneCleRevoquee { empreinte } = &signature {
+                eprintln!("{}", ligne_de_la_cle_de_signature_revoquee(empreinte));
+            }
+            Ok(BackupStats { signature, ..st })
         }
         Err(e) => {
             let _ = std::fs::remove_file(&en_cours); // pas d'archive partielle/trompeuse.
@@ -988,8 +1021,9 @@ fn restaurer_a_cote_puis_publier<T>(dest_db: &str, restaurer: impl FnOnce(&str) 
 /// est condensée en sortant de zstd, lue jusqu'à la fin de sa trame, puis la trame qui suit est jugée selon
 /// `politique`. Format courant : après le rejeu dans le temporaire, avant le `rename`. Format ancien : dès la charge
 /// écrite dans le clair temporaire, avant son ouverture. Un refus laisse la destination absente ou intacte, sous l'une
-/// des trois causes de `RefusDeSignature`. Le mode (destinataire ou phrase de passe) est lu sur le déchiffreur qui rend
-/// la charge (`Decryptor::is_scrypt`), sur l'unique ouverture de `src` : tout ce qui n'est pas à la phrase de passe est
+/// des causes de `RefusDeSignature`. Une archive signée par une clé révoquée, admise par le levier qui nomme son
+/// empreinte, est journalisée après la publication (`ligne_de_l_admission_d_une_cle_revoquee`). Le mode (destinataire
+/// ou phrase de passe) est lu sur le déchiffreur qui rend la charge (`Decryptor::is_scrypt`), sur l'unique ouverture de `src` : tout ce qui n'est pas à la phrase de passe est
 /// jugé comme une archive au destinataire.
 pub(crate) fn restaurer_une_archive(
     src: &str,
@@ -1045,7 +1079,7 @@ pub(crate) fn restaurer_une_archive(
     let mut magic = [0u8; 11];
     zd.read_exact(&mut magic).map_err(|e| format!("lecture marqueur de format (charge trop courte / corrompue ?) : {e}"))?;
 
-    if &magic == DUMP_MAGIC {
+    let issue = if &magic == DUMP_MAGIC {
         // --- FORMAT B1 (dump typé streaming) : rejoue dans une DB SQLCipher NEUVE, à côté de la destination.
         // AUCUN clair sur disque. La signature est jugée dans le temporaire validé, avant le `rename`.
         // ORDRE : la charge, signée ou non, est rejouée dans le temporaire, sous la liste fermée (`restore_stream`),
@@ -1100,7 +1134,12 @@ pub(crate) fn restaurer_une_archive(
         })
     } else {
         Err(format!("restore : format de charge inconnu (ni dump B1 ni fichier SQLite) — backup corrompu ? tête={magic:?}"))
+    }?;
+    // L'ADMISSION D'UNE CLÉ RÉVOQUÉE SE JOURNALISE, une fois la destination publiée : l'empreinte, jamais la clé.
+    if let IssueDeSignature::RevoqueeAdmiseParLeLevier { empreinte } = &issue {
+        eprintln!("{}", ligne_de_l_admission_d_une_cle_revoquee(empreinte, src, dest_db));
     }
+    Ok(issue)
 }
 
 /// LA RESTAURATION DES TÉMOINS : `restaurer_une_archive` sous les clés de confiance de la configuration, drapeau

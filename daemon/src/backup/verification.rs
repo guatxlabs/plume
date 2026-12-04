@@ -159,11 +159,11 @@ pub(crate) fn inventaire_restaure(conn: &Connection) -> Result<ContenuRestaure, 
 /// Renvoie `(BackupKind, Option<ContenuRestaure>)` : `None` = dégradé structurel-seul. Ne place JAMAIS
 /// l'identité privée en cluster : c'est l'appelant/l'opérateur qui la fournit au moment du DR.
 ///
-/// La signature est jugée sous les clés de confiance de la configuration (`verifier_une_archive`, usage
-/// vérification) : une archive non signée passe, un signataire qui n'est pas de confiance ou une signature invalide
-/// font échouer la vérification.
+/// La signature est jugée sous les clés de confiance et les clés révoquées de la configuration
+/// (`politique_de_verification_reglee`, usage vérification) : une archive non signée passe, un signataire qui n'est
+/// pas de confiance, un signataire révoqué ou une signature invalide font échouer la vérification.
 pub(crate) fn verify_backup(src: &str, key: Option<&str>, identity: Option<&age::x25519::Identity>) -> Result<(BackupKind, Option<ContenuRestaure>), String> {
-    let politique = PolitiqueDeSignature::de_verification(cles_de_confiance_reglees()?);
+    let politique = politique_de_verification_reglee()?;
     verifier_une_archive(src, key, identity, &politique).map(|v| (v.genre, v.contenu))
 }
 

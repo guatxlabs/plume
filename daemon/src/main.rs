@@ -1073,7 +1073,7 @@ const SUBCOMMANDS: [(&str, &str); 26] = [
     ("retention", "retention — applique la rétention maintenant"),
     ("purge", "purge — purge ciblée (cf. docs/PURGE.md)"),
     ("backup", "backup [--out <f>] — sauvegarde chiffrée"),
-    ("restore", "restore <f> [<base>] [--force] [--allow-unsigned] — restaure une sauvegarde ; la signature de l'émetteur est vérifiée contre PLUME_BACKUP_TRUSTED_SIGNERS avant toute publication, une archive au destinataire non signée n'est admise qu'avec --allow-unsigned"),
+    ("restore", "restore <f> [<base>] [--force] [--allow-unsigned] [--allow-revoked-signer=<empreinte>] — restaure une sauvegarde ; la signature de l'émetteur est vérifiée contre PLUME_BACKUP_TRUSTED_SIGNERS avant toute publication, une archive au destinataire non signée n'est admise qu'avec --allow-unsigned, une archive signée par une clé de PLUME_BACKUP_REVOKED_SIGNERS qu'avec --allow-revoked-signer=<son empreinte>"),
     ("backup-verify", "backup-verify <f> — vérifie une sauvegarde (structure ; restauration complète si la clé de lecture est fournie, signature de l'émetteur comprise)"),
     ("backup-signing-keygen", "backup-signing-keygen --out <fichier> — engendre la paire de signature des archives : clé PRIVÉE écrite dans <fichier> (créé en 0600, un fichier existant est refusé), clé PUBLIQUE seule affichée"),
     ("restore-drill", "restore-drill <status|record> — exercice de restauration : depuis quand aucun n'a eu lieu, ou enregistre une attestation"),
@@ -1710,12 +1710,13 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
         let src = match positionals.first() {
             Some(s) => s.clone(),
             None => {
-                eprintln!("usage : plume-daemon restore <src.age> [dest_db] [--force] [--allow-unsigned]");
+                eprintln!("usage : plume-daemon restore <src.age> [dest_db] [--force] [--allow-unsigned] [--allow-revoked-signer=<empreinte>]");
                 std::process::exit(2);
             }
         };
-        // LA SIGNATURE DE L'ÉMETTEUR : clés de confiance de PLUME_BACKUP_TRUSTED_SIGNERS, et `--allow-unsigned` qui
-        // admet une archive NON signée (jamais un signataire inconnu ni une signature invalide).
+        // LA SIGNATURE DE L'ÉMETTEUR : clés de confiance de PLUME_BACKUP_TRUSTED_SIGNERS, clés révoquées de
+        // PLUME_BACKUP_REVOKED_SIGNERS, `--allow-unsigned` qui admet une archive NON signée (jamais un signataire inconnu,
+        // révoqué, ni une signature invalide) et `--allow-revoked-signer=<empreinte>` qui admet la seule clé révoquée nommée.
         let politique = match politique_de_la_sous_commande_restore(&args) {
             Ok(p) => p,
             Err(e) => {
@@ -1776,8 +1777,8 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
             None => { eprintln!("usage : plume-daemon backup-verify <src.age>"); std::process::exit(2); }
         };
         let identity = backup_age_identity();
-        let politique = match cles_de_confiance_reglees() {
-            Ok(c) => PolitiqueDeSignature::de_verification(c),
+        let politique = match politique_de_verification_reglee() {
+            Ok(p) => p,
             Err(e) => { eprintln!("backup-verify : {e}"); std::process::exit(1); }
         };
         match verifier_une_archive(&src, db_key().as_deref(), identity.as_ref(), &politique) {

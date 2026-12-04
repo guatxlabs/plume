@@ -435,6 +435,7 @@ son émetteur, dans les deux formats de charge :
 | message signé | étiquette de domaine `plume-archive-signature`, version du format de signature, SHA-256 de la charge **entière** | idem |
 | condensé | calculé en flux à l'écriture (ce qui entre dans zstd) et à la lecture (ce qui en sort) : aucun second passage, aucune copie en clair de plus | idem |
 | confiance | les clés publiques de `PLUME_BACKUP_TRUSTED_SIGNERS` ; la clé que porte l'archive ne vaut jamais confiance par elle-même | idem |
+| révocation | les clés publiques de `PLUME_BACKUP_REVOKED_SIGNERS`, même analyseur ; la révocation l'emporte sur la confiance | idem |
 
 **Un fichier signé reste une archive** : `zstd -d` et le décodeur multi-trame du démon sautent une
 trame ignorable, donc `age -d … | zstd -d` redonne la charge à l'octet. Un binaire d'avant la
@@ -448,11 +449,21 @@ ou clé de confiance fournie — sauf `--allow-unsigned`. La destination reste a
 passphrase sans clé de signature ni clé de confiance, sauvegarde et restauration sont celles d'avant :
 même charge, même ligne de résultat.
 
+**Une clé se révoque, pas seulement se retire.** Retirer une clé des clés de confiance fait de ses
+archives celles d'un signataire inconnu, comme une clé jamais vue ; l'inscrire dans
+`PLUME_BACKUP_REVOKED_SIGNERS` fait refuser toute archive dont la signature se vérifie sous elle, sous sa
+propre cause, qui dit l'empreinte, quel que soit l'âge de l'archive et même si la clé est encore de
+confiance. Seul `restore --allow-revoked-signer=<empreinte>` l'admet : une clé, nommée par son
+empreinte, signature vérifiée, et l'admission est journalisée ; `--allow-unsigned` ne l'admet jamais.
+Une sauvegarde dont la propre clé de signature est révoquée n'est **pas** sautée : l'archive est
+produite, signée, et chaque sauvegarde le dit (ligne de résultat, ligne de journal, événement de santé
+`backup_signature=revoked_signer`). Sans ce réglage, sauvegarde et restauration sont celles d'avant.
+
 **La sauvegarde dit ce qu'elle a fait** : `signature=signée (clé <empreinte>)` en fin de ligne de
 résultat, ou `signature=NON SIGNÉE (<cause>)` — aucune clé réglée, fichier illisible, fichier mal formé.
 Une archive au destinataire non signée est un état **dégradé**, pas un échec : l'archive est produite
 et un événement de santé **non purgeable** (`backup_signature=unsigned`) est émis. Les réglages, la
-sous-commande qui engendre la paire et le geste complet sont dans
+sous-commande qui engendre la paire, le geste complet et le remplacement d'une clé sont dans
 [`DR-plume-restore.md`](DR-plume-restore.fr.md).
 
 ---

@@ -223,10 +223,12 @@ la clé publique que porte l'archive ne vaut jamais confiance par elle-même. Le
 
 | Réglage, sous-commande ou drapeau | Où | Effet |
 |---|---|---|
-| `backup-signing-keygen` | `plume-daemon backup-signing-keygen --out <fichier>`, sur une machine de confiance | engendre la paire : la clé **privée** est écrite dans `<fichier>` (créé en `0600`, un fichier existant est **refusé**, jamais écrasé) ; seule la clé **publique** `plume-sig-ed25519:…` est affichée, sur la sortie standard. La clé privée n'est jamais affichée, journalisée ni passée en argument |
+| `backup-signing-keygen` | `plume-daemon backup-signing-keygen --out <fichier>`, sur une machine de confiance | engendre la paire : la clé **privée** est écrite dans `<fichier>` (créé en `0600`, un fichier existant — ou un lien — est **refusé**, jamais écrasé, et le refus dit comment remplacer une clé) ; seule la clé **publique** `plume-sig-ed25519:…` est affichée, sur la sortie standard. La clé privée n'est jamais affichée, journalisée ni passée en argument |
 | `PLUME_BACKUP_SIGNING_KEY_FILE` | nœud qui sauvegarde (sous-commande `backup` et cycle natif) | chemin du fichier de la clé privée, relu à **chaque** sauvegarde : une clé remplacée sert dès la suivante, sans redémarrer. Lu comme le secret SSO par fichier : ses droits ne sont **pas** jugés, montez-le en lecture seule et en `0600`. Non posé, illisible ou mal formé : l'archive part **non signée**, et c'est dit |
 | `PLUME_BACKUP_TRUSTED_SIGNERS` | là où l'on restaure ou vérifie (`restore`, `backup-verify`) | clé(s) publique(s) de confiance, séparées par des virgules ou des blancs. Une clé publique n'est **pas** un secret. Une entrée mal formée refuse la restauration et la vérification |
-| `--allow-unsigned` | `plume-daemon restore` | admet une archive **non signée** (une archive d'avant la signature) ; ne fait passer **ni** un signataire inconnu **ni** une signature invalide ; la ligne de résultat dit que l'archive a été admise sans signature |
+| `PLUME_BACKUP_REVOKED_SIGNERS` | là où l'on restaure ou vérifie (`restore`, `backup-verify`), et au besoin sur le nœud qui sauvegarde | clé(s) publique(s) **révoquée(s)**, même forme et même analyseur que les clés de confiance (une entrée mal formée refuse la restauration et la vérification). Une archive dont la signature se vérifie sous une clé révoquée est **refusée**, quel que soit son âge, même si la clé est encore de confiance : la révocation l'emporte. Sur le nœud qui sauvegarde, si sa propre clé de signature y figure, la sauvegarde n'est **pas** sautée : l'archive est produite, et chaque sauvegarde le dit (ligne de résultat, ligne de journal `[backup]`, événement de santé) |
+| `--allow-unsigned` | `plume-daemon restore` | admet une archive **non signée** (une archive d'avant la signature) ; ne fait passer **ni** un signataire inconnu, **ni** un signataire révoqué, **ni** une signature invalide ; la ligne de résultat dit que l'archive a été admise sans signature |
+| `--allow-revoked-signer=<empreinte>` | `plume-daemon restore` | admet l'archive d'**une** clé révoquée, nommée par son empreinte (les 16 caractères hexadécimaux qu'affichent la sauvegarde, `restore` et `backup-verify`) ; la signature doit toujours se vérifier ; la ligne de résultat le dit et une ligne `[restore]` est écrite au journal. `backup-verify` n'a pas ce drapeau : il dit le verdict |
 
 Ce que `restore` fait de la signature :
 
@@ -236,12 +238,15 @@ Ce que `restore` fait de la signature :
 | signée par une autre clé | **refusée** | restaurée, « signataire NON JUGÉ » | **refusée** |
 | signature invalide (charge altérée, signature tronquée ou mal formée) | **refusée** | **refusée** | **refusée** |
 | non signée | **refusée**, sauf `--allow-unsigned` | restaurée comme avant | **refusée**, sauf `--allow-unsigned` |
+| signée par une clé de `PLUME_BACKUP_REVOKED_SIGNERS` | **refusée**, sauf `--allow-revoked-signer=<empreinte>` | **refusée**, sauf `--allow-revoked-signer=<empreinte>` | **refusée**, sauf `--allow-revoked-signer=<empreinte>` |
 
 Un refus laisse la destination **absente ou intacte** et nomme sa cause : `restore : signature :
-archive NON SIGNÉE`, `… signataire qui n'est pas de confiance`, ou `… signature INVALIDE`. La sauvegarde
-écrit `signature=signée (clé <empreinte>)` ou `signature=NON SIGNÉE (<cause>)` sur sa ligne de résultat ;
-une archive au destinataire non signée lève un événement de santé **non purgeable**
-(`backup_signature=unsigned`). `backup-verify` dit la signature quand il relit la charge, et
+archive NON SIGNÉE`, `… signataire qui n'est pas de confiance`, `… signataire RÉVOQUÉ (clé <empreinte>, …)`,
+ou `… signature INVALIDE`. Une archive dont on a retiré la trame de signature est une archive **non
+signée**, refusée sans `--allow-unsigned`. La sauvegarde écrit `signature=signée (clé <empreinte>)`,
+`signature=signée par une clé RÉVOQUÉE (clé <empreinte>, …)` ou `signature=NON SIGNÉE (<cause>)` sur sa
+ligne de résultat ; une archive au destinataire non signée lève un événement de santé **non purgeable**
+(`backup_signature=unsigned`), une archive signée par une clé révoquée un autre (`backup_signature=revoked_signer`). `backup-verify` dit la signature quand il relit la charge, et
 « signature NON VÉRIFIÉE » en vérification structurelle ; l'attestation d'exercice porte un champ
 `signature` (`verifiee`, `valide_non_jugee` ou `non_signee`).
 
@@ -262,9 +267,49 @@ plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
 plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force --allow-unsigned
 ```
 
-Ce que la signature ne couvre pas : les jours froids mis à l'abri (copies verbatim, sans trame) ; la
-**révocation** d'une clé — une rotation se fait en admettant l'ancienne et la nouvelle clé publique
-dans `PLUME_BACKUP_TRUSTED_SIGNERS` le temps que les archives signées par l'ancienne expirent.
+Ce que la signature ne couvre pas : les jours froids mis à l'abri (copies verbatim, sans trame).
+
+### Remplacer une clé de signature
+
+L'empreinte est ce qui lie une archive à sa clé : la sauvegarde écrit `signature=signée (clé <empreinte>)`
+pour chaque archive, et `backup-verify` affiche la même empreinte quand il relit la charge. Une archive
+dépend de l'ancienne clé tant qu'une archive signée par elle est encore retenue.
+
+**Remplacement prévu** (l'ancienne clé n'est pas compromise) :
+
+```sh
+# 1) sur une machine de confiance : un fichier NEUF — keygen ne remplace jamais un fichier présent
+plume-daemon backup-signing-keygen --out /secrets/plume-backup-signing-next.key
+
+# 2) là où l'on restaure : faire confiance à l'ancienne ET à la nouvelle clé publique
+export PLUME_BACKUP_TRUSTED_SIGNERS=plume-sig-ed25519:<old>,plume-sig-ed25519:<new>
+
+# 3) sur le nœud qui sauvegarde : basculer le fichier ; la sauvegarde suivante est signée par la nouvelle clé
+export PLUME_BACKUP_SIGNING_KEY_FILE=/secrets/plume-backup-signing-next.key
+
+# 4) attendre qu'aucune archive retenue ne soit signée par l'ancienne clé (rétention), empreintes à l'appui
+plume-daemon backup-verify /restore/plume-<TS>.db.age
+
+# 5) puis retirer l'ancienne clé des clés de confiance, ou la révoquer
+export PLUME_BACKUP_TRUSTED_SIGNERS=plume-sig-ed25519:<new>
+```
+
+**Clé volée** : révoquer **d'abord**, remplacer ensuite. La révocation fait refuser toute archive signée
+par cette clé — contrefaçons comprises —, anciennes comprises ; une archive dont vous avez encore besoin
+se restaure en nommant explicitement la clé, ce qui est journalisé. **Le drapeau ne distingue pas votre
+archive d'une contrefaçon signée avec la clé volée** : les deux se vérifient sous elle. Ne l'employez que
+pour une archive dont vous établissez l'origine autrement (une copie gardée là où le voleur n'écrivait
+pas, une somme de contrôle relevée avant le vol).
+
+```sh
+# 1) là où l'on restaure (et sur le nœud qui sauvegarde, pour que chaque sauvegarde le dise)
+export PLUME_BACKUP_REVOKED_SIGNERS=plume-sig-ed25519:<stolen>
+
+# 2) engendrer une paire neuve dans un fichier neuf, faire confiance à sa clé publique, basculer PLUME_BACKUP_SIGNING_KEY_FILE (étapes 1 à 3 ci-dessus)
+
+# 3) une archive signée par la clé révoquée qu'il faut restaurer quand même : nommer son empreinte
+plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force --allow-revoked-signer=<empreinte>
+```
 
 ## Restaurer un backup (DR réel)
 
@@ -441,3 +486,7 @@ plus), pas contre une ligne écrite à la main.
   la nouvelle **privée** ; conserver l'ancienne privée tant que des backups chiffrés avec l'ancienne
   clé sont dans la rétention (fenêtre `PLUME_BACKUP_KEEP`). Découplé de la clé SQLCipher : les deux
   rotations sont indépendantes.
+- **Clé de signature des archives** : paire neuve dans un fichier neuf, les deux clés publiques de
+  confiance, bascule de `PLUME_BACKUP_SIGNING_KEY_FILE`, puis l'ancienne clé retirée ou révoquée quand
+  plus aucune archive retenue n'en dépend ; une clé volée se révoque d'abord (`PLUME_BACKUP_REVOKED_SIGNERS`).
+  Les étapes sont dans « Remplacer une clé de signature » ci-dessus.

@@ -27,6 +27,16 @@ use super::*;
 // jamais confiance par elle-même. Les clés de confiance sont celles de `PLUME_BACKUP_TRUSTED_SIGNERS` (une clé
 // publique n'est pas un secret : elle se pose en clair).
 //
+// UNE CLÉ SE RÉVOQUE. `PLUME_BACKUP_REVOKED_SIGNERS` porte les clés publiques RÉVOQUÉES, sous la même forme et par le
+// même analyseur que les clés de confiance (une entrée mal formée refuse, comme pour elles). Une archive dont la
+// signature se VÉRIFIE sous une clé révoquée est refusée par la restauration, sous une cause nommée distincte du
+// signataire inconnu, que la clé soit ou non encore de confiance (la révocation l'emporte) et quel que soit l'âge de
+// l'archive. Seul le drapeau `--allow-revoked-signer=<empreinte>` de `restore` l'admet : il nomme UNE clé par son
+// empreinte, la signature doit toujours se vérifier, et l'admission est journalisée. `--allow-unsigned` n'admet
+// jamais une archive signée par une clé révoquée. La vérification n'a pas de levier : elle dit le verdict.
+// L'écrivain qui lit ce réglage et y trouve sa propre clé ne saute pas la sauvegarde : l'archive est produite, et le
+// fait est dit à chaque sauvegarde (ligne de résultat, journal, événement de santé).
+//
 // LA CLÉ PRIVÉE vit dans le fichier de `PLUME_BACKUP_SIGNING_KEY_FILE`, lu comme le secret SSO par fichier
 // (`guatx_core::secret::FileProvider`, octets verbatim). Cet idiome ne juge pas les droits du fichier, et cette
 // lecture ne les juge pas non plus ; la sous-commande `backup-signing-keygen` crée le fichier en 0600. Le fichier est
@@ -38,6 +48,8 @@ use super::*;
 pub(crate) const CLE_BACKUP_SIGNING_KEY_FILE: &str = "PLUME_BACKUP_SIGNING_KEY_FILE";
 /// Clés PUBLIQUES de confiance de la restauration (séparées par des virgules ou des blancs).
 pub(crate) const CLE_BACKUP_TRUSTED_SIGNERS: &str = "PLUME_BACKUP_TRUSTED_SIGNERS";
+/// Clés PUBLIQUES RÉVOQUÉES (même forme que les clés de confiance) : une archive qu'elles signent est refusée.
+pub(crate) const CLE_BACKUP_REVOKED_SIGNERS: &str = "PLUME_BACKUP_REVOKED_SIGNERS";
 
 /// Étiquette de domaine en tête du message signé : une signature d'archive ne vaut pour rien d'autre.
 pub(crate) const ETIQUETTE_DE_DOMAINE: &[u8] = b"plume-archive-signature\0";
@@ -152,8 +164,15 @@ pub(crate) fn lire_la_cle_de_signature(chemin: &str) -> CleDeSignature {
 /// GÉNÈRE UNE PAIRE : 32 octets de `/dev/urandom`, écrits dans `chemin` par `poser_un_secret_neuf_ou_rien`
 /// (création exclusive en 0600, synchronisée ; un fichier existant est REFUSÉ, jamais écrasé). Rend la clé PUBLIQUE
 /// sous sa forme texte. La clé privée ne sort jamais de cette fonction autrement que dans le fichier.
+///
+/// UN FICHIER PRÉSENT (lien compris, même pendant) est refusé AVANT de tirer l'aléa, par une phrase qui le nomme et dit
+/// comment REMPLACER une clé : la paire neuve s'écrit dans un AUTRE fichier. La création exclusive reste la garde qui
+/// tient sous une course ; ce refus-ci ne sert qu'à dire pourquoi.
 pub(crate) fn generer_une_paire_de_signature(chemin: &str) -> Result<String, String> {
     use std::io::Read;
+    if std::fs::symlink_metadata(chemin).is_ok() {
+        return Err(format!("{chemin} existe déjà : {PHRASE_KEYGEN_NE_REMPLACE_RIEN}"));
+    }
     let mut graine = [0u8; 32];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut graine))
@@ -170,7 +189,14 @@ pub(crate) fn generer_une_paire_de_signature(chemin: &str) -> Result<String, Str
     Ok(publique)
 }
 
-// ---------------------------------------------------------------------------- clés de confiance
+/// La phrase de refus de `backup-signing-keygen` devant un fichier présent : il n'est jamais remplacé, et la marche à
+/// suivre d'un remplacement de clé est dite.
+pub(crate) const PHRASE_KEYGEN_NE_REMPLACE_RIEN: &str =
+    "un fichier de clé n'est jamais remplacé. Pour REMPLACER la clé de signature, engendrez la paire \
+     neuve dans un AUTRE fichier, ajoutez sa clé publique à PLUME_BACKUP_TRUSTED_SIGNERS là où l'on restaure, puis \
+     basculez PLUME_BACKUP_SIGNING_KEY_FILE vers ce fichier (docs/DR-plume-restore.md)";
+
+// ---------------------------------------------------------------------------- clés de confiance et clés révoquées
 
 /// Lit une clé publique `plume-sig-ed25519:<64 hex>`.
 pub(crate) fn cle_publique_depuis(texte: &str) -> Option<ed25519_dalek::VerifyingKey> {
@@ -178,24 +204,41 @@ pub(crate) fn cle_publique_depuis(texte: &str) -> Option<ed25519_dalek::Verifyin
     ed25519_dalek::VerifyingKey::from_bytes(&<[u8; 32]>::try_from(b).ok()?).ok()
 }
 
-/// Les clés de confiance d'une valeur brute de `PLUME_BACKUP_TRUSTED_SIGNERS` (virgules ou blancs). Une entrée qui
-/// n'est pas une clé publique REFUSE la liste entière : une liste amputée en silence pourrait devenir vide et lever
-/// l'exigence de signature en mode phrase de passe.
-pub(crate) fn cles_de_confiance_depuis(brut: &str) -> Result<Vec<ed25519_dalek::VerifyingKey>, String> {
+/// L'ANALYSEUR des deux listes de clés publiques (`reglage` nomme la liste dans le refus, `quoi` la dit) : virgules
+/// ou blancs ; une entrée qui n'est pas une clé publique REFUSE la liste entière.
+fn cles_publiques_depuis(reglage: &str, quoi: &str, brut: &str) -> Result<Vec<ed25519_dalek::VerifyingKey>, String> {
     brut.split(|c: char| c == ',' || c.is_whitespace())
         .filter(|e| !e.is_empty())
         .enumerate()
         .map(|(i, e)| {
             cle_publique_depuis(e).ok_or_else(|| {
                 format!(
-                    "{CLE_BACKUP_TRUSTED_SIGNERS} : l'entrée n°{} n'est pas une clé publique de signature \
+                    "{reglage} : l'entrée n°{} n'est pas une clé publique de signature \
                      ({PREFIXE_CLE_PUBLIQUE}<64 caractères hexadécimaux>) — aucune restauration ni vérification sous une \
-                     liste de confiance mal formée",
+                     {quoi} mal formée",
                     i + 1
                 )
             })
         })
         .collect()
+}
+
+/// Les clés de confiance d'une valeur brute de `PLUME_BACKUP_TRUSTED_SIGNERS` (virgules ou blancs). Une entrée qui
+/// n'est pas une clé publique REFUSE la liste entière : une liste amputée en silence pourrait devenir vide et lever
+/// l'exigence de signature en mode phrase de passe.
+pub(crate) fn cles_de_confiance_depuis(brut: &str) -> Result<Vec<ed25519_dalek::VerifyingKey>, String> {
+    cles_publiques_depuis(CLE_BACKUP_TRUSTED_SIGNERS, "liste de confiance", brut)
+}
+
+/// Les clés RÉVOQUÉES d'une valeur brute de `PLUME_BACKUP_REVOKED_SIGNERS`, par le même analyseur : une entrée mal
+/// formée refuse la liste entière (une révocation amputée en silence ferait passer l'archive d'une clé volée).
+pub(crate) fn cles_revoquees_depuis(brut: &str) -> Result<Vec<ed25519_dalek::VerifyingKey>, String> {
+    cles_publiques_depuis(CLE_BACKUP_REVOKED_SIGNERS, "liste de révocation", brut)
+}
+
+/// Les clés révoquées que règle la configuration (`env > fichier PLUME_CONFIG`).
+pub(crate) fn cles_revoquees_reglees() -> Result<Vec<ed25519_dalek::VerifyingKey>, String> {
+    cles_revoquees_depuis(&reglage_sauvegarde(CLE_BACKUP_REVOKED_SIGNERS))
 }
 
 /// Les clés de confiance que règle la configuration (`env > fichier PLUME_CONFIG`).
@@ -240,6 +283,9 @@ impl<W: std::io::Write> std::io::Write for EcrivainCondense<'_, W> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SignatureEcrite {
     Signee { empreinte: String },
+    /// Signée par une clé que le réglage des clés révoquées, lisible par ce processus, porte : l'archive est produite
+    /// quand même (une archive que la restauration refusera vaut mieux qu'aucune), et c'est dit.
+    SigneeParUneCleRevoquee { empreinte: String },
     NonSignee { cause: CauseNonSignee, dite: bool },
 }
 
@@ -252,6 +298,8 @@ impl SignatureEcrite {
     pub(crate) fn segment(&self) -> String {
         match self {
             SignatureEcrite::Signee { empreinte } => format!("  signature=signée (clé {empreinte})"),
+            SignatureEcrite::SigneeParUneCleRevoquee { empreinte } => format!(
+                "  signature=signée par une clé RÉVOQUÉE (clé {empreinte}, {CLE_BACKUP_REVOKED_SIGNERS}) : la restauration la refusera"),
             SignatureEcrite::NonSignee { dite: false, .. } => String::new(),
             SignatureEcrite::NonSignee { cause, .. } => format!("  signature=NON SIGNÉE ({})", cause.phrase()),
         }
@@ -283,6 +331,39 @@ pub(crate) fn ecrire_la_signature<W: std::io::Write>(
             dite: au_destinataire || *cause != CauseNonSignee::AucuneCleReglee,
         }),
     }
+}
+
+/// CE QUE L'ÉCRIVAIN SAIT DE LA RÉVOCATION DE SA CLÉ : une archive signée par une clé que `revoquees` porte est dite
+/// `SigneeParUneCleRevoquee` ; tout autre état est rendu tel quel (une liste vide ne change rien, à l'octet).
+pub(crate) fn signature_ecrite_sous_la_revocation(
+    signature: SignatureEcrite,
+    cle: &CleDeSignature,
+    revoquees: &[ed25519_dalek::VerifyingKey],
+) -> SignatureEcrite {
+    match (signature, cle) {
+        (SignatureEcrite::Signee { empreinte }, CleDeSignature::Lue(k))
+            if revoquees.iter().any(|r| r.as_bytes() == k.verifying_key().as_bytes()) =>
+        {
+            SignatureEcrite::SigneeParUneCleRevoquee { empreinte }
+        }
+        (signature, _) => signature,
+    }
+}
+
+/// La ligne du journal `[backup]` d'une archive signée par une clé révoquée : l'empreinte, jamais la clé.
+pub(crate) fn ligne_de_la_cle_de_signature_revoquee(empreinte: &str) -> String {
+    format!(
+        "[backup] ATTENTION : la clé de signature de cette sauvegarde (clé {empreinte}) figure dans \
+         {CLE_BACKUP_REVOKED_SIGNERS} : l'archive est produite et signée, mais toute restauration la refusera sans le \
+         drapeau {DRAPEAU_ADMETTRE_REVOQUEE}={empreinte}. Remplacez la clé de signature (paire neuve par \
+         `plume-daemon backup-signing-keygen --out <fichier neuf>`, puis {CLE_BACKUP_SIGNING_KEY_FILE})."
+    )
+}
+
+/// La ligne du journal `[backup]` d'une liste de révocation mal formée vue par l'écrivain : la sauvegarde se fait, la
+/// révocation de sa clé n'est pas jugée, et c'est dit.
+pub(crate) fn ligne_de_la_revocation_illisible_par_l_ecrivain(erreur: &str) -> String {
+    format!("[backup] {erreur} — la sauvegarde se fait quand même, mais la révocation de sa clé de signature n'est pas jugée.")
 }
 
 // ---------------------------------------------------------------------------- lecture
@@ -362,31 +443,87 @@ pub(crate) enum Usage {
     Verification,
 }
 
-/// Ce que l'opérateur fournit : ses clés de confiance, et le drapeau qui admet une archive NON signée.
+/// Ce que l'opérateur fournit : ses clés de confiance, ses clés révoquées, le drapeau qui admet une archive NON signée
+/// et l'empreinte de la SEULE clé révoquée que la restauration admet (`--allow-revoked-signer=<empreinte>`).
 pub(crate) struct PolitiqueDeSignature {
     pub(crate) confiance: Vec<ed25519_dalek::VerifyingKey>,
     pub(crate) admettre_non_signee: bool,
     pub(crate) usage: Usage,
+    pub(crate) revoquees: Vec<ed25519_dalek::VerifyingKey>,
+    pub(crate) revoquee_admise: Option<String>,
 }
 
 impl PolitiqueDeSignature {
     pub(crate) fn de_restauration(confiance: Vec<ed25519_dalek::VerifyingKey>, admettre_non_signee: bool) -> Self {
-        PolitiqueDeSignature { confiance, admettre_non_signee, usage: Usage::Restauration }
+        PolitiqueDeSignature { confiance, admettre_non_signee, usage: Usage::Restauration, revoquees: Vec::new(), revoquee_admise: None }
     }
 
     pub(crate) fn de_verification(confiance: Vec<ed25519_dalek::VerifyingKey>) -> Self {
-        PolitiqueDeSignature { confiance, admettre_non_signee: true, usage: Usage::Verification }
+        PolitiqueDeSignature { confiance, admettre_non_signee: true, usage: Usage::Verification, revoquees: Vec::new(), revoquee_admise: None }
+    }
+
+    /// La même politique, sous les clés révoquées `revoquees`.
+    pub(crate) fn avec_les_revoquees(mut self, revoquees: Vec<ed25519_dalek::VerifyingKey>) -> Self {
+        self.revoquees = revoquees;
+        self
+    }
+
+    /// La même politique, qui admet la clé révoquée d'empreinte `empreinte` (restauration seulement).
+    pub(crate) fn admettant_la_revoquee(mut self, empreinte: Option<String>) -> Self {
+        self.revoquee_admise = empreinte;
+        self
     }
 }
 
 /// Le drapeau de la sous-commande `restore` qui admet une archive NON signée.
 pub(crate) const DRAPEAU_ADMETTRE_NON_SIGNEE: &str = "--allow-unsigned";
+/// Le drapeau de la sous-commande `restore` qui admet l'archive d'UNE clé révoquée, nommée par son empreinte :
+/// `--allow-revoked-signer=<empreinte>` (forme à `=` : une valeur séparée serait lue comme la destination).
+pub(crate) const DRAPEAU_ADMETTRE_REVOQUEE: &str = "--allow-revoked-signer";
 
-/// La politique de la sous-commande `restore` : clés de confiance de la configuration, et le drapeau lu dans ses
-/// arguments.
+/// L'empreinte que nomme `--allow-revoked-signer=<empreinte>` dans `args` (après la sous-commande), si le drapeau est
+/// donné. Refus : drapeau sans `=<empreinte>`, empreinte qui n'a pas la forme de `empreinte` (16 caractères
+/// hexadécimaux), drapeau répété.
+pub(crate) fn empreinte_admise_par_le_levier(args: &[String]) -> Result<Option<String>, String> {
+    let mut admise: Option<String> = None;
+    for a in args.iter().skip(2) {
+        let valeur = match a.strip_prefix(DRAPEAU_ADMETTRE_REVOQUEE) {
+            Some(reste) if reste.is_empty() => {
+                return Err(format!("{DRAPEAU_ADMETTRE_REVOQUEE} prend l'empreinte de la clé révoquée à admettre : {DRAPEAU_ADMETTRE_REVOQUEE}=<empreinte>"))
+            }
+            Some(reste) => match reste.strip_prefix('=') {
+                Some(v) => v,
+                None => continue,
+            },
+            None => continue,
+        };
+        if valeur.len() != 16 || !valeur.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err(format!(
+                "{DRAPEAU_ADMETTRE_REVOQUEE} : l'empreinte doit être celle que disent la sauvegarde et la restauration \
+                 (16 caractères hexadécimaux minuscules) — aucune restauration"));
+        }
+        if admise.is_some() {
+            return Err(format!("{DRAPEAU_ADMETTRE_REVOQUEE} : une seule clé révoquée s'admet par restauration — aucune restauration"));
+        }
+        admise = Some(valeur.to_string());
+    }
+    Ok(admise)
+}
+
+/// La politique de la sous-commande `restore` : clés de confiance et clés révoquées de la configuration, et les deux
+/// drapeaux lus dans ses arguments.
 pub(crate) fn politique_de_la_sous_commande_restore(args: &[String]) -> Result<PolitiqueDeSignature, String> {
     let admettre = args.iter().skip(2).any(|a| a == DRAPEAU_ADMETTRE_NON_SIGNEE);
-    Ok(PolitiqueDeSignature::de_restauration(cles_de_confiance_reglees()?, admettre))
+    let revoquee_admise = empreinte_admise_par_le_levier(args)?;
+    Ok(PolitiqueDeSignature::de_restauration(cles_de_confiance_reglees()?, admettre)
+        .avec_les_revoquees(cles_revoquees_reglees()?)
+        .admettant_la_revoquee(revoquee_admise))
+}
+
+/// La politique de la vérification (`backup-verify`, `verify_backup`) : clés de confiance et clés révoquées de la
+/// configuration ; aucun levier.
+pub(crate) fn politique_de_verification_reglee() -> Result<PolitiqueDeSignature, String> {
+    Ok(PolitiqueDeSignature::de_verification(cles_de_confiance_reglees()?).avec_les_revoquees(cles_revoquees_reglees()?))
 }
 
 /// Une archive ADMISE, et ce qu'on sait de son émetteur.
@@ -400,6 +537,9 @@ pub(crate) enum IssueDeSignature {
     NonSignee,
     /// Archive non signée, signature exigée, admise par le drapeau de l'opérateur.
     NonSigneeAdmiseParLeDrapeau,
+    /// Signature valide d'une clé RÉVOQUÉE, admise par `--allow-revoked-signer=<empreinte>` qui la nomme (restauration
+    /// seulement : la vérification n'a pas de levier).
+    RevoqueeAdmiseParLeLevier { empreinte: String },
 }
 
 impl IssueDeSignature {
@@ -412,45 +552,56 @@ impl IssueDeSignature {
             IssueDeSignature::NonSignee => "archive NON SIGNÉE : son émetteur n'est pas prouvé".to_string(),
             IssueDeSignature::NonSigneeAdmiseParLeDrapeau => format!(
                 "archive NON SIGNÉE, admise sans signature par le drapeau {DRAPEAU_ADMETTRE_NON_SIGNEE} : son émetteur n'est pas prouvé"),
+            IssueDeSignature::RevoqueeAdmiseParLeLevier { empreinte } => format!(
+                "signature valide d'une clé RÉVOQUÉE (clé {empreinte}, {CLE_BACKUP_REVOKED_SIGNERS}), admise par le drapeau \
+                 {DRAPEAU_ADMETTRE_REVOQUEE}={empreinte} : restaurée malgré la révocation"),
         }
     }
 
-    /// Le mot stable de l'attestation d'exercice.
+    /// Le mot stable de l'attestation d'exercice. `revoquee_admise` n'est jamais attesté : seule la restauration
+    /// connaît le levier, et l'attestation vient d'une vérification ; hors de `MOTS_DE_SIGNATURE`, il serait refusé.
     pub(crate) fn mot(&self) -> &'static str {
         match self {
             IssueDeSignature::Verifiee { .. } => "verifiee",
             IssueDeSignature::ValideNonJugee { .. } => "valide_non_jugee",
             IssueDeSignature::NonSignee | IssueDeSignature::NonSigneeAdmiseParLeDrapeau => "non_signee",
+            IssueDeSignature::RevoqueeAdmiseParLeLevier { .. } => "revoquee_admise",
         }
     }
 }
 
-/// Les trois causes de refus. Vocabulaire fermé ; aucune ne recopie un octet de l'archive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Les causes de refus. Vocabulaire fermé ; aucune ne recopie un octet de l'archive (l'empreinte d'une clé révoquée
+/// est calculée sur une clé dont la signature s'est vérifiée, et la clé elle-même n'est jamais écrite).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RefusDeSignature {
     NonSignee,
     SignataireNonDeConfiance,
     SignatureInvalide,
+    SignataireRevoque { empreinte: String },
 }
 
 impl RefusDeSignature {
-    pub(crate) fn phrase(self) -> &'static str {
+    pub(crate) fn phrase(&self) -> String {
         match self {
             RefusDeSignature::NonSignee => {
-                "restore : signature : archive NON SIGNÉE, refusée (une archive d'avant la signature se restaure par le drapeau --allow-unsigned)"
+                "restore : signature : archive NON SIGNÉE, refusée (une archive d'avant la signature se restaure par le drapeau --allow-unsigned)".to_string()
             }
             RefusDeSignature::SignataireNonDeConfiance => {
-                "restore : signature : signataire qui n'est pas de confiance, archive refusée (aucun drapeau ne la fait passer)"
+                "restore : signature : signataire qui n'est pas de confiance, archive refusée (aucun drapeau ne la fait passer)".to_string()
             }
             RefusDeSignature::SignatureInvalide => {
-                "restore : signature : signature INVALIDE (charge altérée, signature tronquée ou mal formée), archive refusée (aucun drapeau ne la fait passer)"
+                "restore : signature : signature INVALIDE (charge altérée, signature tronquée ou mal formée), archive refusée (aucun drapeau ne la fait passer)".to_string()
             }
+            RefusDeSignature::SignataireRevoque { empreinte } => format!(
+                "restore : signature : signataire RÉVOQUÉ (clé {empreinte}, {CLE_BACKUP_REVOKED_SIGNERS}), archive refusée quel \
+                 que soit son âge (seul le drapeau {DRAPEAU_ADMETTRE_REVOQUEE}={empreinte} de restore la fait passer)"),
         }
     }
 }
 
 /// LE JUGEMENT. Une signature présente est d'abord VÉRIFIÉE sur le condensé relu (`verify_strict`) : invalide ou mal
-/// formée -> refus, quel que soit le drapeau. Valide : de confiance -> admise ; sinon refusée, sauf quand aucune clé
+/// formée -> refus, quel que soit le drapeau. Valide sous une clé RÉVOQUÉE -> refus nommé, même si la clé est encore
+/// de confiance, sauf en restauration quand le levier nomme cette empreinte. Valide : de confiance -> admise ; sinon refusée, sauf quand aucune clé
 /// de confiance n'est fournie et que l'archive est à la phrase de passe ou seulement vérifiée (l'émetteur n'est alors
 /// pas jugé, et c'est dit). Absente : refusée si la signature est exigée (restauration d'une archive au destinataire,
 /// ou clé de confiance fournie), sauf drapeau.
@@ -468,6 +619,12 @@ pub(crate) fn juger_la_signature(
             cle.verify_strict(&message_signe(condense), &Signature::from_bytes(signature))
                 .map_err(|_| RefusDeSignature::SignatureInvalide)?;
             let empreinte = empreinte(&cle);
+            if politique.revoquees.iter().any(|r| r.as_bytes() == cle.as_bytes()) {
+                if politique.usage == Usage::Restauration && politique.revoquee_admise.as_deref() == Some(empreinte.as_str()) {
+                    return Ok(IssueDeSignature::RevoqueeAdmiseParLeLevier { empreinte });
+                }
+                return Err(RefusDeSignature::SignataireRevoque { empreinte });
+            }
             if politique.confiance.iter().any(|c| c.as_bytes() == cle.as_bytes()) {
                 return Ok(IssueDeSignature::Verifiee { empreinte });
             }
@@ -489,6 +646,16 @@ pub(crate) fn juger_la_signature(
     }
 }
 
+/// La ligne du journal `[restore]` d'une archive signée par une clé révoquée, admise par le levier : l'empreinte,
+/// jamais la clé.
+pub(crate) fn ligne_de_l_admission_d_une_cle_revoquee(empreinte: &str, src: &str, dest_db: &str) -> String {
+    format!(
+        "[restore] ATTENTION : archive {src} signée par la clé RÉVOQUÉE {empreinte} ({CLE_BACKUP_REVOKED_SIGNERS}), \
+         restaurée vers {dest_db} par le drapeau {DRAPEAU_ADMETTRE_REVOQUEE}={empreinte} : la signature s'est vérifiée, \
+         la révocation a été levée pour cette seule clé et cette seule restauration."
+    )
+}
+
 /// Fin de lecture et jugement : la charge est lue jusqu'au bout (condensé complet), la trame zstd close, puis ce qui
 /// suit est lu et jugé. Appelé par la restauration AVANT la publication.
 pub(crate) fn finir_et_juger<R: std::io::BufRead>(
@@ -498,29 +665,42 @@ pub(crate) fn finir_et_juger<R: std::io::BufRead>(
 ) -> Result<IssueDeSignature, String> {
     let (decodeur, condense) = lecteur.finir()?;
     let trame = lire_la_trame(decodeur.finish())?;
-    juger_la_signature(au_destinataire, &trame, &condense, politique).map_err(|r| r.phrase().to_string())
+    juger_la_signature(au_destinataire, &trame, &condense, politique).map_err(|r| r.phrase())
 }
 
 // ---------------------------------------------------------------------------- santé
 
-/// SIGNAL SOC NON PURGEABLE : une archive au DESTINATAIRE vient d'être publiée NON SIGNÉE. État dégradé, pas un échec.
+/// SIGNAL SOC NON PURGEABLE : une archive au DESTINATAIRE vient d'être publiée NON SIGNÉE, ou une archive (quel que
+/// soit son mode) vient d'être signée par une clé RÉVOQUÉE. État dégradé, pas un échec.
 /// Jumeau de `emit_backup_symmetric_signal` (source `plume-config`, `category='health'`, `origin='daemon'`, dédup
-/// horaire), sévérité 3. Rien n'est émis pour une archive signée ni pour une archive à la phrase de passe. Rend vrai
-/// si une ligne a été écrite.
+/// horaire, propre à chacun des deux états), sévérité 3. Rien n'est émis pour une archive signée par une clé qui n'est
+/// pas révoquée, ni pour une archive non signée à la phrase de passe. Rend vrai si une ligne a été écrite.
 pub(crate) fn emettre_le_signal_d_archive_non_signee(conn: &Connection, signature: &SignatureEcrite, au_destinataire: bool, now_ts: i64) -> bool {
-    let SignatureEcrite::NonSignee { cause, .. } = signature else { return false };
-    if !au_destinataire {
-        return false;
-    }
-    let dedup = format!("plume-backup-unsigned-{}", now_ts / 3600);
-    let msg = format!(
-        "POSTURE BACKUP DÉGRADÉE : archive au destinataire age publiée NON SIGNÉE ({}). Quiconque connaît la clé \
-         publique du destinataire peut fabriquer une archive que rien ne distingue de celle-ci. Générez une paire \
-         (`plume-daemon backup-signing-keygen --out <fichier>`), posez {CLE_BACKUP_SIGNING_KEY_FILE}, et gardez la \
-         clé publique avec l'identité de séquestre.",
-        cause.phrase()
-    );
-    let fields = json!({ "backup_signature": "unsigned", "reason": cause.mot() }).to_string();
+    let (dedup, msg, fields) = match signature {
+        SignatureEcrite::SigneeParUneCleRevoquee { empreinte } => (
+            format!("plume-backup-revoked-signer-{}", now_ts / 3600),
+            format!(
+                "POSTURE BACKUP DÉGRADÉE : archive publiée signée par une clé RÉVOQUÉE (clé {empreinte}, \
+                 {CLE_BACKUP_REVOKED_SIGNERS}) : toute restauration la refusera sans le drapeau \
+                 {DRAPEAU_ADMETTRE_REVOQUEE}={empreinte}. Engendrez une paire neuve dans un autre fichier \
+                 (`plume-daemon backup-signing-keygen --out <fichier neuf>`), ajoutez sa clé publique à \
+                 {CLE_BACKUP_TRUSTED_SIGNERS} là où l'on restaure, puis basculez {CLE_BACKUP_SIGNING_KEY_FILE}."
+            ),
+            json!({ "backup_signature": "revoked_signer", "signer": empreinte }).to_string(),
+        ),
+        SignatureEcrite::NonSignee { cause, .. } if au_destinataire => (
+            format!("plume-backup-unsigned-{}", now_ts / 3600),
+            format!(
+                "POSTURE BACKUP DÉGRADÉE : archive au destinataire age publiée NON SIGNÉE ({}). Quiconque connaît la clé \
+                 publique du destinataire peut fabriquer une archive que rien ne distingue de celle-ci. Générez une paire \
+                 (`plume-daemon backup-signing-keygen --out <fichier>`), posez {CLE_BACKUP_SIGNING_KEY_FILE}, et gardez la \
+                 clé publique avec l'identité de séquestre.",
+                cause.phrase()
+            ),
+            json!({ "backup_signature": "unsigned", "reason": cause.mot() }).to_string(),
+        ),
+        _ => return false,
+    };
     let n = store()
         .insert_event(
             conn,

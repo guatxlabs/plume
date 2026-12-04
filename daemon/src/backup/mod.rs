@@ -1074,7 +1074,7 @@ mod dump_restauration; // LA CHARGE : dump typé B1 streaming, dispatch `backup_
 mod restauration_liste_fermee; // la restauration n'accepte que les formes d'instruction que l'écrivain du dump émet
 pub(crate) use dump_restauration::{backup_compressed, restaurer_une_archive};
 #[cfg(test)]
-pub(crate) use dump_restauration::{backup_compressed_avec_la_cle, restore_compressed};
+pub(crate) use dump_restauration::{backup_compressed_avec_la_cle, backup_compressed_avec_la_cle_et_la_revocation, restore_compressed};
 mod signature_d_archive; // QUI A PRODUIT UNE ARCHIVE : signature Ed25519 de l'émetteur dans une trame ignorable zstd, vérifiée avant publication
 pub(crate) use signature_d_archive::*;
 #[cfg(test)]

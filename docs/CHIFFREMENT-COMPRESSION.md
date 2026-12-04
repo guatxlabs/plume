@@ -435,6 +435,7 @@ issuer, in both payload formats:
 | signed message | domain label `plume-archive-signature`, version of the signature format, SHA-256 of the **whole** payload | same |
 | digest | computed in streaming on write (what enters zstd) and on read (what leaves it): no second pass, no extra plaintext copy | same |
 | trust | the public keys of `PLUME_BACKUP_TRUSTED_SIGNERS`; the key the archive carries is never trusted by itself | same |
+| revocation | the public keys of `PLUME_BACKUP_REVOKED_SIGNERS`, same parser; revocation wins over trust | same |
 
 **A signed file is still an archive**: `zstd -d` and the daemon's multi-frame decoder skip a
 skippable frame, so `age -d … | zstd -d` gives back the payload byte for byte. A binary from before
@@ -448,11 +449,21 @@ provided — unless `--allow-unsigned`. The destination stays absent or intact. 
 neither a signing key nor a trusted key, backup and restore are the ones from before: same payload,
 same result line.
 
+**A key is revoked, not only removed.** Removing a key from the trusted keys makes its archives those
+of an unknown signer, like a key never seen; listing it in `PLUME_BACKUP_REVOKED_SIGNERS` makes every
+archive whose signature verifies under it refused under its own cause, which states the fingerprint,
+whatever the age of the archive and even if the key is still trusted. Only `restore
+--allow-revoked-signer=<empreinte>` admits it: one key, named by its fingerprint, signature verified,
+and the admission is logged; `--allow-unsigned` never admits it. A backup whose own signing key is
+revoked is **not** skipped: the archive is produced, signed, and every backup says so (result line,
+log line, health event `backup_signature=revoked_signer`). Without this setting, backup and restore are
+the ones from before.
+
 **The backup says what it did**: `signature=signée (clé <empreinte>)` at the end of the result line,
 or `signature=NON SIGNÉE (<cause>)` — no key set, unreadable file, malformed file. An unsigned archive
 to a recipient is a **degraded** state, not a failure: the archive is produced and a **non-purgeable**
 health event (`backup_signature=unsigned`) is emitted. The settings, the subcommand that generates the
-pair and the complete operator procedure are in [`DR-plume-restore.md`](DR-plume-restore.md).
+pair, the complete operator procedure and the replacement of a key are in [`DR-plume-restore.md`](DR-plume-restore.md).
 
 ---
 

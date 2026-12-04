@@ -223,10 +223,12 @@ public key the archive carries is never trusted by itself. The mechanism is desc
 
 | Setting, subcommand or flag | Where | Effect |
 |---|---|---|
-| `backup-signing-keygen` | `plume-daemon backup-signing-keygen --out <fichier>`, on a trusted machine | generates the pair: the **private** key is written to `<fichier>` (created `0600`, an existing file is **refused**, never overwritten); only the **public** key `plume-sig-ed25519:…` is printed, on standard output. The private key is never printed, logged or passed as an argument |
+| `backup-signing-keygen` | `plume-daemon backup-signing-keygen --out <fichier>`, on a trusted machine | generates the pair: the **private** key is written to `<fichier>` (created `0600`, an existing file — or link — is **refused**, never overwritten, and the refusal says how to replace a key); only the **public** key `plume-sig-ed25519:…` is printed, on standard output. The private key is never printed, logged or passed as an argument |
 | `PLUME_BACKUP_SIGNING_KEY_FILE` | node that backs up (`backup` subcommand and native cycle) | path of the private key file, read again on **every** backup: a replaced key is used from the next one, without restarting. Read like the SSO secret file: its permissions are **not** judged, mount it read-only and `0600`. Not set, unreadable or malformed: the archive goes out **unsigned**, and that is said |
 | `PLUME_BACKUP_TRUSTED_SIGNERS` | where you restore or verify (`restore`, `backup-verify`) | trusted public key(s), separated by commas or whitespace. A public key is **not** a secret. A malformed entry refuses the restore and the verification |
-| `--allow-unsigned` | `plume-daemon restore` | admits an **unsigned** archive (an archive from before the signature); lets **neither** an unknown signer **nor** an invalid signature through; the result line says the archive was admitted without a signature |
+| `PLUME_BACKUP_REVOKED_SIGNERS` | where you restore or verify (`restore`, `backup-verify`), and optionally on the node that backs up | **revoked** public key(s), same form and same parser as the trusted keys (a malformed entry refuses the restore and the verification). An archive whose signature verifies under a revoked key is **refused**, whatever its age, even if the key is still trusted: revocation wins. On the node that backs up, if its own signing key is listed, the backup is **not** skipped: the archive is produced, and every backup says so (result line, `[backup]` log line, health event) |
+| `--allow-unsigned` | `plume-daemon restore` | admits an **unsigned** archive (an archive from before the signature); lets **neither** an unknown signer, **nor** a revoked signer, **nor** an invalid signature through; the result line says the archive was admitted without a signature |
+| `--allow-revoked-signer=<empreinte>` | `plume-daemon restore` | admits the archive of **one** revoked key, named by its fingerprint (the 16 hexadecimal characters that the backup, `restore` and `backup-verify` print); the signature must still verify; the result line says so and a `[restore]` line is written to the log. `backup-verify` has no such flag: it states the verdict |
 
 What `restore` does with the signature:
 
@@ -236,11 +238,15 @@ What `restore` does with the signature:
 | signed by another key | **refused** | restored, « signataire NON JUGÉ » | **refused** |
 | invalid signature (altered payload, truncated or malformed signature) | **refused** | **refused** | **refused** |
 | unsigned | **refused**, unless `--allow-unsigned` | restored as before | **refused**, unless `--allow-unsigned` |
+| signed by a key of `PLUME_BACKUP_REVOKED_SIGNERS` | **refused**, unless `--allow-revoked-signer=<empreinte>` | **refused**, unless `--allow-revoked-signer=<empreinte>` | **refused**, unless `--allow-revoked-signer=<empreinte>` |
 
 A refusal leaves the destination **absent or intact** and names its cause: `restore : signature :
-archive NON SIGNÉE`, `… signataire qui n'est pas de confiance`, or `… signature INVALIDE`. The backup
-writes `signature=signée (clé <empreinte>)` or `signature=NON SIGNÉE (<cause>)` on its result line; an
-unsigned archive to a recipient raises a **non-purgeable** health event (`backup_signature=unsigned`).
+archive NON SIGNÉE`, `… signataire qui n'est pas de confiance`, `… signataire RÉVOQUÉ (clé <empreinte>, …)`,
+or `… signature INVALIDE`. An archive whose signature frame has been stripped is an **unsigned** archive,
+refused without `--allow-unsigned`. The backup writes `signature=signée (clé <empreinte>)`,
+`signature=signée par une clé RÉVOQUÉE (clé <empreinte>, …)` or `signature=NON SIGNÉE (<cause>)` on its
+result line; an unsigned archive to a recipient raises a **non-purgeable** health event
+(`backup_signature=unsigned`), an archive signed by a revoked key another one (`backup_signature=revoked_signer`).
 `backup-verify` states the signature when it reads the payload back, and « signature NON VÉRIFIÉE » in
 a structural check; the drill attestation carries a `signature` field (`verifiee`, `valide_non_jugee`
 or `non_signee`).
@@ -262,9 +268,48 @@ plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
 plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force --allow-unsigned
 ```
 
-What the signature does not cover: escrowed cold days (verbatim copies, without a frame); the
-**revocation** of a key — a rotation is done by admitting the old and the new public key in
-`PLUME_BACKUP_TRUSTED_SIGNERS` until the archives signed by the old one expire.
+What the signature does not cover: escrowed cold days (verbatim copies, without a frame).
+
+### Replacing a signing key
+
+The fingerprint is what ties an archive to its key: the backup prints `signature=signée (clé <empreinte>)`
+for every archive, and `backup-verify` prints the same fingerprint when it reads the payload back. An
+archive depends on the old key as long as an archive signed by it is still retained.
+
+**Planned replacement** (the old key is not compromised):
+
+```sh
+# 1) on a trusted machine: a NEW file — keygen never replaces an existing one
+plume-daemon backup-signing-keygen --out /secrets/plume-backup-signing-next.key
+
+# 2) where you restore: trust the old AND the new public key
+export PLUME_BACKUP_TRUSTED_SIGNERS=plume-sig-ed25519:<old>,plume-sig-ed25519:<new>
+
+# 3) on the node that backs up: switch the file; the next backup is signed by the new key
+export PLUME_BACKUP_SIGNING_KEY_FILE=/secrets/plume-backup-signing-next.key
+
+# 4) wait until no retained archive was signed by the old key (retention), checking fingerprints
+plume-daemon backup-verify /restore/plume-<TS>.db.age
+
+# 5) then remove the old key from the trusted keys, or revoke it
+export PLUME_BACKUP_TRUSTED_SIGNERS=plume-sig-ed25519:<new>
+```
+
+**Stolen key**: revoke **first**, then replace. Revoking makes every archive signed by that key —
+including forgeries — refused, old ones included; an archive that you still need is restored by naming
+the key explicitly, which is logged. **The flag cannot tell your archive from a forgery signed with the
+stolen key**: both verify under it. Use it only for an archive whose origin you establish by other means
+(a copy kept where the thief had no write access, a checksum recorded before the theft).
+
+```sh
+# 1) where you restore (and on the node that backs up, so that every backup says it)
+export PLUME_BACKUP_REVOKED_SIGNERS=plume-sig-ed25519:<stolen>
+
+# 2) generate a new pair in a new file, trust its public key, switch PLUME_BACKUP_SIGNING_KEY_FILE (steps 1 to 3 above)
+
+# 3) an archive signed by the revoked key that you must restore anyway: name its fingerprint
+plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force --allow-revoked-signer=<empreinte>
+```
 
 ## Restoring a backup (real DR)
 
@@ -441,3 +486,7 @@ runs), not against a line written by hand.
   the new **private** one; keep the old private one as long as backups encrypted with the old
   key are within retention (`PLUME_BACKUP_KEEP` window). Decoupled from the SQLCipher key: the two
   rotations are independent.
+- **Archive signing key**: new pair in a new file, both public keys trusted, switch of
+  `PLUME_BACKUP_SIGNING_KEY_FILE`, then the old key removed or revoked once no retained archive depends
+  on it; a stolen key is revoked first (`PLUME_BACKUP_REVOKED_SIGNERS`). The steps are in « Replacing a
+  signing key » above.

@@ -905,7 +905,7 @@ come from a constant — command 5 above gives it.
 |---|---|---|
 | `PLUME_DB_KEY_FILE` | path of a key file mounted read‑only (**preferred**, *fail‑closed*) | empty |
 | `PLUME_DB_KEY` | SQLCipher passphrase — readable via `/proc/<pid>/environ` | empty |
-| `PLUME_DB_EN_CLAIR_ASSUME` | `1`/`true`/`yes`/`on` declares a plaintext database INTENDED (no key, neither explicit nor automatic): silences the non‑purgeable health warning set at start as long as the database is readable by bare `sqlite3` (remedy: `chiffrer-au-repos`). Never a refusal: plaintext remains the backward‑compatible mode | empty |
+| `PLUME_DB_EN_CLAIR_ASSUME` | `1`/`true`/`yes`/`on` declares a plaintext database INTENDED (no key, neither explicit nor automatic): silences the non‑purgeable health warning set at start as long as the database is readable by bare `sqlite3` (remedy: `chiffrer-au-repos`). In multi‑tenant mode it also silences the same warning for every tenant database opened in plaintext with no key applied to that tenant. Never a refusal: plaintext remains the backward‑compatible mode | empty |
 
 **Backup and recovery** — all detailed in [`docs/DR-plume-restore.md`](docs/DR-plume-restore.md).
 

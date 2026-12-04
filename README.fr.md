@@ -905,7 +905,7 @@ viennent d'une constante — la commande 5 ci‑dessus la donne.
 |---|---|---|
 | `PLUME_DB_KEY_FILE` | chemin d'un fichier‑clé monté en lecture seule (**préféré**, *fail‑closed*) | vide |
 | `PLUME_DB_KEY` | passphrase SQLCipher — lisible via `/proc/<pid>/environ` | vide |
-| `PLUME_DB_EN_CLAIR_ASSUME` | `1`/`true`/`yes`/`on` déclare VOULUE une base en clair (aucune clé, ni explicite ni automatique) : tait l'avertissement de santé non purgeable posé au démarrage tant que la base est lisible par `sqlite3` nu (remède : `chiffrer-au-repos`). Jamais de refus : le clair reste le mode rétrocompatible | vide |
+| `PLUME_DB_EN_CLAIR_ASSUME` | `1`/`true`/`yes`/`on` déclare VOULUE une base en clair (aucune clé, ni explicite ni automatique) : tait l'avertissement de santé non purgeable posé au démarrage tant que la base est lisible par `sqlite3` nu (remède : `chiffrer-au-repos`). En mode multi‑tenant, il tait aussi le même avertissement pour toute base de tenant ouverte en clair, sans clé appliquée à ce tenant. Jamais de refus : le clair reste le mode rétrocompatible | vide |
 
 **Sauvegarde et reprise** — toutes détaillées dans [`docs/DR-plume-restore.md`](docs/DR-plume-restore.fr.md).
 

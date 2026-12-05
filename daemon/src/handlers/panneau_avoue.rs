@@ -1323,10 +1323,11 @@ pub(crate) fn peremption_dite_a(conn: &Connection, id: i64) -> Option<i64> {
     PEREMPTIONS_NON_COMPILABLES_DITES.get_or_init(Default::default).lock().get(&cle).copied()
 }
 
-/// `P10.32-o` (vague BK) — À LA DESTRUCTION D'UN TENANT, les entrées de sa base sont effacées des deux registres de
+/// `P10.32-o` (vague BK) — À LA DESTRUCTION D'UN TENANT, les entrées de sa base sont effacées des registres de
 /// processus indexés par le chemin de la base (refus d'écriture du cache, lignes `[panel]` dites, toutes natures et
-/// classes) : un tenant DÉTRUIT puis recréé au même chemin n'hérite ni d'un refus (503 `cache_non_ecrit` sans calcul
-/// armé jusqu'à une durée du cache), ni d'une ligne tue. Les causes observées ne sont pas un registre de processus
+/// classes, et, vague CV, lignes d'indisponibilité dites, toutes classes, avec leur compte en attente) : un tenant
+/// DÉTRUIT puis recréé au même chemin n'hérite ni d'un refus (503 `cache_non_ecrit` sans calcul armé jusqu'à une durée
+/// du cache), ni d'une ligne tue, ni du compte de la base détruite. Les causes observées ne sont pas un registre de processus
 /// ([`CAUSES_OBSERVEES_PAR_CE_FIL`]) : rien à en effacer. La clé est le chemin tel
 /// que SQLite le nomme (`conn.path()`, absolu, liens résolus selon la version) alors que `tenant_destroy` lit le chemin écrit dans le plan de contrôle : les formes comparées sont ce chemin tel quel
 /// et sa forme résolue (`canonicalize` : `..` et liens résolus, un appel `realpath` sans descripteur ouvert sur la base),
@@ -1337,6 +1338,176 @@ pub(crate) fn oublier_les_registres_d_une_base_detruite(db_path: &str) {
     formes.extend(std::fs::canonicalize(db_path).ok().map(|c| c.to_string_lossy().into_owned()));
     ECRITURES_DE_CACHE_REFUSEES.get_or_init(Default::default).lock().retain(|(base, ..), _| !formes.contains(base));
     PEREMPTIONS_NON_COMPILABLES_DITES.get_or_init(Default::default).lock().retain(|((base, _), ..), _| !formes.contains(base));
+    INDISPONIBILITES_DITES.get_or_init(Default::default).lock().retain(|(base, ..), _| !formes.contains(base));
+}
+
+/// `P10.32-o` (vague CV) — LA LIGNE D'INDISPONIBILITÉ D'UN PANNEAU (le 503 d'une écriture du cache refusée, qui porte
+/// l'identifiant de corrélation servi) EST ÉCRITE ENTIÈRE AU PLUS UNE FOIS PAR MINUTE, PAR PANNEAU ET PAR CLASSE DE LA
+/// CAUSE ([`ClasseDIndisponibilite`]) ; les suivantes de cette classe dans la fenêtre sont COMPTÉES, et le compte est écrit
+/// à la ligne suivante de CETTE classe. Avant, sous un refus d'écriture qui dure, la ligne sortait à chaque
+/// interrogation : un écran ouvert qui se rafraîchit remplissait le journal sans borne.
+/// Entrée du registre [`INDISPONIBILITES_DITES`] : l'instant de la dernière ligne ÉCRITE de cette classe (début de sa
+/// fenêtre) et le nombre d'indisponibilités de cette classe tues depuis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndisponibiliteDite {
+    pub(crate) dite_a: i64,
+    pub(crate) tues: u64,
+}
+
+/// `P10.32-o` (vague CV) — LA CLASSE D'UNE INDISPONIBILITÉ, composante de la clé du registre : un ensemble FERMÉ, jamais
+/// un texte que l'appelant ou le moteur choisit (un texte libre dans la clé contournerait la borne d'une ligne par minute
+/// et ferait enfler le registre). Le refus d'écriture est noté par PLAGE (clé d'écriture du cache) : deux écrans du même
+/// panneau sur deux plages peuvent servir deux classes en même temps. Classe dans la clé, deux classes qui alternent ne
+/// font pas sortir une ligne par interrogation : chacune a sa fenêtre et son compte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ClasseDIndisponibilite {
+    /// Le RÉSULTAT d'un calcul réussi, son écriture refusée.
+    ResultatNonEcrit,
+    /// L'échec d'un calcul servi sous la phrase fixe de la base illisible (support).
+    EchecBaseIllisible,
+    /// L'échec d'un calcul servi sous la phrase fixe de la base occupée.
+    EchecBaseOccupee,
+    /// L'échec d'un calcul servi sous la phrase fixe du refus du moteur (le texte du moteur n'est jamais servi).
+    EchecRefusDuMoteur,
+    /// L'échec de la tâche de calcul elle-même ([`PHRASE_SERVIE_D_UNE_TACHE_ECHOUEE`]).
+    EchecDeLaTache,
+    /// Toute autre phrase servie d'un échec : la phrase du produit, servie à l'octet. Ses textes sont libres, ils forment
+    /// UNE seule classe : deux phrases du produit différentes ne rouvrent pas la fenêtre.
+    EchecPhraseDuProduit,
+}
+
+/// La phrase servie de l'échec de la tâche de calcul d'un panneau (`EchecMisEnCache::tache`).
+pub(crate) const PHRASE_SERVIE_D_UNE_TACHE_ECHOUEE: &str = "exécution échouée";
+
+impl ClasseDIndisponibilite {
+    /// La classe de ce que l'écriture refusée portait ([`RefusDEcritureDeCache::echec_du_calcul`]) : `None` -> le résultat
+    /// d'un calcul réussi ; une phrase servie -> la classe de sa phrase fixe, et toute autre phrase (celle du produit) ->
+    /// [`ClasseDIndisponibilite::EchecPhraseDuProduit`]. La phrase n'est que comparée aux phrases fixes du code : elle
+    /// n'entre jamais dans la clé.
+    pub(crate) fn de_l_ecriture_refusee(echec_servi: Option<&str>) -> Self {
+        use crate::handlers::query::{CAUSE_REQUETE_NON_SERVIE_BASE_ILLISIBLE, CAUSE_REQUETE_NON_SERVIE_BASE_OCCUPEE, REQUETE_REJETEE_PAR_LE_MOTEUR};
+        match echec_servi {
+            None => Self::ResultatNonEcrit,
+            Some(p) if p == CAUSE_REQUETE_NON_SERVIE_BASE_ILLISIBLE => Self::EchecBaseIllisible,
+            Some(p) if p == CAUSE_REQUETE_NON_SERVIE_BASE_OCCUPEE => Self::EchecBaseOccupee,
+            Some(p) if p == REQUETE_REJETEE_PAR_LE_MOTEUR => Self::EchecRefusDuMoteur,
+            Some(p) if p == PHRASE_SERVIE_D_UNE_TACHE_ECHOUEE => Self::EchecDeLaTache,
+            Some(_) => Self::EchecPhraseDuProduit,
+        }
+    }
+
+    /// L'étiquette STABLE de la classe, écrite dans le champ du compte de la ligne d'indisponibilité : une par variante,
+    /// en ASCII, fixée ici (jamais une phrase servie ni un texte du moteur), pour qu'un lecteur du journal sache à quelle
+    /// classe un compte se rapporte.
+    pub(crate) fn etiquette(self) -> &'static str {
+        match self {
+            Self::ResultatNonEcrit => "resultat_non_ecrit",
+            Self::EchecBaseIllisible => "echec_base_illisible",
+            Self::EchecBaseOccupee => "echec_base_occupee",
+            Self::EchecRefusDuMoteur => "echec_refus_du_moteur",
+            Self::EchecDeLaTache => "echec_de_la_tache",
+            Self::EchecPhraseDuProduit => "echec_phrase_du_produit",
+        }
+    }
+}
+
+/// La clé du registre [`INDISPONIBILITES_DITES`] : (base de la connexion telle que SQLite la nomme, panneau, classe).
+pub(crate) type CleDIndisponibilite = (String, i64, ClasseDIndisponibilite);
+
+/// La durée d'une fenêtre : une ligne entière par panneau, par classe et par fenêtre, comptée depuis la dernière ligne
+/// écrite de cette classe.
+pub(crate) const FENETRE_DES_INDISPONIBILITES_DITES_S: i64 = 60;
+
+/// Au-delà, l'entrée la plus ANCIENNE (dernière ligne écrite la plus ancienne) est retirée avant d'en noter une neuve :
+/// la mémoire ne suit ni le nombre de panneaux interrogés ni celui des classes (six au plus par panneau). Le compte en
+/// attente d'une entrée retirée est PERDU (jamais écrit sur une autre ligne) ; la ligne suivante de ce panneau et de
+/// cette classe sort entière, sans compte.
+pub(crate) const BORNE_DES_INDISPONIBILITES_DITES: usize = 4096;
+
+/// Registre de PROCESSUS des lignes d'indisponibilité dites ([`CleDIndisponibilite`]) : la base est dans la clé, un
+/// tenant ne consomme pas la fenêtre d'un autre ; la classe aussi, une classe ne tait pas une autre et ne lui prend pas
+/// son compte. Jamais persisté : un compte en attente est perdu à l'arrêt du démon (il n'est jamais écrit). Il ne revient
+/// pas à zéro quand le panneau redevient disponible : la ligne suivante de cette classe porte les indisponibilités de
+/// cette classe tues depuis sa ligne précédente, quelle que soit la durée écoulée. Effacé pour une base, toutes classes,
+/// à la destruction de son tenant ([`oublier_les_registres_d_une_base_detruite`]) : un tenant recréé au même chemin
+/// n'hérite ni d'une fenêtre ni d'un compte. Le corps servi ne dépend jamais de ce registre : il ne décide que du journal.
+static INDISPONIBILITES_DITES: std::sync::OnceLock<parking_lot::Mutex<HashMap<CleDIndisponibilite, IndisponibiliteDite>>> =
+    std::sync::OnceLock::new();
+
+/// [`noter_une_indisponibilite`] sur le registre de production, pour le panneau `id` de la base nommée par `conn`.
+pub(crate) fn dire_une_indisponibilite(conn: &Connection, id: i64, classe: ClasseDIndisponibilite, now_s: i64) -> Option<u64> {
+    dire_une_indisponibilite_de_la_base(conn.path().unwrap_or(""), id, classe, now_s)
+}
+
+/// [`dire_une_indisponibilite`] par le chemin de la base tel que SQLite le nomme.
+pub(crate) fn dire_une_indisponibilite_de_la_base(base: &str, id: i64, classe: ClasseDIndisponibilite, now_s: i64) -> Option<u64> {
+    let mut registre = INDISPONIBILITES_DITES.get_or_init(Default::default).lock();
+    noter_une_indisponibilite(&mut registre, (base.to_string(), id, classe), now_s)
+}
+
+/// La décision : `Some(n)` -> la ligne entière est écrite maintenant, suivie de `n` indisponibilités de cette clé tues
+/// depuis sa ligne précédente (le champ est absent quand `n` vaut zéro, [`compte_des_indisponibilites_tues`]) ; `None` ->
+/// la ligne est tue et comptée sur cette clé. Une ligne est écrite à la première indisponibilité d'une clé (la première
+/// d'une classe pour ce panneau sort donc aussitôt, sans le compte d'une autre classe), dès qu'une fenêtre s'est écoulée
+/// depuis la dernière ligne écrite de cette clé, et quand l'horloge recule sous l'instant de cette ligne (une horloge qui
+/// recule ne tait pas jusqu'à ce qu'elle l'ait rattrapé). Clé neuve, registre plein : l'entrée la plus ancienne est
+/// retirée d'abord.
+pub(crate) fn noter_une_indisponibilite<K: Clone + Eq + std::hash::Hash>(
+    registre: &mut HashMap<K, IndisponibiliteDite>, cle: K, now_s: i64,
+) -> Option<u64> {
+    if let Some(e) = registre.get_mut(&cle) {
+        let horloge_en_avant = now_s >= e.dite_a;
+        let dans_la_fenetre = now_s - e.dite_a < FENETRE_DES_INDISPONIBILITES_DITES_S;
+        if horloge_en_avant && dans_la_fenetre {
+            e.tues = e.tues.saturating_add(1);
+            return None;
+        }
+        let tues = e.tues;
+        *e = IndisponibiliteDite { dite_a: now_s, tues: 0 };
+        return Some(tues);
+    }
+    if registre.len() >= BORNE_DES_INDISPONIBILITES_DITES {
+        let plus_ancienne = registre.iter().min_by_key(|(_, e)| e.dite_a).map(|(c, _)| c.clone());
+        registre.retain(|c, _| Some(c) != plus_ancienne.as_ref());
+    }
+    registre.insert(cle, IndisponibiliteDite { dite_a: now_s, tues: 0 });
+    Some(0)
+}
+
+/// Le champ ajouté en fin de la ligne d'indisponibilité : vide quand aucune n'a été tue (la ligne reste à l'octet celle
+/// d'avant), sinon le nombre d'indisponibilités de CETTE classe tues depuis la ligne précédente de ce panneau sous cette
+/// classe, la classe NOMMÉE par son étiquette ([`ClasseDIndisponibilite::etiquette`]) : le compte ne porte jamais les
+/// appels tus d'une autre classe, et la ligne d'une autre classe écrite entre-temps ne le remet pas à zéro.
+pub(crate) fn compte_des_indisponibilites_tues(classe: ClasseDIndisponibilite, tues: u64) -> String {
+    if tues == 0 {
+        String::new()
+    } else {
+        let etiquette = classe.etiquette();
+        format!(" ; indisponibilités de la classe {etiquette} tues depuis sa ligne précédente pour ce panneau : {tues}")
+    }
+}
+
+/// Antidate les dernières lignes d'indisponibilité dites d'un panneau, toutes classes (témoins seuls : la fenêtre ne
+/// s'attend pas, elle se simule) ; rend `false` si aucune n'est notée.
+#[cfg(test)]
+pub(crate) fn antidater_l_indisponibilite_dite(conn: &Connection, id: i64, dite_a: i64) -> bool {
+    let base = conn.path().unwrap_or("").to_string();
+    let mut vues = 0;
+    for (cle, e) in INDISPONIBILITES_DITES.get_or_init(Default::default).lock().iter_mut() {
+        if cle.0 == base && cle.1 == id {
+            e.dite_a = dite_a;
+            vues += 1;
+        }
+    }
+    vues > 0
+}
+
+/// L'entrée du registre d'un panneau sous une classe (témoins seuls : l'instant de la dernière ligne écrite et le compte
+/// en attente se lisent après l'appel, pour juger l'horloge que la route a donnée à la fenêtre).
+#[cfg(test)]
+pub(crate) fn indisponibilite_dite(conn: &Connection, id: i64, classe: ClasseDIndisponibilite) -> Option<IndisponibiliteDite> {
+    let cle = (conn.path().unwrap_or("").to_string(), id, classe);
+    INDISPONIBILITES_DITES.get_or_init(Default::default).lock().get(&cle).cloned()
 }
 
 /// `P10.32-o` (vague BH) — l'instant du dernier refus d'écriture de cette ligne de cache, si la dernière écriture tentée a

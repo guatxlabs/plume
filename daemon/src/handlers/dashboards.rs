@@ -2203,7 +2203,8 @@ impl EchecMisEnCache {
     }
 
     fn tache() -> Self {
-        Self { classe: "tache", servie: "exécution échouée".to_string(), au_journal: "exécution échouée".to_string() }
+        let phrase = panneau_avoue::PHRASE_SERVIE_D_UNE_TACHE_ECHOUEE;
+        Self { classe: "tache", servie: phrase.to_string(), au_journal: phrase.to_string() }
     }
 
     /// La classe, écrite sous [`MARQUEUR_INTERNE_DE_CLASSE_D_ECHEC`] (cache des panneaux, instantanés).
@@ -2494,7 +2495,8 @@ pub(crate) fn serve_swr(
         panneau_avoue::LectureDeCache::Absente => None,
         panneau_avoue::LectureDeCache::Illisible(cause) => {
             // `P10.32-o` — LES DEUX PREMIÈRES LIGNES SONT BORNÉES (`dire_une_ligne_de_panneau`, au plus une par panneau de
-            // cette base, par nature et par durée du cache) : un panneau qui ne compile pas, ou une base qui refuse
+            // cette base, par nature, par classe de la cause citée et par durée du cache : une cause qui change de classe
+            // fait sortir la ligne une fois de plus) : un panneau qui ne compile pas, ou une base qui refuse
             // d'écrire, laisse la ligne illisible telle quelle, et la ligne revenait à chaque interrogation. La troisième
             // annonce un rafraîchissement armé qui remplace la ligne : elle n'est pas durable, elle n'est pas bornée.
             if refus_de_compilation.is_some() {
@@ -2572,11 +2574,29 @@ pub(crate) fn serve_swr(
             let cid = crate::identifiant_de_correlation();
             let geste = if reessai_permis { "nouveau calcul armé" } else { "aucun calcul armé avant l'expiration du cache" };
             let quoi = if echec_non_ecrit.is_some() { "échec du dernier calcul" } else { "résultat du dernier calcul" };
-            eprintln!(
-                "[{cid}] [panel] WARN {quoi} NON ÉCRIT au cache (refus à {refusee_a}), panneau #{id}, tenant \
-                 {:?} — aucune charge servable en cache : refus nommé servi en 503 (sans `warming`), {geste}",
-                au.tenant
-            );
+            // `P10.32-o` (vague CV) — LA LIGNE EST ÉCRITE ENTIÈRE AU PLUS UNE FOIS PAR MINUTE, PAR PANNEAU DE CETTE BASE ET PAR
+            // CLASSE (`panneau_avoue::dire_une_indisponibilite`) : sous un refus d'écriture qui dure, un écran ouvert qui se
+            // rafraîchit la faisait sortir à chaque interrogation. Les suivantes de la fenêtre et de la classe sont comptées,
+            // et la ligne suivante du panneau sous cette classe porte ce compte en dernier champ, qui NOMME la classe par son
+            // étiquette fixe (`ClasseDIndisponibilite::etiquette`) : le compte est celui de cette classe depuis sa ligne
+            // précédente, pas celui du panneau depuis sa ligne précédente (absent quand il est nul : la ligne nominale est
+            // celle d'avant). La classe vient d'un ensemble fermé (`ClasseDIndisponibilite` : résultat non
+            // écrit, ou échec non écrit selon la phrase fixe servie, toute phrase du produit en une seule classe) : le refus
+            // est noté par plage, deux écrans du même panneau peuvent servir deux classes en alternance, et chacune garde sa
+            // fenêtre et son compte. La première indisponibilité d'une classe sort sa ligne tout de suite, sans champ de
+            // compte (aucune de sa classe n'a été tue) : le compte d'une autre classe n'y est jamais. La RÉPONSE servie ne change pas : chaque interrogation garde son identifiant de corrélation
+            // et son corps. L'identifiant d'une interrogation tue n'a donc PAS de ligne au journal ; la ligne suivante de sa
+            // classe le dit par son compte.
+            let classe = panneau_avoue::ClasseDIndisponibilite::de_l_ecriture_refusee(echec_non_ecrit.as_deref());
+            let a_dire = panneau_avoue::dire_une_indisponibilite(&req_db(st, au).lock(), id, classe, now_s);
+            if let Some(tues) = a_dire {
+                let compte = panneau_avoue::compte_des_indisponibilites_tues(classe, tues);
+                eprintln!(
+                    "[{cid}] [panel] WARN {quoi} NON ÉCRIT au cache (refus à {refusee_a}), panneau #{id}, tenant \
+                     {:?} — aucune charge servable en cache : refus nommé servi en 503 (sans `warming`), {geste}{compte}",
+                    au.tenant
+                );
+            }
             // L'échec non écrit est servi comme un échec (sa phrase, raison `calcul_echoue`), pas comme un résultat perdu.
             let (cause, raison) = match &echec_non_ecrit {
                 Some(servie) => (format!("{CAUSE_ECHEC_DU_PANNEAU_NON_ECRIT}{servie}"), panneau_avoue::RAISON_CALCUL_ECHOUE),
@@ -2847,8 +2867,9 @@ pub(crate) async fn panel_data(State(st): State<AppState>, Extension(au): Extens
                         // `P10.32-o` (vague BH) — le refus de l'écriture est noté par le coffre et dit ici (la réponse, elle,
                         // est servie fraîche) : un repli SWR ultérieur le lira au lieu de servir une chauffe.
                         if cacheable && ttl > 0 {
-                            // `P10.32-o` — la ligne est BORNÉE (au plus une par panneau de cette base et par durée du
-                            // cache) : une base qui refuse d'écrire la faisait revenir à chaque interrogation en direct.
+                            // `P10.32-o` — la ligne est BORNÉE (au plus une par panneau de cette base, par classe du refus
+                            // du moteur et par durée du cache, `dire_une_ligne_de_panneau`) : une base qui refuse d'écrire la
+                            // faisait revenir à chaque interrogation en direct.
                             if let Err(e) = panneau_avoue::cache_ecrire_dit(&conn, id, &range_key, &q_fp, now_s, &v.to_string()) {
                                 if panneau_avoue::dire_une_ligne_de_panneau(
                                     &conn, id, panneau_avoue::NatureDeLigneDite::ResultatDirectNonEcrit, now_s, ttl,

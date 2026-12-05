@@ -396,6 +396,12 @@ mod ecriture_du_cache_refusee_dite_et_reessai_borne {
                 attendus.push(le_503(v["id"].as_str().unwrap_or_default(), refusee_a, "aucun calcul armé avant l'expiration du cache"));
                 // 503 armé, puis résultat non écrit.
                 bh3_noter_un_refus(&handle.lock(), p.sain, &rk, &fp, now() - ttl - 5);
+                // `P10.32-o` (vague CV) — la ligne du 503 sort au plus une fois par minute et par panneau : la fenêtre de la
+                // ligne précédente est antidatée, pour que la ligne du 503 armé sorte entière (aucune n'a été tue).
+                assert!(
+                    panneau_avoue::antidater_l_indisponibilite_dite(&handle.lock(), p.sain, now() - 2 * panneau_avoue::FENETRE_DES_INDISPONIBILITES_DITES_S),
+                    "contrôle {t} : la ligne du 503 précédent est notée"
+                );
                 let refusee_a = panneau_avoue::ecriture_de_cache_refusee(&handle.lock(), p.sain, &rk, &fp).expect("contrôle : refus antidaté");
                 let (code, v) = t3c_json(demander(p.sain).await).await;
                 assert_eq!(code, 503, "contrôle {t} : 503 armé : {v}");

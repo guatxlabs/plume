@@ -289,17 +289,20 @@ exit 0\n";
         let s: Value = serde_json::from_str(json_servi).expect("JSON du bilan");
         assert_eq!(s["envois_d_alerte_refuses_total"], json!(13), "treize envois non pris en tout : {s}");
         assert_eq!(s["alertes_sans_aucun_envoi_pris_total"], json!(10), "dix alertes remises nulle part (une par phase concernée) : {s}");
+        // `P10.31-j` — la dernière cause servie est la phrase fixe : le texte de chaque refus est sur sa ligne de journal,
+        // jugée phase par phase ci-dessus.
+        let servie = crate::metrics::CAUSE_AU_SEUL_JOURNAL;
         assert_eq!(
             s["envois_d_alerte_refuses"],
             json!({
-                "lookup": { "n": 3, "derniere_cause": AD3_CAUSE_LOOKUP },
-                "ntfy": { "n": 4, "derniere_cause": AD3_CAUSE_ENVOI },
-                "webhook": { "n": 1, "derniere_cause": AD3_CAUSE_ENVOI },
-                "email": { "n": 1, "derniere_cause": AD3_CAUSE_ENVOI },
-                "slack": { "n": 1, "derniere_cause": AD3_CAUSE_ENVOI },
-                "pagerduty": { "n": 1, "derniere_cause": AD3_CAUSE_ENVOI },
-                "generic": { "n": 1, "derniere_cause": AD3_CAUSE_ENVOI },
-                GENRE_DE_CANAL_INCONNU: { "n": 1, "derniere_cause": AD3_CAUSE_GENRE },
+                "lookup": { "n": 3, "derniere_cause": servie },
+                "ntfy": { "n": 4, "derniere_cause": servie },
+                "webhook": { "n": 1, "derniere_cause": servie },
+                "email": { "n": 1, "derniere_cause": servie },
+                "slack": { "n": 1, "derniere_cause": servie },
+                "pagerduty": { "n": 1, "derniere_cause": servie },
+                "generic": { "n": 1, "derniere_cause": servie },
+                GENRE_DE_CANAL_INCONNU: { "n": 1, "derniere_cause": servie },
             }),
             "ventilation par genre, exacte : {s}"
         );

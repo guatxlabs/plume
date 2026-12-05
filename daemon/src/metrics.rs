@@ -383,11 +383,32 @@ pub(crate) fn envoi_d_alerte_refuse_de(genre: &str) -> Option<(u64, String)> {
 /// sœurs, une ligne par tick, jamais par lecteur), et dans la ventilation interne, que lit `tick_aveugle_de`.
 pub(crate) const CAUSE_AU_SEUL_JOURNAL: &str = "cause au seul journal du démon";
 pub(crate) fn cause_servie_d_un_tick_aveugle(cause: &str) -> &str {
+    derniere_cause_servie(cause)
+}
+/// `P10.31-j` — LA MÊME RÈGLE POUR TOUTE VENTILATION DE PROCESSUS SERVIE AVEC SA DERNIÈRE CAUSE : événements d'accès non
+/// écrits, traces d'accès opérateur non écrites, envois d'alerte non pris (`gather_json`, et le détail du composant
+/// `detection` par `ventilation_a_avouer`). Leurs causes viennent du texte d'une erreur du moteur ou d'une phrase du site,
+/// écrites en entier sur la ligne de journal de chaque occurrence (`compter_un_evenement_d_acces_non_ecrit`,
+/// `compter_un_acces_operateur_non_trace`, `compter_un_envoi_d_alerte_refuse`) ; la ventilation interne les garde.
+pub(crate) fn derniere_cause_servie(cause: &str) -> &str {
     if mesure_environnement::CAUSES.contains(&cause) {
         cause
     } else {
         CAUSE_AU_SEUL_JOURNAL
     }
+}
+/// La ventilation `(n, dernière cause)` telle qu'elle est servie : chaque cause par `derniere_cause_servie`.
+fn ventilation_servie(m: &std::sync::Mutex<std::collections::BTreeMap<String, (u64, String)>>) -> serde_json::Map<String, Value> {
+    m.lock()
+        .map(|m| {
+            m.iter()
+                .map(|(k, (n, c))| {
+                    let c = derniere_cause_servie(c);
+                    (k.clone(), json!({ "n": n, "derniere_cause": c }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 /// Le compte et la dernière cause d'un balayage (`None` = jamais aveugle depuis le démarrage). La cause est le texte
 /// ENTIER du site (celui du journal) ; la surface sert `cause_servie_d_un_tick_aveugle` de ce texte.
@@ -566,8 +587,55 @@ pub(crate) fn search_quantiles() -> (u32, u32, usize) {
 
 /// (temps processeur cumulé, mémoire résidente) du processus. `Illisible` quand `/proc` ne répond pas
 /// ou que sa forme n'est pas comprise — jamais `(0, 0)`.
+///
+/// `P10.31-j` — la mesure est SERVIE (`process` des métriques, paquet de diagnostic) à tout lecteur : son aveu porte la
+/// classe de cause et une phrase fixe, jamais le chemin lu ni le texte du système, qui partent au journal une fois tant
+/// que la même cause dure (la mesure est relue à chaque lecture ; mémo du processus, la mesure l'est aussi).
 pub(crate) fn proc_self_cpu_rss() -> mesure_environnement::Mesure<(f64, u64)> {
+    static AU_JOURNAL: crate::bilan_de_tick::DetailAuJournal = crate::bilan_de_tick::DetailAuJournal::neuf();
+    detail_au_journal(
+        cpu_rss_du_processus(),
+        &AU_JOURNAL,
+        "mesure processeur et mémoire du processus",
+        "mesure processeur et mémoire du processus non lue",
+    )
+}
+
+#[cfg(not(test))]
+fn cpu_rss_du_processus() -> mesure_environnement::Mesure<(f64, u64)> {
     mesure_environnement::cpu_rss()
+}
+
+/// TÉMOINS SEULEMENT — `PLUME_TEMOIN_RACINE_PROC` remplace la racine `/proc` (un témoin y fabrique ou y retire
+/// `self/stat` et `self/statm`, avec des constantes d'hôte fixes) ; absente, la mesure réelle.
+#[cfg(test)]
+fn cpu_rss_du_processus() -> mesure_environnement::Mesure<(f64, u64)> {
+    match std::env::var_os("PLUME_TEMOIN_RACINE_PROC") {
+        Some(racine) => mesure_environnement::cpu_rss_depuis(std::path::Path::new(&racine), 100.0, 4096),
+        None => mesure_environnement::cpu_rss(),
+    }
+}
+
+/// `P10.31-j` — L'IDENTITÉ DE L'HÔTE, TELLE QUE LES MÉTRIQUES LA SERVENT : son verdict et sa cause, et à la place du
+/// chemin lu et du texte du système une phrase fixe ; le détail part au journal une fois tant que la même cause dure.
+pub(crate) fn identite_hote_servie() -> mesure_environnement::Mesure<String> {
+    static AU_JOURNAL: crate::bilan_de_tick::DetailAuJournal = crate::bilan_de_tick::DetailAuJournal::neuf();
+    detail_au_journal(identite_hote_lue(), &AU_JOURNAL, "identité de l'hôte", "identité de l'hôte non lue")
+}
+
+#[cfg(not(test))]
+fn identite_hote_lue() -> mesure_environnement::Mesure<String> {
+    crate::maintenance::identite_hote()
+}
+
+/// TÉMOINS SEULEMENT — `PLUME_TEMOIN_FICHIER_HOTE` remplace `/etc/hostname`, sans variable de repli ; absente, la lecture
+/// réelle.
+#[cfg(test)]
+fn identite_hote_lue() -> mesure_environnement::Mesure<String> {
+    match std::env::var_os("PLUME_TEMOIN_FICHIER_HOTE") {
+        Some(fichier) => mesure_environnement::identite_hote_depuis(std::path::Path::new(&fichier), None),
+        None => crate::maintenance::identite_hote(),
+    }
 }
 
 /// Nombre de fichiers en attente dans le spool (profondeur de file d'ingest). `Illisible` quand le
@@ -611,6 +679,30 @@ fn detail_au_journal<T>(
     }
 }
 
+/// `P10.31-j` — LA MÊME RÈGLE POUR UNE MESURE LUE SUR LA BASE DU LECTEUR (le tenant de la requête en mode multi-tenant) :
+/// le détail part au journal sous `sujet`, une fois par cause ET PAR BASE, la ligne nomme la base ; l'aveu servi garde sa
+/// cause et prend la phrase fixe `publie`, suivie de `renvoi` (ce qui est au journal). Lue, la mesure passe telle quelle
+/// et seule la panne de CETTE base est oubliée.
+fn detail_au_journal_par_base<T>(
+    mesure: mesure_environnement::Mesure<T>,
+    au_journal: &crate::bilan_de_tick::DetailAuJournalParBase,
+    base: &str,
+    sujet: &str,
+    publie: &str,
+    renvoi: &str,
+) -> mesure_environnement::Mesure<T> {
+    match mesure {
+        mesure_environnement::Mesure::Illisible { cause, detail } => {
+            au_journal.dire(base, &format!("{sujet} de la base {base} : {detail}"));
+            mesure_environnement::Mesure::Illisible { cause, detail: format!("{publie} ({renvoi})") }
+        }
+        lue => {
+            au_journal.oublier(base);
+            lue
+        }
+    }
+}
+
 /// `P4.1-v` — LES LOTS ÉCARTÉS, ET COMBIEN ILS SONT. Distinct de la profondeur de file : celle-ci dit
 /// combien ATTENDENT leur tour, celui-ci dit combien ont QUITTÉ la file sans jamais entrer en base.
 /// Le compte des abandons du DERNIER PASSAGE ne les couvre pas — il retombe à zéro dès la passe
@@ -631,8 +723,20 @@ pub(crate) fn spool_quarantine_depth(spool: &str) -> mesure_environnement::Mesur
 /// Taille de la base (fichier principal + journal d'écriture) en octets — `stat` seulement, jamais un
 /// `COUNT(*)`. Le journal ABSENT vaut zéro (c'est un vrai zéro) ; le fichier principal injoignable
 /// rend `Illisible`.
+///
+/// `P10.31-j` — servie (`store.db_size_bytes_*` de la santé, `db.size_bytes_*` des métriques, paquet de diagnostic) : son
+/// aveu porte la classe et une phrase fixe, jamais le chemin de la base (qui nomme le répertoire du tenant en mode
+/// multi-tenant) ni le texte du système ; le détail part au journal une fois par cause et par base.
 pub(crate) fn db_size_bytes(db_path: &str) -> mesure_environnement::Mesure<u64> {
-    mesure_environnement::taille_base_depuis(std::path::Path::new(db_path))
+    static AU_JOURNAL: crate::bilan_de_tick::DetailAuJournalParBase = crate::bilan_de_tick::DetailAuJournalParBase::neuf();
+    detail_au_journal_par_base(
+        mesure_environnement::taille_base_depuis(std::path::Path::new(db_path)),
+        &AU_JOURNAL,
+        db_path,
+        "taille",
+        "taille de la base non lue",
+        crate::bilan_de_tick::TEXTE_DU_SYSTEME_AU_JOURNAL,
+    )
 }
 
 // ---------- santé par composant (R/J/V) ----------
@@ -785,7 +889,9 @@ fn ventilation_a_avouer(
     let parts: Vec<String> = pertes
         .iter()
         .filter(|(_, (n, _))| *n > 0)
-        .map(|(g, (n, c))| format!("{g} : {n} (dernière cause du moteur : {c})"))
+        // `P10.31-j` — le détail du composant `detection` est servi à tout lecteur : la cause y est celle de l'ensemble
+        // fermé ou la phrase fixe (`derniere_cause_servie`) ; le texte du moteur est sur la ligne de chaque perte.
+        .map(|(g, (n, c))| format!("{g} : {n} (dernière cause : {})", derniere_cause_servie(c)))
         .collect();
     let mut parts = parts;
     if total > ventile {
@@ -1061,10 +1167,14 @@ pub(crate) fn component_health_avec_pertes(
     // `_cause` / `_detail` disent pourquoi (convention `S32`) — la console les lit à côté de la pastille
     // du composant (`COMPOSANT_LBL`, web/system.js) — et le composant passe au JAUNE, jamais au rouge :
     // le planificateur peut très bien tourner, mais on ne sait plus avec combien de règles.
+    static REGLES_ACTIVES_AU_JOURNAL: crate::bilan_de_tick::DetailAuJournalParBase =
+        crate::bilan_de_tick::DetailAuJournalParBase::neuf();
     let n_rules = compte_lu_ou_avoue(
         conn.query_row("SELECT COUNT(*) FROM rule WHERE enabled=1", [], |r| r.get(0)),
         "nombre de règles actives",
         "« zéro règle active »",
+        db_path,
+        &REGLES_ACTIVES_AU_JOURNAL,
     );
     let (dstate, ddetail) = match n_rules.detail() {
         Some(d) => (
@@ -1108,13 +1218,23 @@ pub(crate) fn component_health_avec_pertes(
     // au moment précis où plus rien n'était mesuré. Le pourcentage est désormais ABSENT quand il n'a
     // pas été mesuré, et l'état est JAUNE : ne pas savoir si le volume de données sature n'est pas un
     // état sain. Ce n'est pas rouge — la base répond, on vient d'y lire.
-    let mesure_disque = match fs_total_avail_mb(&dir).and_then(|(t, a)| disk_used_pct(t, a).map(|p| (p, t, a))) {
-        Some(x) => mesure_environnement::Mesure::Lue(x),
-        None => mesure_environnement::Mesure::Illisible {
-            cause: mesure_environnement::CAUSE_SOURCE_ILLISIBLE,
-            detail: format!("statvfs({dir}) : usage disque indisponible"),
+    // `P10.31-j` — le détail est servi à tout lecteur (`store.detail`, `store.disk_used_pct_detail`) : le répertoire de la
+    // base (celui du tenant en mode multi-tenant) part au journal, une fois par cause et par base, jamais dans la phrase.
+    static DISQUE_AU_JOURNAL: crate::bilan_de_tick::DetailAuJournalParBase = crate::bilan_de_tick::DetailAuJournalParBase::neuf();
+    let mesure_disque = detail_au_journal_par_base(
+        match fs_total_avail_mb(&dir).and_then(|(t, a)| disk_used_pct(t, a).map(|p| (p, t, a))) {
+            Some(x) => mesure_environnement::Mesure::Lue(x),
+            None => mesure_environnement::Mesure::Illisible {
+                cause: mesure_environnement::CAUSE_SOURCE_ILLISIBLE,
+                detail: format!("statvfs({dir}) : usage disque indisponible"),
+            },
         },
-    };
+        &DISQUE_AU_JOURNAL,
+        db_path,
+        "usage disque",
+        "statvfs du répertoire de la base en échec",
+        crate::bilan_de_tick::TEXTE_DU_SYSTEME_AU_JOURNAL,
+    );
     let (sstate, sdetail) = match mesure_disque.valeur() {
         Some(&(pct, total, avail)) => {
             let warn = if disk_warn_pct == 0 { 85 } else { disk_warn_pct };
@@ -1136,8 +1256,8 @@ pub(crate) fn component_health_avec_pertes(
     let (sstate, sdetail) = etat_de_surface_erreurs_du_support(sstate, sdetail, &erreurs_du_support, now_ts);
     // ET SA STRUCTURE PLEIN-TEXTE SE LIT-ELLE ENCORE ? Le moteur refuse de décoder une structure FTS5 de plus de
     // `LIMITE_DU_MOTEUR` niveaux, et toute insertion échoue alors : le composant le voit à l'approche, une ligne
-    // lue par index (`compactage_fts::niveaux_des_index`).
-    let niveaux_fts = crate::compactage_fts::niveaux_des_index(conn);
+    // lue par index (`compactage_fts::niveaux_des_index_de_la_base`).
+    let niveaux_fts = crate::compactage_fts::niveaux_des_index_de_la_base(conn, db_path);
     let (sstate, sdetail) = crate::compactage_fts::etat_de_surface_niveaux(sstate, sdetail, &niveaux_fts);
     let mut store = serde_json::Map::new();
     store.insert("component".into(), json!("store"));
@@ -1161,7 +1281,7 @@ pub(crate) fn component_health_avec_pertes(
     // FORWARDER (#50 outputs/destinations) : table vide -> idle (mode 0). Une destination ACTIVE en erreur
     // (last_error non vide) -> jaune. Sinon vert. Table absente au catalogue (schéma < v92) -> idle ;
     // catalogue ou table NON LUS -> jaune (`P10.20-b`).
-    let (fstate, fdetail) = destination_health(conn);
+    let (fstate, fdetail) = destination_health_de_la_base(conn, db_path);
     // P4.1-r — une liste de destinations qu'on n'a pas pu lire n'était ni « en erreur » ni « OK » : rien.
     let bilan_forwarder = crate::bilan_de_tick::bilan_du_composant(crate::bilan_de_tick::COMPOSANT_FORWARDER);
     let (fstate, fdetail) = crate::bilan_de_tick::etat_de_surface(fstate, fdetail, bilan_forwarder.as_ref());
@@ -1231,19 +1351,32 @@ fn tick_health(last_ts: i64, now_ts: i64, warn_s: i64, crit_s: i64, what: &str) 
 /// sortie) et une lecture ratée du nombre en erreur rendait « green, N destination(s) OK » alors que
 /// le composant pouvait porter des erreurs. L'absence de la table n'est plus DÉDUITE d'une erreur :
 /// elle est LUE au catalogue. Une lecture non faite est JAUNE, comme le pipeline d'ingest non lu, et
-/// la phrase dit ce qu'elle n'est pas. La cause du moteur entre dans le détail : elle ne porte aucune
-/// valeur de cellule.
+/// la phrase dit ce qu'elle n'est pas. `P10.31-j` : le texte du moteur n'entre plus dans le détail, il part au journal
+/// (`destination_health_de_la_base`). TÉMOINS SEULEMENT : la production lit sur la base nommée
+/// (`component_health_avec_pertes`) ; cette enveloppe prend la base de la connexion.
+#[cfg(test)]
 pub(crate) fn destination_health(conn: &Connection) -> (&'static str, String) {
-    fn non_lue(quoi: &str, e: &rusqlite::Error) -> (&'static str, String) {
+    destination_health_de_la_base(conn, conn.path().unwrap_or_default())
+}
+
+/// `P10.31-j` — LE CORPS DE `destination_health`, la base nommée. Le détail du composant `forwarder` est servi à tout
+/// lecteur (santé, métriques, paquet de diagnostic) : une lecture non faite y dit ce qui n'a pas été lu et que le texte
+/// du moteur est au journal, où il part une fois par cause et par base (le composant est relu à chaque lecture, sur la
+/// base du tenant du lecteur) ; une lecture complète oublie la panne de CETTE base.
+pub(crate) fn destination_health_de_la_base(conn: &Connection, base: &str) -> (&'static str, String) {
+    static AU_JOURNAL: crate::bilan_de_tick::DetailAuJournalParBase = crate::bilan_de_tick::DetailAuJournalParBase::neuf();
+    let non_lue = |quoi: &str, e: &rusqlite::Error| -> (&'static str, String) {
+        AU_JOURNAL.dire(base, &format!("état des destinations de la base {base} : {quoi} : {e}"));
         (
             "yellow",
             format!(
-                "état des destinations NON LU ({quoi} : {e}) : ce n'est PAS « aucune destination \
+                "état des destinations NON LU ({quoi} : {}) : ce n'est PAS « aucune destination \
                  configurée » et ce n'est PAS « destination(s) OK » — ni le nombre de destinations ni \
-                 leurs erreurs ne sont établis ici."
+                 leurs erreurs ne sont établis ici.",
+                crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL
             ),
         )
-    }
+    };
     let presente: Result<bool, rusqlite::Error> = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='destination')",
         [],
@@ -1251,7 +1384,10 @@ pub(crate) fn destination_health(conn: &Connection) -> (&'static str, String) {
     );
     match presente {
         Err(e) => return non_lue("présence de la table au catalogue", &e),
-        Ok(false) => return ("idle", "aucune destination configurée".to_string()),
+        Ok(false) => {
+            AU_JOURNAL.oublier(base);
+            return ("idle", "aucune destination configurée".to_string());
+        }
         Ok(true) => {}
     }
     let total: i64 = match conn.query_row("SELECT COUNT(*) FROM destination", [], |r| r.get(0)) {
@@ -1259,6 +1395,7 @@ pub(crate) fn destination_health(conn: &Connection) -> (&'static str, String) {
         Err(e) => return non_lue("nombre de destinations", &e),
     };
     if total == 0 {
+        AU_JOURNAL.oublier(base);
         return ("idle", "aucune destination configurée".to_string());
     }
     let errored: i64 = match conn.query_row(
@@ -1268,15 +1405,18 @@ pub(crate) fn destination_health(conn: &Connection) -> (&'static str, String) {
     ) {
         Ok(n) => n,
         Err(e) => {
+            AU_JOURNAL.dire(base, &format!("état des destinations de la base {base} : nombre de destinations en erreur : {e}"));
             return (
                 "yellow",
                 format!(
                     "{total} destination(s) configurée(s), mais le nombre de destinations EN ERREUR est \
-                     NON LU ({e}) : ce n'est PAS « destination(s) OK »."
+                     NON LU ({}) : ce n'est PAS « destination(s) OK ».",
+                    crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL
                 ),
-            )
+            );
         }
     };
+    AU_JOURNAL.oublier(base);
     if errored > 0 {
         ("yellow", format!("{errored}/{total} destination(s) en erreur"))
     } else {
@@ -1343,15 +1483,22 @@ pub(crate) fn gather_json(conn: &Connection, spool: &str, db_path: &str, schema_
     // d'autre (le corps nominal ne change pas d'un octet). Non lu : la clé est ABSENTE et
     // `<clé>_verdict` / `_cause` / `_detail` disent pourquoi (convention `S32`) ; `/metrics` saute la
     // série de valeur et expose la jauge de lisibilité, comme ses voisines.
+    static DEBIT_AU_JOURNAL: crate::bilan_de_tick::DetailAuJournalParBase = crate::bilan_de_tick::DetailAuJournalParBase::neuf();
+    static ALERTES_OUVERTES_AU_JOURNAL: crate::bilan_de_tick::DetailAuJournalParBase =
+        crate::bilan_de_tick::DetailAuJournalParBase::neuf();
     let events_1h = compte_lu_ou_avoue(
         conn.query_row("SELECT COALESCE(SUM(n),0) FROM event_rollup WHERE bucket>=?1", params![now_ts - 3600], |r| r.get(0)),
         "débit d'ingest de la dernière heure (event_rollup)",
         "« aucun événement ingéré »",
+        db_path,
+        &DEBIT_AU_JOURNAL,
     );
     let alerts_open = compte_lu_ou_avoue(
         conn.query_row("SELECT COUNT(*) FROM alert WHERE status='new'", [], |r| r.get(0)),
         "nombre d'alertes ouvertes (alert)",
         "« aucune alerte ouverte »",
+        db_path,
+        &ALERTES_OUVERTES_AU_JOURNAL,
     );
     let components = component_health(conn, spool, db_path, disk_warn_pct);
     let posture = worst_state(&components);
@@ -1391,22 +1538,11 @@ pub(crate) fn gather_json(conn: &Connection, spool: &str, db_path: &str, schema_
     ingest.insert("spool_barriere_echec_total".into(), json!(SPOOL_BARRIERE_ECHEC_TOTAL.load(Ordering::Relaxed)));
     // `P10.20-z` — les événements d'accès auto-ingérés que la base n'a pas pris, et par quel genre.
     ingest.insert("evenements_d_acces_non_ecrits_total".into(), json!(EVENEMENTS_D_ACCES_NON_ECRITS_TOTAL.load(Ordering::Relaxed)));
-    ingest.insert(
-        "evenements_d_acces_non_ecrits".into(),
-        json!(EVENEMENTS_D_ACCES_NON_ECRITS
-            .lock()
-            .map(|m| m.iter().map(|(k, (n, c))| (k.clone(), json!({ "n": n, "derniere_cause": c }))).collect::<serde_json::Map<String, Value>>())
-            .unwrap_or_default()),
-    );
+    // `P10.31-j` — chaque dernière cause par `derniere_cause_servie` : jamais le texte du moteur.
+    ingest.insert("evenements_d_acces_non_ecrits".into(), Value::Object(ventilation_servie(&EVENEMENTS_D_ACCES_NON_ECRITS)));
     // `P10.21-g` — les accès opérateur cross-tenant dont une trace n'a pas été écrite, et laquelle.
     ingest.insert("acces_operateur_non_traces_total".into(), json!(ACCES_OPERATEUR_NON_TRACES_TOTAL.load(Ordering::Relaxed)));
-    ingest.insert(
-        "acces_operateur_non_traces".into(),
-        json!(ACCES_OPERATEUR_NON_TRACES
-            .lock()
-            .map(|m| m.iter().map(|(k, (n, c))| (k.clone(), json!({ "n": n, "derniere_cause": c }))).collect::<serde_json::Map<String, Value>>())
-            .unwrap_or_default()),
-    );
+    ingest.insert("acces_operateur_non_traces".into(), Value::Object(ventilation_servie(&ACCES_OPERATEUR_NON_TRACES)));
     ingest.insert("pubsub_ackdrop_total".into(), json!(pubsub_ackdrop_total));
     ingest.insert("pubsub_ackdrop_par_raison".into(), Value::Object(pubsub_ackdrop_par_raison));
     // S33 — L'IDENTITÉ DE L'HÔTE PORTE SON VERDICT, PAS SA VALEUR. Elle décide quelles actions de
@@ -1414,13 +1550,14 @@ pub(crate) fn gather_json(conn: &Connection, spool: &str, db_path: &str, schema_
     // réclamées ici, et c'est un fait qu'un exploitant doit pouvoir voir. Le NOM, lui, ne part pas :
     // ce n'est pas un nombre, et le mettre en étiquette ferait de chaque machine une série de plus.
     let mut hote = serde_json::Map::new();
-    crate::maintenance::identite_hote().poser_verdict_dans(&mut hote, "identity");
+    // `P10.31-j` — servie sans le chemin lu ni le texte du système (`identite_hote_servie`).
+    identite_hote_servie().poser_verdict_dans(&mut hote, "identity");
     let mut db = serde_json::Map::new();
     db_size_bytes(db_path).poser_dans(&mut db, "size_bytes");
     // `ventilation` = la DERNIÈRE tentative du tick lent, servie DEPUIS LE CACHE : lire /metrics ou le
     // panneau Système ne déclenche JAMAIS un parcours dbstat. `null` = jamais mesuré ;
     // `{"mesuree":false,…}` = mesure REFUSÉE (jamais un objet de zéros).
-    db.insert("ventilation".into(), ventilation_serie::json(&ventilation_serie::derniere(), now_ts));
+    db.insert("ventilation".into(), ventilation_servie_sans_detail(ventilation_serie::json(&ventilation_serie::derniere(), now_ts)));
     // P4.1-r — LE BILAN DU DERNIER TICK DE CHAQUE BOUCLE DE FOND, à côté de ses compteurs de ticks : un
     // tick compté n'est pas un tick qui a évalué. Convention `S32` (`<boucle>_abandons[_verdict|_cause|
     // _detail]`) ; ABSENT avant le premier tick, jamais un zéro inventé.
@@ -1452,13 +1589,7 @@ pub(crate) fn gather_json(conn: &Connection, spool: &str, db_path: &str, schema_
     scheduler.insert("ticks_aveugles_par_cause".into(), Value::Object(par_cause));
     // `P10.33-h` — les envois d'alerte qu'un canal n'a pas pris (par genre, dernière cause) et les alertes remises nulle part.
     scheduler.insert("envois_d_alerte_refuses_total".into(), json!(ENVOIS_D_ALERTE_REFUSES_TOTAL.load(Ordering::Relaxed)));
-    scheduler.insert(
-        "envois_d_alerte_refuses".into(),
-        json!(ENVOIS_D_ALERTE_REFUSES
-            .lock()
-            .map(|m| m.iter().map(|(k, (n, c))| (k.clone(), json!({ "n": n, "derniere_cause": c }))).collect::<serde_json::Map<String, Value>>())
-            .unwrap_or_default()),
-    );
+    scheduler.insert("envois_d_alerte_refuses".into(), Value::Object(ventilation_servie(&ENVOIS_D_ALERTE_REFUSES)));
     scheduler.insert("alertes_sans_aucun_envoi_pris_total".into(), json!(ALERTES_SANS_AUCUN_ENVOI_PRIS_TOTAL.load(Ordering::Relaxed)));
     scheduler.insert("alertes_hors_de_tout_canal_total".into(), json!(ALERTES_HORS_DE_TOUT_CANAL_TOTAL.load(Ordering::Relaxed)));
     scheduler.insert(
@@ -1533,15 +1664,47 @@ pub(crate) fn gather_json(conn: &Connection, spool: &str, db_path: &str, schema_
 
 /// `P10.20-b` — UN COMPTE LU EN BASE, EN DEUX ISSUES ET SANS VALEUR PAR DÉFAUT : la valeur lue (zéro
 /// compris, et c'est alors un VRAI zéro), ou l'aveu nommé — cause `source_illisible`, détail qui dit ce
-/// qui n'a pas été lu, l'erreur du moteur, et la valeur calme qu'il ne faut PAS y lire.
-fn compte_lu_ou_avoue(lecture: Result<i64, rusqlite::Error>, quoi: &str, calme: &str) -> mesure_environnement::Mesure<i64> {
+/// qui n'a pas été lu et la valeur calme qu'il ne faut PAS y lire.
+///
+/// `P10.31-j` — le détail est servi à tout lecteur (`<clé>_detail` des métriques, détail du composant `detection`) : il
+/// dit que le texte du moteur est au journal, où il part une fois par cause et par base (`au_journal`, propre au site ;
+/// le compte est relu à chaque lecture, sur la base du tenant du lecteur), la ligne nommant la base.
+fn compte_lu_ou_avoue(
+    lecture: Result<i64, rusqlite::Error>,
+    quoi: &str,
+    calme: &str,
+    base: &str,
+    au_journal: &crate::bilan_de_tick::DetailAuJournalParBase,
+) -> mesure_environnement::Mesure<i64> {
     match lecture {
-        Ok(n) => mesure_environnement::Mesure::Lue(n),
-        Err(e) => mesure_environnement::Mesure::Illisible {
-            cause: mesure_environnement::CAUSE_SOURCE_ILLISIBLE,
-            detail: format!("{quoi} NON LU ({e}) : ce n'est PAS {calme}"),
-        },
+        Ok(n) => {
+            au_journal.oublier(base);
+            mesure_environnement::Mesure::Lue(n)
+        }
+        Err(e) => {
+            au_journal.dire(base, &format!("{quoi} de la base {base} : {e}"));
+            mesure_environnement::Mesure::Illisible {
+                cause: mesure_environnement::CAUSE_SOURCE_ILLISIBLE,
+                detail: format!("{quoi} NON LU ({}) : ce n'est PAS {calme}", crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL),
+            }
+        }
     }
+}
+
+/// `P10.31-j` — LA VENTILATION DE LA BASE TELLE QUE LES MÉTRIQUES LA SERVENT. Une mesure refusée porte sa cause (clé
+/// stable) et, à la place de sa phrase (texte du moteur, chemin de la base), une phrase fixe ; la phrase entière est
+/// écrite au journal par le tick lent qui a tenté la mesure (`ventilation_serie::tour`, une ligne par tentative).
+pub(crate) const VENTILATION_NON_MESUREE_SERVIE: &str = "ventilation de la base non mesurée (détail au seul journal du démon)";
+fn ventilation_servie_sans_detail(mut ventilation: Value) -> Value {
+    if ventilation["mesuree"] == json!(false) {
+        if let Some(objet) = ventilation.as_object_mut() {
+            objet.insert(
+                "detail".into(),
+                json!(VENTILATION_NON_MESUREE_SERVIE),
+            );
+        }
+    }
+    ventilation
 }
 
 fn prom_line(out: &mut String, name: &str, typ: &str, help: &str, value: String) {

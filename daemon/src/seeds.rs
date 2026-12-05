@@ -2138,7 +2138,15 @@ pub(crate) fn seed_banpass_dashboard_et_compter_son_refus(conn: &Connection) {
             GESTE_BANNI_PASS,
             ETAPE_ABSENT_APRES_LE_SEMIS,
         ),
-        Err(e) => crate::comptes_de_transaction::compter_un_geste_de_fond_non_valide(conn, JOURNAL_DES_SEMIS, GESTE_BANNI_PASS, ETAPE_PRESENCE_NON_LUE, &e),
+        // `P10.31-j` — le compte sert l'étape et une phrase qui renvoie au journal : le texte du moteur est sur CETTE ligne
+        // (le semis a pu réussir sans rien dire, la relecture seule a échoué).
+        Err(e) => {
+            crate::comptes_de_transaction::compter_un_geste_de_fond_non_valide(conn, JOURNAL_DES_SEMIS, GESTE_BANNI_PASS, ETAPE_PRESENCE_NON_LUE, &e);
+            eprintln!(
+                "[seed] le tableau de bord « {NOM_DU_BANNI_PASS} » : sa présence n'a pas pu être relue après le semis ({e}) — \
+                 comptée sous « {ETAPE_PRESENCE_NON_LUE} », relue au prochain démarrage"
+            );
+        }
     }
 }
 

@@ -107,10 +107,16 @@ static GESTES_DE_FOND_NON_VALIDES: parking_lot::Mutex<std::collections::BTreeMap
     parking_lot::Mutex::new(std::collections::BTreeMap::new());
 
 /// `P10.26-d` — COMPTE LE GESTE DÛ D'UNE PASSE DE FOND QUE LA BASE N'A PAS VALIDÉ — `BEGIN`, écriture ou `COMMIT`
-/// refusé —, par geste, avec l'étape et la cause du moteur du DERNIER refus (`metrics::consigner_avec_sa_derniere_cause`,
-/// la forme des ticks aveugles). Rien n'est écrit, le geste reste dû, le passage suivant le reprend : ce compte est la
-/// seule trace hors du journal. La clé est `« journal : geste »`, deux littéraux du code (jamais un identifiant
-/// d'engagement ni une valeur de la base) ; la cause est celle du moteur.
+/// refusé —, par geste, avec l'étape du DERNIER refus (`metrics::consigner_avec_sa_derniere_cause`, la forme des ticks
+/// aveugles). Rien n'est écrit, le geste reste dû, le passage suivant le reprend : ce compte est la seule trace hors du
+/// journal. La clé est `« journal : geste »`, deux littéraux du code (jamais un identifiant d'engagement ni une valeur
+/// de la base).
+///
+/// `P10.31-j` — la dernière cause est SERVIE à tout lecteur quel que soit son tenant (`scheduler.gestes_de_fond_non_valides`
+/// de `/api/system/metrics`, paquet de diagnostic) : elle porte l'étape, littéral du code, et une phrase qui renvoie au
+/// journal, jamais le texte du moteur, qui peut nommer une table ou un fragment de requête de la base d'un autre tenant.
+/// Ce texte est sur la ligne de journal que chaque appelant écrit avec le compte (`[rollup]`, `[retention]`, `[seed]`,
+/// `[engagement]`).
 ///
 /// `conn` ne sert qu'à l'instrument des témoins (`noter_pour_les_temoins`, par base) : hors `cfg(test)` il est inerte,
 /// comme la clé de `transaction_validee::point_de_course`. Le retirer rendrait les égalités strictes des témoins
@@ -120,9 +126,10 @@ pub(crate) fn compter_un_geste_de_fond_non_valide(
     journal: &'static str,
     geste: &'static str,
     etape: &'static str,
-    refus: &rusqlite::Error,
+    // Le refus du moteur reste dans la signature : chaque appelant le tient pour sa propre ligne de journal.
+    _refus: &rusqlite::Error,
 ) {
-    consigner_un_geste_de_fond_non_valide(conn, journal, geste, etape, format!("{etape} : {refus}"));
+    consigner_un_geste_de_fond_non_valide(conn, journal, geste, etape, format!("{etape} ({})", crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL));
 }
 
 /// `P10.28-l` (correction de la vague AQ) — LE MÊME COMPTE, SANS CAUSE DU MOTEUR : pour un refus constaté APRÈS coup (un

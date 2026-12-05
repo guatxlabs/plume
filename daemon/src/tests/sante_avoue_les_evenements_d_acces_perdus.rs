@@ -36,7 +36,7 @@ fn g7_une_perte_recente_jaunit_un_voyant_vert_et_nomme_genre_compte_cause() {
     assert!(d.starts_with("scheduler de règles actif ; "), "la phrase S'AJOUTE au détail : {d}");
     for attendu in [
         "3 événement(s) d'accès",
-        "echec_auth : 3 (dernière cause du moteur : database is locked)",
+        "echec_auth : 3 (dernière cause : cause au seul journal du démon)",
         "depuis le démarrage",
         "la détection ne verra pas ces événements",
     ] {
@@ -98,7 +98,7 @@ fn g7_une_trace_operateur_perdue_est_avouee_de_meme_sans_rougir() {
     assert_eq!(e, "yellow", "{d}");
     for attendu in [
         "2 trace(s) d'accès opérateur cross-tenant",
-        "journal_de_controle : 2 (dernière cause du moteur : database is full)",
+        "journal_de_controle : 2 (dernière cause : cause au seul journal du démon)",
         "depuis le démarrage",
     ] {
         assert!(d.contains(attendu), "« {attendu} » attendu : {d}");
@@ -130,9 +130,11 @@ fn g7_la_surface_de_detection_lit_l_instantane_injecte() {
         "perte injectée : le voyant de détection n'est plus vert — {avec}"
     );
     assert!(
-        d.contains("refus_autorisation") && d.contains("attempt to write a readonly database") && d.contains("la détection ne verra pas"),
+        d.contains("refus_autorisation : 4 (dernière cause : cause au seul journal du démon)") && d.contains("la détection ne verra pas"),
         "le voyant NOMME la perte : {avec}"
     );
+    // `P10.31-j` — le détail est servi à tout lecteur : le texte du moteur reste à la ligne de journal de la perte.
+    assert!(!d.contains("attempt to write a readonly database"), "le texte du moteur n'est pas servi : {avec}");
 }
 
 /// Le câblage de production : `component_health` passe ce que le PROCESSUS a compté. Garde de TEXTE
@@ -186,11 +188,11 @@ fn g7_chaque_genre_est_nomme_avec_son_compte_et_le_total_est_leur_somme() {
     assert_eq!(e, "yellow", "{d}");
     for attendu in [
         "7 événement(s) d'accès",
-        "echec_auth : 3 (dernière cause du moteur : database is locked)",
-        "verrouillage : 4 (dernière cause du moteur : disk I/O error)",
+        "echec_auth : 3 (dernière cause : cause au seul journal du démon)",
+        "verrouillage : 4 (dernière cause : cause au seul journal du démon)",
         "7 trace(s) d'accès opérateur",
-        "journal_de_controle : 2 (dernière cause du moteur : database is full)",
-        "tenant_lecture : 5 (dernière cause du moteur : readonly database)",
+        "journal_de_controle : 2 (dernière cause : cause au seul journal du démon)",
+        "tenant_lecture : 5 (dernière cause : cause au seul journal du démon)",
     ] {
         assert!(d.contains(attendu), "« {attendu} » attendu : {d}");
     }
@@ -256,7 +258,12 @@ fn g7_de_bout_en_bout_une_perte_comptee_atteint_le_voyant_de_production() {
         .expect("composant détection");
     let d = det["detail"].as_str().unwrap_or_default();
     assert!(matches!(det["state"].as_str(), Some("yellow") | Some("red")), "le voyant de production n'est plus vert : {det}");
-    for attendu in [GENRE, "g7 cause evenement", TRACE, "g7 cause trace"] {
-        assert!(d.contains(attendu), "le voyant de production NOMME « {attendu} » : {det}");
+    for attendu in [GENRE, TRACE] {
+        assert!(d.contains(&format!("{attendu} : ")), "le voyant de production NOMME « {attendu} » : {det}");
+    }
+    // `P10.31-j` — la cause servie est la phrase fixe ; le texte du site reste à la ligne de journal de la perte.
+    assert!(d.contains("(dernière cause : cause au seul journal du démon)"), "{det}");
+    for interdit in ["g7 cause evenement", "g7 cause trace"] {
+        assert!(!d.contains(interdit), "le voyant de production ne sert pas « {interdit} » : {det}");
     }
 }

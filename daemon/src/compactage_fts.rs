@@ -748,9 +748,26 @@ pub(crate) fn compacter_et_journaliser(db: &Arc<Mutex<Connection>>, conf: &HashM
 /// la borne du moteur : un index déjà au-delà de `LIMITE_DU_MOTEUR` se lit ici avec son vrai nombre.
 /// Le catalogue non lu, une structure non lue ou de forme inconnue rendent la mesure ILLISIBLE, avec la
 /// cause et l'index nommés — jamais zéro niveau.
+///
+/// `P10.31-j` — TÉMOINS SEULEMENT : la production lit sur la base nommée (`niveaux_des_index_de_la_base`, appelée par
+/// `metrics::component_health_avec_pertes`) ; cette enveloppe prend la base de la connexion.
+#[cfg(test)]
 pub(crate) fn niveaux_des_index(conn: &Connection) -> crate::mesure_environnement::Mesure<Vec<(String, i64)>> {
+    niveaux_des_index_de_la_base(conn, conn.path().unwrap_or_default())
+}
+
+/// `P10.31-j` — LE CORPS DE `niveaux_des_index`, la base nommée. Le détail est servi à tout lecteur (`store.detail`,
+/// `store.fts_levels_detail` de la santé, paquet de diagnostic) : une lecture refusée par le moteur y nomme ce qui n'a pas
+/// été lu et renvoie au journal, où le texte du moteur part une fois par cause et par base (le composant est relu à
+/// chaque lecture, sur la base du tenant du lecteur) ; une lecture complète oublie la panne de CETTE base.
+pub(crate) fn niveaux_des_index_de_la_base(conn: &Connection, base: &str) -> crate::mesure_environnement::Mesure<Vec<(String, i64)>> {
     use crate::mesure_environnement::{Mesure, CAUSE_FORME_INCONNUE, CAUSE_SOURCE_ILLISIBLE};
+    static AU_JOURNAL: crate::bilan_de_tick::DetailAuJournalParBase = crate::bilan_de_tick::DetailAuJournalParBase::neuf();
     let illisible = |cause: &'static str, detail: String| Mesure::Illisible { cause, detail };
+    let refusee = |quoi: String, e: &rusqlite::Error| {
+        AU_JOURNAL.dire(base, &format!("niveaux de l'index plein-texte de la base {base} : {quoi} : {e}"));
+        illisible(CAUSE_SOURCE_ILLISIBLE, format!("{quoi} ({})", crate::bilan_de_tick::TEXTE_DU_MOTEUR_AU_JOURNAL))
+    };
     let noms: Result<Vec<String>, rusqlite::Error> = conn
         .prepare(
             "SELECT name FROM sqlite_master WHERE type='table' \
@@ -759,19 +776,20 @@ pub(crate) fn niveaux_des_index(conn: &Connection) -> crate::mesure_environnemen
         .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0))?.collect());
     let noms = match noms {
         Ok(n) => n,
-        Err(e) => return illisible(CAUSE_SOURCE_ILLISIBLE, format!("catalogue des index plein-texte non lu ({e})")),
+        Err(e) => return refusee("catalogue des index plein-texte non lu".to_string(), &e),
     };
     let mut lus = Vec::with_capacity(noms.len());
     for nom in noms.into_iter().filter(|n| soql_ident_ok(n)) {
         let bloc: Vec<u8> = match conn.query_row(&format!("SELECT block FROM {nom}_data WHERE id=10"), [], |r| r.get(0)) {
             Ok(b) => b,
-            Err(e) => return illisible(CAUSE_SOURCE_ILLISIBLE, format!("structure de `{nom}` non lue ({e})")),
+            Err(e) => return refusee(format!("structure de `{nom}` non lue"), &e),
         };
         match entete_de_structure(&bloc) {
             Some(s) => lus.push((nom, s.niveaux)),
             None => return illisible(CAUSE_FORME_INCONNUE, format!("structure de `{nom}` de forme inconnue")),
         }
     }
+    AU_JOURNAL.oublier(base);
     Mesure::Lue(lus)
 }
 

@@ -1297,7 +1297,10 @@ mod cf1_niveaux_bornes {
         sans_autorisateur(&c);
         assert_eq!(
             lu,
-            Mesure::Illisible { cause: "source_illisible", detail: "catalogue des index plein-texte non lu (access to sqlite_master.name is prohibited)".into() }
+            Mesure::Illisible {
+                cause: "source_illisible",
+                detail: "catalogue des index plein-texte non lu (texte du moteur au seul journal du démon)".into()
+            }
         );
     }
 
@@ -1467,7 +1470,7 @@ mod cf1_niveaux_bornes {
         // ILLISIBLE : forme inconnue, puis non lue.
         for (issue, cause, quoi) in [
             ("forme", "forme_inconnue", "structure de `event_fts` de forme inconnue"),
-            ("non_lue", "source_illisible", "structure de `event_fts` non lue (access to event_fts_data.block is prohibited)"),
+            ("non_lue", "source_illisible", "structure de `event_fts` non lue (texte du moteur au seul journal du démon)"),
         ] {
             let s = &rendu(issue)[2];
             let store = store_de(s);

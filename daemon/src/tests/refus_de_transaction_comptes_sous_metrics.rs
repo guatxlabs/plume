@@ -351,8 +351,11 @@ mod refus_de_transaction_comptes_sous_metrics {
         let expiration = &s["gestes_de_fond_non_valides"]["engagement : expiration"];
         assert!(expiration["n"].as_u64().unwrap_or(0) >= 6, "le geste est servi avec son compte : {s}");
         let cause = expiration["derniere_cause"].as_str().unwrap_or("");
+        // `P10.31-j` — l'étape et la phrase qui renvoie au journal, jamais le texte du moteur.
         assert!(
-            ["COMMIT refusé : ", "écriture refusée : ", "BEGIN refusé : "].iter().any(|e| cause.starts_with(e)),
+            ["COMMIT refusé", "écriture refusée", "BEGIN refusé"]
+                .iter()
+                .any(|e| cause == format!("{e} (texte du moteur au seul journal du démon)")),
             "la dernière cause porte son étape : {cause}"
         );
         let total = s["gestes_de_fond_non_valides_total"].as_u64().expect("total servi");
@@ -369,8 +372,8 @@ mod refus_de_transaction_comptes_sous_metrics {
         assert_eq!(temoin["n"].as_u64(), Some(2), "le geste du témoin est servi avec son compte exact : {temoin}");
         assert_eq!(
             temoin["derniere_cause"].as_str(),
-            Some("COMMIT refusé : no such table: rtcm_table_absente_derniere"),
-            "la dernière cause servie est celle du DERNIER refus, avec son étape"
+            Some("COMMIT refusé (texte du moteur au seul journal du démon)"),
+            "la dernière cause servie est celle du DERNIER refus, avec son étape (`P10.31-j` : sans le texte du moteur)"
         );
         let prom = rtcm_prom(&st);
         assert!(prom.contains("# TYPE plume_scheduler_gestes_de_fond_non_valides_total counter\n"), "la série est un compteur");

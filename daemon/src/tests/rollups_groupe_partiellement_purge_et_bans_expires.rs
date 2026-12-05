@@ -53,7 +53,8 @@ mod rollups_groupe_partiellement_purge_et_bans_expires {
     const JOUR: i64 = 86400;
     const BB4_CLE_BANS: &str = "rollup : purge des bans expirés de banned_ip";
     const BB4_COMPTE_BANS: &str = "geste de fond non validé rollup : purge des bans expirés de banned_ip : purge refusée";
-    const BB4_CAUSE_BANS: &str = "purge refusée : not authorized";
+    /// `P10.31-j` — l'étape et la phrase qui renvoie au journal (la ligne `BB4_LIGNE_BANS` porte le texte du moteur).
+    const BB4_CAUSE_BANS: &str = "purge refusée (texte du moteur au seul journal du démon)";
     const BB4_LIGNE_BANS: &str =
         "[rollup] WARN purge des bans expirés de banned_ip NON faite (not authorized) — bans expirés gardés, purge reprise au prochain passage";
     const BB4_RETENTION_DES_BANS: &str = "PLUME_BANNED_IP_RETENTION";
@@ -403,7 +404,7 @@ mod rollups_groupe_partiellement_purge_et_bans_expires {
     }
 
     /// (c) Purge des bans expirés REFUSÉE (`PLUME_BANNED_IP_RETENTION` à un jour, ban vieux de dix ; que le ban reste est
-    /// la prémisse de l'autorisateur, pas un constat) : le refus est compté UNE fois en production (n + 1, dernière cause « purge refusée : not authorized ») et sur la base
+    /// la prémisse de l'autorisateur, pas un constat) : le refus est compté UNE fois en production (n + 1, dernière cause « purge refusée » et la phrase du journal) et sur la base
     /// visée (sous « BB4_BANS_NON_COMPTE » : 0). Contrôle : sans refus, le ban expiré part et rien n'est compté.
     #[test]
     fn bb4_une_purge_des_bans_expires_refusee_est_comptee() {

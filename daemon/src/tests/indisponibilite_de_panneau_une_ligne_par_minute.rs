@@ -112,13 +112,9 @@ mod indisponibilite_de_panneau_une_ligne_par_minute {
             .collect()
     }
 
-    /// Ré-exécute un témoin de ce module en enfant (journal du démon capturé), rend (sortie, erreur) ; l'enfant sort en 0.
-    fn cv3_enfant(nom: &str, var: &str) -> (String, String) {
-        let sortie = std::process::Command::new(std::env::current_exe().expect("binaire de test"))
-            .args(["--exact", "--nocapture", "--test-threads=1", &format!("tests::indisponibilite_de_panneau_une_ligne_par_minute::{nom}")])
-            .env(var, "1")
-            .output()
-            .expect("ré-exécution du binaire de test");
+    /// Les deux sorties d'un témoin de ce module ré-exécuté en enfant (journal du démon capturé) ; l'enfant sort en 0.
+    /// La ré-exécution elle-même s'écrit dans chaque témoin : le protocole à deux bras se lit là où il se joue.
+    fn cv3_sorties_de_l_enfant(sortie: &std::process::Output) -> (String, String) {
         let stdout = String::from_utf8_lossy(&sortie.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&sortie.stderr).into_owned();
         assert_eq!(sortie.status.code(), Some(0), "contrôle : l'enfant sort en 0 : {stdout}\n{stderr}");
@@ -591,7 +587,12 @@ mod indisponibilite_de_panneau_une_ligne_par_minute {
             }
             return;
         }
-        let (stdout, stderr) = cv3_enfant("cv3_route_le_compte_nomme_sa_classe_et_ne_compte_qu_elle", CV3_ENFANT_CLASSE_NOMMEE);
+        let sortie = std::process::Command::new(std::env::current_exe().expect("binaire de test"))
+            .args(["--exact", "--nocapture", "--test-threads=1", "tests::indisponibilite_de_panneau_une_ligne_par_minute::cv3_route_le_compte_nomme_sa_classe_et_ne_compte_qu_elle"])
+            .env(CV3_ENFANT_CLASSE_NOMMEE, "1")
+            .output()
+            .expect("ré-exécution du binaire de test");
+        let (stdout, stderr) = cv3_sorties_de_l_enfant(&sortie);
         let appels = cv3_appels_et_fins(&stdout, &stderr);
         assert_eq!(appels.len(), 9, "contrôle : neuf appels relevés : {stdout}");
         // Recalcul depuis le journal : pour chaque ligne écrite, les appels de SA classe tus depuis la ligne précédente de
@@ -702,7 +703,12 @@ mod indisponibilite_de_panneau_une_ligne_par_minute {
             }
             return;
         }
-        let (stdout, stderr) = cv3_enfant("cv3_route_chaque_classe_a_sa_ligne_et_son_etiquette", CV3_ENFANT_SIX_CLASSES);
+        let sortie = std::process::Command::new(std::env::current_exe().expect("binaire de test"))
+            .args(["--exact", "--nocapture", "--test-threads=1", "tests::indisponibilite_de_panneau_une_ligne_par_minute::cv3_route_chaque_classe_a_sa_ligne_et_son_etiquette"])
+            .env(CV3_ENFANT_SIX_CLASSES, "1")
+            .output()
+            .expect("ré-exécution du binaire de test");
+        let (stdout, stderr) = cv3_sorties_de_l_enfant(&sortie);
         let appels = cv3_appels_et_fins(&stdout, &stderr);
         assert_eq!(appels.len(), 18, "contrôle : dix-huit appels relevés : {stdout}");
         let etiquettes =
@@ -812,7 +818,12 @@ mod indisponibilite_de_panneau_une_ligne_par_minute {
             println!("{CV3_APPEL}{} rechute(entree_gardee={gardee})", v["id"].as_str().unwrap_or_default());
             return;
         }
-        let (stdout, stderr) = cv3_enfant("cv3_route_compte_garde_au_retour_a_la_disponibilite", CV3_ENFANT_RETOUR);
+        let sortie = std::process::Command::new(std::env::current_exe().expect("binaire de test"))
+            .args(["--exact", "--nocapture", "--test-threads=1", "tests::indisponibilite_de_panneau_une_ligne_par_minute::cv3_route_compte_garde_au_retour_a_la_disponibilite"])
+            .env(CV3_ENFANT_RETOUR, "1")
+            .output()
+            .expect("ré-exécution du binaire de test");
+        let (stdout, stderr) = cv3_sorties_de_l_enfant(&sortie);
         let appels = cv3_appels_et_fins(&stdout, &stderr);
         let fins: Vec<Option<String>> = appels.iter().map(|(_, f)| f.clone()).collect();
         assert_eq!(appels.len(), 4, "contrôle : quatre appels indisponibles relevés : {stdout}");

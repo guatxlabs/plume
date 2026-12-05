@@ -18,7 +18,8 @@ decided but not built yet; open; blocked because the operation belongs to the op
 number with no finding behind it. A key that nothing can take right now carries a cause (operator
 decision, measurement outside the workstation, one-way door, outside this repository, depends on
 another key). The scope of version 1.0 is frozen: keys outside it carry the mark "after 1.0" and
-are neither workable nor held back.
+are neither workable nor held back. Since 2026-12-04 the keys already advanced are back in
+scope; the mark stays on keys not started or blocked.
 
 **Why there are no counts here.** The number of closed and open keys moves with almost every
 commit. Written here, it would be stale after the next one, so each phase states its progress
@@ -61,7 +62,8 @@ automatic response.
 
 **Where it stands.** Almost entirely closed. The open keys are about the Windows sources and
 entity-based detection, and wait for a measurement on a Windows fleet or for a one-way design
-decision; keys of the deployment gate are deferred after 1.0. One number is reserved.
+decision; one key of the deployment gate is advanced and waits for work outside this
+repository, another is deferred after 1.0. One number is reserved.
 
 **Main workstreams.**
 - CLI, HTTP observability, Windows build, sensor monitoring, uninstallation, integrity monitor and
@@ -117,8 +119,9 @@ may reach.
 
 **Where it stands.** Almost entirely closed. One key is decided and not built: making the
 performance, confidentiality and integrity settings active by default, which waits for a
-measurement outside the workstation. Other keys are deferred after 1.0 (splitting monolithic files,
-the scale table of the bench, a large jump of the SQLite binding).
+measurement outside the workstation. Other keys are advanced and back in scope: splitting
+monolithic files, a large jump of the SQLite binding, and the scale table of the bench, which
+waits for a measurement outside the workstation.
 
 **Main workstreams.**
 - Test hygiene, compiler warnings, supply chain.
@@ -174,8 +177,9 @@ secrets store outside an operator command.
 indexing and aggregation choice is decided against it. The phase also gathered the integrity,
 security, sensor and console findings that this work brought up.
 
-**Where it stands.** The great majority of its keys is closed. A minority stays open, and most of
-the open keys are deferred after 1.0. The others wait for another key (mainly the mail sensor),
+**Where it stands.** The great majority of its keys is closed. A minority stays open: the keys
+already advanced are in scope, the keys not started are deferred after 1.0. Some open keys wait
+for another key (mainly the mail sensor),
 for a measurement outside the workstation, or for work outside this repository. Open security keys
 concern the mail sensor, a dependency advisory tracked upstream, backup restoration and off-site
 copies, secret scanning in CI, cancellation, encryption at rest, and identity provisioning across
@@ -206,8 +210,8 @@ tenants; the index names their theme, this summary goes no further.
 it is corrected. The rule of the phase is the product's: what is shared is factored, what
 redirects says where it lands, what is sensitive asks for confirmation.
 
-**Where it stands.** The great majority of its keys is closed. Most of the open keys are deferred
-after 1.0; a few are decided and not built (ban duration of a playbook response, dashboard views,
+**Where it stands.** The great majority of its keys is closed. The open keys already advanced are
+in scope, the few not started are deferred after 1.0; a few are decided and not built (ban duration of a playbook response, dashboard views,
 evidence carried by an alert).
 
 **Main workstreams.**

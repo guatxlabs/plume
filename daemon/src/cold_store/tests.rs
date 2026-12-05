@@ -11868,3 +11868,4 @@ mod seals_illisibles_jamais_absents;
 
 // `P10.29-w` (vague BB) — `HorizonDeLecture::lire` libère son point de sauvegarde sur chaque issue, échecs compris.
 mod horizon_libere_sur_l_echec;
+mod authenticite_d_un_jour_froid_restaure; // `P10.34-t` — ce qui établit qu'un jour froid remis en place est celui que ce démon a scellé.

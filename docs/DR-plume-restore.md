@@ -83,8 +83,11 @@ Since Phase 2 aging (`daemon/src/cold_store/aging.rs`), a day sealed into Parque
 (`P7.20-f`): after each cycle of the native scheduler (`PLUME_BACKUP_INTERVAL` — container and cluster) and
 by `plume-backup.timer` in host mode (`plume-daemon cold-escrow <destination>`), as an incremental verbatim
 copy under `<destination de sauvegarde>/cold/<tenant>/<env>/<AAAA-MM-JJ>-<NNNN>.parquet` — whatever
-ships the destination also ships the cold days. `cold-backup-plan` remains the read-only form for
-an external executor. They are already zstd+age-encrypted and immutable: no re-wrap, no plaintext. With an
+ships the destination also ships the cold days. `cold-backup-plan` remains the form for an external
+executor: it writes nothing, but it briefly takes the database write lock when it sees a cold file without
+a `cold_seal` row; if it cannot take it (read-only access, busy database), it reports the survey as
+« NON fait » instead of a count. They are already zstd+age-encrypted and immutable: no re-wrap, no
+plaintext. With an
 OBJECT destination (`s3://`, `s3_backup` feature), each copy is then uploaded under its key and
 confirmed by reading it back; a copy without a confirmed upload is removed from the staging area and retried
 on the next cycle (`P7.20-m`).
@@ -97,8 +100,16 @@ on the next cycle (`P7.20-m`).
 2. A complete restore has **two components**: the hot `.db.age` **and** the `cold/` tree of
    the same backup destination, put back under `PLUME_COLD_DIR` before the daemon starts.
 3. **Order matters**: drop the cold day-files *before* the first boot. The daemon reads
-   `cold_seal` in the restored database; a sealed day whose Parquet file is missing is a silent
-   hole, not a boot error.
+   `cold_seal` in the restored database, and that index is the only authority over the cold tier: a
+   sealed day whose Parquet file is missing makes every read of that day's events fail (the cold read
+   is refused, never served without the file — not a boot error), and a file that no `cold_seal` row
+   names is never read. An aggregate served by the cold pre-aggregate (`cold_rollup`, kept in the hot
+   database) opens no file: it answers even when the day's file is missing. The escrow plan states both
+   gaps at every backup cycle (`cold-escrow`, `cold-backup-plan`, the native scheduler's log):
+   « jour-file(s) scellé(s) … absent(s) du disque » and « fichier(s) froid(s) présent(s) sans ligne
+   cold_seal ». The second is expected when the hot archive
+   is older than the last sealing: those days are still in the restored hot database and aging seals
+   them again. Prefer the most recent hot archive, which names the most cold days.
 4. **The binary must carry the feature.** A `plume-daemon` built without `--features cold_tier` ignores
    `/data/cold` and still declares the `PLUME_COLD_*` variables — that is the `P4.5-a` defect, which stayed three
    days in production. **The check, and it is the binary itself that answers** — to run BEFORE dropping
@@ -268,7 +279,20 @@ plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
 plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force --allow-unsigned
 ```
 
-What the signature does not cover: escrowed cold days (verbatim copies, without a frame).
+What the signature does not cover: escrowed cold days (verbatim copies, without a frame). What
+authenticates a cold day put back in place is something else. It only decrypts under the key derived
+from the tenant key, so a file made without that key, or another tenant's, is refused. The
+environment, day and sequence bound inside the encrypted file must match the `cold_seal` row that
+names it, so a file moved from another day, sequence or environment is refused. A refused day is
+never served as empty: the read of its events fails and says the cold read was not made. An
+aggregate served by the cold pre-aggregate opens no file: a replaced file does not change it, and it
+says nothing about it. That row, finally, comes
+from the restored hot archive and is worth what the archive is worth. What the operator checks: the
+tenant key is the one the database opens with, the hot archive's signature was verified (an archive
+admitted by `--allow-unsigned`, or by the revoked-key lever, vouches for nothing about the cold days
+it names), and the escrow plan reports no sealed day missing from the disk. A file present without
+a row is expected there only when the hot archive predates the last sealing (point 3 of « The cold
+tier » above).
 
 ### Replacing a signing key
 

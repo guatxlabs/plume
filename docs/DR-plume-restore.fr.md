@@ -83,8 +83,11 @@ lignes `event` **supprimées de la base chaude**. La base chaude ne porte donc p
 (`P7.20-f`) : après chaque cycle du planificateur natif (`PLUME_BACKUP_INTERVAL` — conteneur et cluster) et
 par `plume-backup.timer` en mode hôte (`plume-daemon cold-escrow <destination>`), en copie verbatim
 incrémentale sous `<destination de sauvegarde>/cold/<tenant>/<env>/<AAAA-MM-JJ>-<NNNN>.parquet` — ce qui
-expédie la destination expédie aussi les jours froids. `cold-backup-plan` reste la forme lecture seule pour
-un exécutant externe. Ils sont déjà zstd+age-chiffrés et immuables : aucun re-wrap, aucun clair. Avec une
+expédie la destination expédie aussi les jours froids. `cold-backup-plan` reste la forme pour un exécutant
+externe : il n'écrit rien, mais il prend brièvement le verrou d'écriture de la base quand il voit un fichier
+froid sans ligne `cold_seal` ; s'il ne peut pas le prendre (accès en lecture seule, base occupée), il dit le
+relevé « NON fait » au lieu d'un compte. Ils sont déjà zstd+age-chiffrés et immuables : aucun re-wrap,
+aucun clair. Avec une
 destination OBJET (`s3://`, fonctionnalité `s3_backup`), chaque copie est ensuite déposée sous sa clé et
 confirmée par relecture ; une copie sans dépôt confirmé est retirée de la zone de préparation et rejouée
 au cycle suivant (`P7.20-m`).
@@ -97,8 +100,16 @@ au cycle suivant (`P7.20-m`).
 2. Une restauration complète a **deux composants** : le `.db.age` chaud **et** l'arborescence `cold/` de
    la même destination de sauvegarde, remise sous `PLUME_COLD_DIR` avant le démarrage du daemon.
 3. **L'ordre compte** : déposer les fichiers-jour froids *avant* le premier boot. Le daemon lit
-   `cold_seal` dans la base restaurée ; un jour scellé dont le fichier Parquet est absent est un trou
-   silencieux, pas une erreur de boot.
+   `cold_seal` dans la base restaurée, et cet index est la seule autorité sur le tier froid : un jour
+   scellé dont le fichier Parquet est absent fait échouer toute lecture des événements de ce jour (la
+   lecture froide est refusée, jamais servie sans le fichier — ce n'est pas une erreur de boot), et un
+   fichier qu'aucune ligne `cold_seal` ne désigne n'est jamais lu. Un agrégat servi par le pré-agrégé
+   froid (`cold_rollup`, tenu dans la base chaude) n'ouvre aucun fichier : il répond même quand le
+   fichier du jour manque. Le plan d'escrow dit les deux écarts à chaque cycle de sauvegarde
+   (`cold-escrow`, `cold-backup-plan`, journal du planificateur natif) : « jour-file(s) scellé(s) …
+   absent(s) du disque » et « fichier(s) froid(s) présent(s) sans ligne cold_seal ». Le second est attendu quand l'archive chaude est plus ancienne que le dernier
+   scellement : ces jours sont encore dans la base chaude restaurée et le vieillissement les scelle de
+   nouveau. Préférer l'archive chaude la plus récente, qui désigne le plus de jours froids.
 4. **Le binaire doit porter la feature.** Un `plume-daemon` construit sans `--features cold_tier` ignore
    `/data/cold` et déclare quand même les variables `PLUME_COLD_*` — c'est le défaut `P4.5-a`, resté trois
    jours en production. **Contrôle, et c'est le binaire lui-même qui répond** — à jouer AVANT de déposer
@@ -267,7 +278,19 @@ plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force
 plume-daemon restore /restore/plume-<TS>.db.age /data/soc.db --force --allow-unsigned
 ```
 
-Ce que la signature ne couvre pas : les jours froids mis à l'abri (copies verbatim, sans trame).
+Ce que la signature ne couvre pas : les jours froids mis à l'abri (copies verbatim, sans trame). Ce
+qui authentifie un jour froid remis en place est autre chose. Il ne se déchiffre que sous la clé
+dérivée de celle du tenant : un fichier fabriqué sans elle, ou celui d'un autre tenant, est refusé.
+L'environnement, le jour et la séquence liés à l'intérieur du fichier chiffré doivent être ceux de la
+ligne `cold_seal` qui le désigne : un fichier déplacé depuis un autre jour, une autre séquence ou un
+autre environnement est refusé. Un jour refusé n'est jamais servi comme vide : la lecture de ses
+événements échoue et dit que la lecture froide n'a pas été faite. Un agrégat servi par le pré-agrégé
+froid n'ouvre aucun fichier : un fichier remplacé ne le change pas, et il n'en dit rien. Cette ligne, enfin,
+vient de l'archive chaude restaurée et vaut ce que vaut l'archive. Ce que l'exploitant vérifie : la clé du tenant est celle qui ouvre la
+base, la signature de l'archive chaude a été vérifiée (une archive admise par `--allow-unsigned`, ou
+par le levier d'une clé révoquée, ne garantit rien des jours froids qu'elle désigne), et le plan
+d'escrow ne signale aucun jour scellé absent du disque. Un fichier présent sans ligne n'y est attendu
+que si l'archive chaude précède le dernier scellement (point 3 de « Le tier froid » ci-dessus).
 
 ### Remplacer une clé de signature
 

@@ -1044,7 +1044,7 @@ const ARGUMENT_ABSENT_LE_SERVEUR: &str = "\u{0}serveur";
 /// opérateur qui suit la doc du tier froid lit « argument inconnu » et croit à une faute de frappe.
 #[cfg(feature = "cold_tier")]
 const SUBCOMMANDS_COLD: [(&str, &str); 3] = [
-    ("cold-backup-plan", "cold-backup-plan — plan de sauvegarde du tier froid (lecture seule)"),
+    ("cold-backup-plan", "cold-backup-plan — plan de sauvegarde du tier froid (n'écrit rien ; prend brièvement le verrou d'écriture s'il voit un fichier froid sans ligne cold_seal)"),
     ("cold-escrow", "cold-escrow <destination> — met à l'abri les jours froids scellés sous <destination>/cold (copie verbatim incrémentale, jamais de suppression ; ce que le planificateur natif fait après chaque cycle)"),
     ("cold-aging-plan", "cold-aging-plan — plan d'exécution + chronométrage de la passe de vieillissement (lecture seule)"),
 ];
@@ -2042,6 +2042,10 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
             "[cold-backup-plan] remote_keys={} à_copier={}  cold_dir={}  tenant_prefix={tenant_prefix}",
             remote_keys.len(), plan.items.len(), cold_dir.display());
         for aveu in plan.etat.aveux() {
+            eprintln!("[cold-backup-plan] {aveu}");
+        }
+        // Ce que le disque oppose à l'index (fichier sans ligne `cold_seal`, ligne sans fichier) : dit, sortie inchangée.
+        for aveu in plan.ecarts.aveux() {
             eprintln!("[cold-backup-plan] {aveu}");
         }
         // STDOUT = SEULEMENT `<chemin local>\t<clé objet>` par fichier à copier (contrat : rien d'autre sur stdout).

@@ -239,14 +239,29 @@ pub(super) fn write_day_files(
             let _ = std::fs::remove_file(&tmp);
             return Err(format!("verify tmp seq {seq} échoué (rien supprimé): {e}"));
         }
-        std::fs::rename(&tmp, &final_path)
-            .map_err(|e| format!("rename {}->{}: {e}", tmp.display(), final_path.display()))?;
-        fsync_dir(&dir)?;
-        // SEAL DURABLE du fichier (purged=0, last_file=0) AVANT tout DELETE — porte l'index d'élagage (ts_min/ts_max),
-        // la fenêtre keyset (lo/hi) qui bornera son delete, et le max_id GLOBAL (FIX #1). REPLACE : idempotent si un
-        // seq est ré-écrit au resume (crash post-rename pré-seal) — même contenu, même seal.
-        {
-            let conn = db.lock();
+        // PUBLICATION ET SCEAU DANS UNE MÊME TRANSACTION D'ÉCRITURE (`P10.34-t`). Le plan d'escrow relit sous ce
+        // verrou chaque fichier qu'il a vu sans ligne (`backup::confirmer_sous_le_verrou_d_ecriture`) : un fichier
+        // renommé ici n'y paraît donc jamais « présent sans ligne » le temps que la sienne s'écrive. L'ordre ne
+        // change pas — renommage, fsync du répertoire, puis la ligne — et un échec avant le COMMIT n'écrit pas la
+        // ligne (le fichier renommé est ré-écrit à la reprise, comme après un arrêt entre renommage et sceau).
+        // La transaction s'ouvre par la forme commune (`ouvrir_sa_transaction`) : un `BEGIN` refusé — verrou tenu
+        // ailleurs, ou transaction d'un autre geste pendante sur l'écrivain partagé — est dit au journal `[cold]`
+        // avec sa cause et rend `Err` AVANT le renommage. Rien n'est alors annulé : une transaction qui n'est pas
+        // celle de ce geste reste la sienne. Le temporaire vérifié reste en place, la reprise le ré-écrit.
+        let conn = db.lock();
+        if let Err(refus) = crate::handlers::transaction_validee::ouvrir_sa_transaction(&conn, "cold", "publication d'un fichier froid") {
+            return Err(format!("publication du fichier seq {seq} non ouverte, rien renommé ni scellé : {refus}"));
+        }
+        let publie = (|| -> Result<(), String> {
+            std::fs::rename(&tmp, &final_path)
+                .map_err(|e| format!("rename {}->{}: {e}", tmp.display(), final_path.display()))?;
+            fsync_dir(&dir)?;
+            #[cfg(test)]
+            crochet_de_publication::appeler(&final_path);
+            // SEAL DURABLE du fichier (purged=0, last_file=0) AVANT tout DELETE — porte l'index d'élagage
+            // (ts_min/ts_max), la fenêtre keyset (lo/hi) qui bornera son delete, et le max_id GLOBAL (FIX #1).
+            // REPLACE : idempotent si un seq est ré-écrit au resume (crash post-rename pré-seal) — même contenu,
+            // même seal.
             // #28 PHASE B — scelle AUSSI les stats/bloom d'élagage dimensionnel (BLOB `dim_stats`) DANS la MÊME
             // ligne de seal, écrites APRÈS le VERIFY (donc un seal EXISTANT ⟹ fichier durable+stats cohérentes).
             // INSERT OR REPLACE reste idempotent au resume (même contenu -> même stats -> même blob).
@@ -256,7 +271,15 @@ pub(super) fn write_day_files(
                 params![env_id, day, seq, meta.row_count as i64, now(), max_id, meta.ts_min, meta.ts_max, lo_ts, lo_id, meta.hi_id, meta.dim_stats.encode()],
             )
             .map_err(pe)?;
+            conn.execute_batch("COMMIT").map_err(pe)?;
+            Ok(())
+        })();
+        if let Err(e) = publie {
+            // La transaction ouverte ci-dessus, et elle seule, est annulée : l'écrivain partagé revient en autocommit.
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(e);
         }
+        drop(conn);
         // COMPTE (`P10.5-a`) : le fichier est scellé -> il est ACQUIS. Sa taille est relue SUR DISQUE (elle
         // n'est déductible d'aucun compte de lignes : compression zstd + surcoût du chiffrement age). Une
         // taille illisible ne fabrique pas de zéro — elle n'ajoute rien, et le fichier reste compté.
@@ -315,4 +338,23 @@ pub(super) fn write_day_files(
         return Err(format!("commit fin de Phase 1 + sidecar rollup cold échoué (hot intact, retry au prochain tick): {e}"));
     }
     Ok(())
+}
+
+/// LE CROCHET DES TÉMOINS (`P10.34-t`), appelé dans la publication d'un fichier entre son renommage durable et
+/// l'écriture de sa ligne `cold_seal` : c'est là qu'un témoin joue le plan d'escrow « pendant la publication ».
+/// N'existe qu'en test.
+#[cfg(test)]
+pub(crate) mod crochet_de_publication {
+    thread_local! {
+        pub(crate) static ENTRE_LE_RENOMMAGE_ET_LE_SCEAU: std::cell::RefCell<Option<Box<dyn FnMut(&std::path::Path)>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn appeler(publie: &std::path::Path) {
+        ENTRE_LE_RENOMMAGE_ET_LE_SCEAU.with(|h| {
+            if let Some(f) = h.borrow_mut().as_mut() {
+                f(publie);
+            }
+        });
+    }
 }

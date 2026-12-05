@@ -16,13 +16,14 @@
 //! suppression sous la destination d'une copie qu'un tour précédent a publiée (l'immutabilité
 //! et la rétention de l'archive sont du ressort de la destination, pas de ce module) ; chaque échec et chaque
 //! entrée illisible sont COMPTÉS et nommés, jamais avalés ; ce que le plan n'a pas pu établir (index non lu,
-//! rétention illisible) ou a écarté (jours au-delà de la rétention) est recopié dans le rendu et dit.
+//! rétention illisible) ou a écarté (jours au-delà de la rétention) est recopié dans le rendu et dit, comme ce que
+//! le disque oppose à l'index (fichier présent sans ligne `cold_seal`, ligne dont le fichier manque).
 //! DESTINATION OBJET (`s3://`, fonctionnalité `s3_backup`, `P7.20-m`) : les copies faites à ce tour sont rendues
 //! (`copies_faites`) pour que le planificateur les DÉPOSE une par une ; une copie dont le dépôt n'est pas
 //! confirmé est retirée de la zone de préparation, si bien que « présente ici » veut dire « déposée là-bas »
 //! et que le tour suivant la rejoue.
 use super::*;
-use super::backup::EtatDuPlan;
+use super::backup::{EcartsIndexDisque, EtatDuPlan};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -42,14 +43,21 @@ pub(crate) struct EscrowFroidRendu {
     pub(crate) echecs: Vec<String>,
     /// Ce que le plan n'a pas pu établir ou a écarté (`backup::EtatDuPlan`), recopié tel quel.
     pub(crate) plan: EtatDuPlan,
+    /// Ce que le disque oppose à l'index (`backup::EcartsIndexDisque`), recopié tel quel.
+    pub(crate) ecarts: EcartsIndexDisque,
     /// Les copies FAITES à ce tour, (clé, copie locale) : ce qu'un dépôt objet a encore à déposer (`P7.20-m`).
     pub(crate) copies_faites: Vec<(String, std::path::PathBuf)>,
 }
 
 impl EscrowFroidRendu {
-    /// Un cycle sans jour froid neuf et sans incident n'a rien à dire au journal. Un aveu du plan est un incident.
+    /// Un cycle sans jour froid neuf et sans incident n'a rien à dire au journal. Un aveu du plan est un incident, un
+    /// écart entre l'index et le disque aussi.
     pub(crate) fn a_quelque_chose_a_dire(&self) -> bool {
-        self.a_copier > 0 || !self.echecs.is_empty() || self.entrees_illisibles > 0 || self.plan != EtatDuPlan::default()
+        self.a_copier > 0
+            || !self.echecs.is_empty()
+            || self.entrees_illisibles > 0
+            || self.plan != EtatDuPlan::default()
+            || self.ecarts != EcartsIndexDisque::default()
     }
 
     /// Code de sortie de la sous-commande `cold-escrow` : 1 si au moins une copie a échoué OU si l'index n'a pas
@@ -66,7 +74,7 @@ impl EscrowFroidRendu {
         if self.entrees_illisibles > 0 {
             s.push_str(&format!(", {} entrée(s) de la destination illisible(s) — ignorée(s), et dite(s)", self.entrees_illisibles));
         }
-        for aveu in self.plan.aveux() {
+        for aveu in self.plan.aveux().into_iter().chain(self.ecarts.aveux()) {
             s.push_str(", ");
             s.push_str(&aveu);
         }
@@ -152,6 +160,7 @@ pub(super) fn mettre_a_l_abri_avec(
         a_copier: plan.items.len(),
         entrees_illisibles,
         plan: plan.etat,
+        ecarts: plan.ecarts,
         ..Default::default()
     };
     for item in &plan.items {

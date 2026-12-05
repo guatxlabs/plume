@@ -191,6 +191,10 @@ services:
       # restaure que si sa clé y figure.
       PLUME_BACKUP_SIGNING_KEY_FILE: "${PLUME_BACKUP_SIGNING_KEY_FILE:-}"
       PLUME_BACKUP_TRUSTED_SIGNERS: "${PLUME_BACKUP_TRUSTED_SIGNERS:-}"
+      # PLUME_BACKUP_REVOKED_SIGNERS = clé(s) PUBLIQUE(S) RÉVOQUÉE(S), même forme : une archive signée par l'une
+      # d'elles est refusée par `restore` et `backup-verify`, quel que soit son âge et même si la clé est encore de
+      # confiance, sauf `restore --allow-revoked-signer=<empreinte>` (journalisé). Vide = aucune clé révoquée.
+      PLUME_BACKUP_REVOKED_SIGNERS: "${PLUME_BACKUP_REVOKED_SIGNERS:-}"
       # Facteur de travail scrypt (log2 N) du chiffrement PAR PASSPHRASE, borné [10, 20]. Vide = 12
       # (4 194 304 octets de tampon). Cette ligne existe parce que `.env` seul ne suffirait PAS : ce
       # service énumère ses variables, une variable non listée ici n'atteint jamais le conteneur —

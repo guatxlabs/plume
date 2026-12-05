@@ -164,6 +164,10 @@ spec:
             # `backup-verify` lancés dans ce conteneur : une archive au destinataire signée ne se restaure
             # que si sa clé y figure.
             # - { name: PLUME_BACKUP_TRUSTED_SIGNERS, value: "plume-sig-ed25519:..." }
+            # Clé(s) PUBLIQUE(S) RÉVOQUÉE(S), même forme : une archive signée par l'une d'elles est refusée par
+            # `restore` et `backup-verify`, quel que soit son âge, sauf `restore --allow-revoked-signer=<empreinte>`
+            # (journalisé).
+            # - { name: PLUME_BACKUP_REVOKED_SIGNERS, value: "plume-sig-ed25519:..." }
             # Facteur de travail scrypt du repli par passphrase, borné [10, 20]. Défaut 12 =
             # 4 194 304 octets de tampon — FIXE, donc la sauvegarde ne dépend plus de la vitesse du
             # nœud (avant le 2026-08-09, `age` l'étalonnait au chrono : 19 à 20 mesurés en release,

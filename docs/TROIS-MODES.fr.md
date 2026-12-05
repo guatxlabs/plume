@@ -346,7 +346,7 @@ Créer un compte, promouvoir un administrateur, réinitialiser le mot de passe d
 frapper un jeton (agent, HEC, source de données, client) ou une clé de livraison (source push), poser
 ou reconfigurer un fournisseur d'identité, ouvrir un engagement (mode Engagement, toutes boîtes : greybox
 et whitebox frappent un compte, blackbox suspend l'auto-ban sur son scope), et — en mode multi-tenant — poser un droit de tenant ou le
-premier administrateur d'un tenant exigent, **en plus du droit**, le secret des gestes dans l'en-tête
+premier administrateur d'un tenant, et poser un ban manuel (`POST /api/netban`, qui coupe l'accès d'une adresse ; lister et lever un ban n'en ont pas besoin) exigent, **en plus du droit**, le secret des gestes dans l'en-tête
 `x-plume-secret-des-gestes`. C'est vrai pour tout administrateur, quel que soit son mode
 d'authentification (session locale, SSO d'en-têtes, fédération, Basic). **Sans secret posé, ces
 gestes sont refusés** (403, `cause: secret_des_gestes_non_configure`), et le refus dit comment le poser.

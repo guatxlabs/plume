@@ -4,7 +4,8 @@
 // PURE MOVE : corps de fonctions IDENTIQUES au monolithe, seuls les import/export sont ajoutes.
 // Le cycle app<->module est benin : les fonctions importees d'app.js ne sont appelees qu'a
 // l'EXECUTION (handlers/async apres await), jamais a l'evaluation du module.
-import { $, LANG, esc, sev, fmtTs, ic, muted, api, apiSend, unDeuxCentsSansCorpsLisible, confirmModal, toast, pagedList, managedBadge, gateDeleteBtn, contentSubmit, contentDelete, fetchInto, formMsg, phraseDuRefusDuDemon, aveuDeLaCreationDeRiposte, aveuDeLaTraceManquante, causeDeLaTraceManquante, cleDeLIdentifiantDeRiposte, motDeLaRiposteSansIdentifiant, socIsAdmin, lsSet, collapsibleGroup, disclosure, effacerLeRefusDUnGeste, peindreLeRefusDUnGeste, puitsDuRefusDUnGeste, unRefusServiEnDeuxCents, peindreLeRefusDUnEssai, effacerLeRefusDUnEssai, faceDansLaLangue, cadreDUneReponseQuiNeVientPasDuDemon, unEssaiSansResultat } from './core.js';
+import { $, LANG, esc, sev, fmtTs, ic, muted, api, apiSend, unDeuxCentsSansCorpsLisible, confirmModal, toast, pagedList, managedBadge, gateDeleteBtn, contentSubmit, contentDelete, fetchInto, formMsg, phraseDuRefusDuDemon, aveuDeLaCreationDeRiposte, aveuDeLaTraceManquante, causeDeLaTraceManquante, cleDeLIdentifiantDeRiposte, motDeLaRiposteSansIdentifiant, socIsAdmin, lsSet, collapsibleGroup, disclosure, effacerLeRefusDUnGeste, peindreLeRefusDUnGeste, puitsDuRefusDUnGeste, unRefusServiEnDeuxCents, peindreLeRefusDUnEssai, effacerLeRefusDUnEssai, faceDansLaLangue, cadreDUneReponseQuiNeVientPasDuDemon, unEssaiSansResultat,
+  avecLeSecretDesGestes, natureDuRefusDuSecretDesGestes, motDuRefusDuSecretDesGestes, leRefusEstCeluiDuRole, aveuDUneTraceManquante, noeudDuRefusDUneLecture, confirmWithConsequence } from './core.js';
 import { libelleDeTechnique, nomDeTechnique } from './catalogue_attack.js'; // `P11.6-c` : nom dérivé du catalogue servi, ou motif de son absence
 import { S, lireLeStockageDuSite, ecrireDansLeStockageDuSite, ecrireSansDireLeRefus, RAISONS_DE_SILENCE } from './state.js';
 import { initSigmaImport } from './sigmaimport.js';
@@ -1063,8 +1064,324 @@ let poserLaRechercheDesActions = () => {};
 // `charger`/`dessiner` que les règles et que la file d'alertes).
 let actionsChargees = null;
 
+// Les unités du sélecteur de la durée de ban (playbooks, et ban manuel ci-dessous), de la plus grande à la plus petite :
+// une durée relue s'affiche dans la plus grande unité qui la divise EXACTEMENT ; sinon en secondes — jamais arrondie.
+// Ce sont AUSSI les valeurs des `<option>` de `#pb-ban-unit` (web/index.html) : une option absente d'ici serait refusée
+// à l'envoi, une unité d'ici sans option ne pourrait pas être relue (le témoin 170 confronte les deux ensembles).
+const UNITES_DE_LA_DUREE_DE_BAN = [
+  { s: 86400, un: { fr: 'jour', en: 'day' }, mots: { fr: 'jours', en: 'days' } },
+  { s: 3600, un: { fr: 'heure', en: 'hour' }, mots: { fr: 'heures', en: 'hours' } },
+  { s: 60, un: { fr: 'minute', en: 'minute' }, mots: { fr: 'minutes', en: 'minutes' } },
+  { s: 1, un: { fr: 'seconde', en: 'second' }, mots: { fr: 'secondes', en: 'seconds' } },
+];
+
+// =================================================================================================
+// `P11.25-a` (console) — LE BAN MANUEL, POSÉ PAR UN ADMINISTRATEUR, SOUS LE SECRET DES GESTES.
+//
+// Décision de l'exploitant du 2026-12-04 : un bouton de la console pose un ban manuel. `POST /api/netban` exige le droit
+// d'administrateur ET le secret des gestes (`netban_add`, daemon/src/handlers/actions.rs). Le bloc n'est posé que pour un
+// administrateur (`socIsAdmin`, fail-closed) — le démon refuse de toute façon ; le secret est demandé par l'aide commune
+// (`avecLeSecretDesGestes`, web/core.js), jamais gardé, jamais écrit au document ni dans une adresse.
+// LA CONSOLE DIT CE QUI TIENT, PAS CE QUI A ÉTÉ DEMANDÉ : l'issue servie (`issue_du_ban` : `pose`, `allonge`, `conserve`),
+// l'échéance relue en base par le démon (`expires_ts`, `null` = sans fin), et, pour un ban conservé, l'auteur du ban qui
+// tient — la réponse ne le porte pas : il est lu dans la liste (`GET /api/netban`) relue juste après la pose, sur la ligne
+// de la même adresse et de la même échéance, et dit « non établi » quand la liste ne le désigne pas d'une seule ligne.
+// Chaque refus a sa phrase ; la liste des bans est entière ou avouée (la clé `error` du corps est lue et dite).
+// =================================================================================================
+const MOTS_DU_BAN_MANUEL = {
+  titre: { fr: 'Ban manuel — blocage HTTP natif', en: 'Manual ban — native HTTP block' },
+  ouvrir: { fr: '+ Ban manuel', en: '+ Manual ban' },
+  aide: {
+    fr: "Bloque tout de suite une adresse au niveau HTTP, sans passer par la file d'approbation. Réservé à l'administrateur ; le démon exige en plus le secret des gestes. Un ban ne raccourcit jamais un ban en cours.",
+    en: 'Blocks an address at the HTTP level right away, without going through the approval queue. Administrators only; the daemon also requires the gesture secret. A ban never shortens a ban in force.' },
+  adresse: { fr: 'Adresse IP (IPv4 ou IPv6)', en: 'IP address (IPv4 or IPv6)' },
+  duree: { fr: 'Durée (nombre entier)', en: 'Duration (whole number)' },
+  unite: { fr: 'Unité de la durée, ou sans fin', en: 'Duration unit, or no end' },
+  sans_fin: { fr: "sans fin (jusqu'à sa levée)", en: 'no end (until lifted)' },
+  raison: { fr: 'Raison (optionnelle)', en: 'Reason (optional)' },
+  poser: { fr: 'Poser le ban', en: 'Set the ban' },
+  annuler: { fr: 'Annuler', en: 'Cancel' },
+  adresse_requise: { fr: "BAN NON ENVOYÉ : l'adresse est requise. Rien n'est envoyé.", en: 'BAN NOT SENT: the address is required. Nothing is sent.' },
+  duree_refusee: {
+    fr: "BAN NON ENVOYÉ : « {valeur} » ({unite}) n'est pas une durée d'au moins une seconde en nombre entier ; choisissez « sans fin » pour un ban qui tient jusqu'à sa levée. Rien n'est envoyé.",
+    en: 'BAN NOT SENT: “{valeur}” ({unite}) is not a whole-number duration of at least one second; choose “no end” for a ban that holds until it is lifted. Nothing is sent.' },
+  // La confirmation partagée qui nomme la conséquence (`confirmWithConsequence`), avant la fenêtre du secret.
+  confirmer_titre: { fr: 'Poser un ban manuel sur {ip}', en: 'Set a manual ban on {ip}' },
+  confirmer_consequence: {
+    fr: 'toute requête HTTP de {ip} vers ce démon est refusée pendant {duree} ; un ban plus long déjà en place est conservé.',
+    en: 'every HTTP request from {ip} to this daemon is refused for {duree}; a longer ban already in place is kept.' },
+  confirmer_consequence_sans_fin: {
+    fr: "toute requête HTTP de {ip} vers ce démon est refusée sans fin, jusqu'à la levée du ban.",
+    en: 'every HTTP request from {ip} to this daemon is refused with no end, until the ban is lifted.' },
+  confirmation_annulee: { fr: "BAN NON ENVOYÉ : la confirmation a été annulée. Rien n'est envoyé.", en: 'BAN NOT SENT: the confirmation was cancelled. Nothing is sent.' },
+  // Les trois issues servies, et ce qui n'en est aucune.
+  pose: { fr: 'BAN POSÉ sur {ip} : il tient {echeance}.', en: 'BAN SET on {ip}: it holds {echeance}.' },
+  allonge: { fr: 'BAN ALLONGÉ sur {ip} : un ban plus court tenait ; il tient désormais {echeance}.', en: 'BAN EXTENDED on {ip}: a shorter ban was in force; it now holds {echeance}.' },
+  conserve: {
+    fr: "BAN CONSERVÉ sur {ip}, RIEN N'A CHANGÉ : un ban au moins aussi long tient déjà {echeance}, posé par {auteur}. Un ban ne raccourcit jamais un ban en cours — pour raccourcir : lever puis reposer ; la console n'offre pas la levée, elle se fait par la route d'API DELETE /api/netban/{ip}, réservée à l'administrateur.",
+    en: 'BAN KEPT on {ip}, NOTHING CHANGED: a ban at least as long already holds {echeance}, set by {auteur}. A ban never shortens a ban in force — to shorten: lift, then set again; the console does not offer lifting, it is done through the API route DELETE /api/netban/{ip}, reserved to administrators.' },
+  issue_inconnue: {
+    fr: "Réponse du démon NON RECONNUE pour {ip} (issue servie : {issue}) : rien ici n'établit ce qui tient — relire la liste ci-dessous avant de rejouer le geste.",
+    en: 'Daemon answer NOT RECOGNISED for {ip} (served outcome: {issue}): nothing here establishes what holds — read the list below before replaying the action.' },
+  issue_absente: { fr: 'aucune', en: 'none' },
+  jusqu_au: { fr: "jusqu'au {date}", en: 'until {date}' },
+  echeance_sans_fin: { fr: "sans fin, jusqu'à sa levée", en: 'with no end, until lifted' },
+  echeance_non_servie: { fr: "jusqu'à une échéance que le démon n'a pas servie", en: 'until a deadline the daemon did not serve' },
+  adresse_non_servie: { fr: '(adresse non servie)', en: '(address not served)' },
+  auteur_non_servi: { fr: '(auteur non servi)', en: '(author not served)' },
+  auteur_non_etabli: { fr: "un auteur que la liste relue n'établit pas", en: 'an author the reloaded list does not establish' },
+  trace_manquante: {
+    fr: "Ban EN PLACE, mais SANS TRACE D'AUDIT : le blocage tient, la ligne du registre tamper-evident qui l'atteste manque — ne reposez pas le ban pour l'écrire. Le démon en nomme la cause —",
+    en: 'Ban IN PLACE, but WITHOUT AUDIT TRACE: the block holds, the tamper-evident ledger line attesting it is missing — do not set the ban again to write it. The daemon names the cause —' },
+  // Les refus propres à la pose (les autres causes du secret gardent la face commune, frein et délai compris).
+  refus_adresse: {
+    fr: "BAN REFUSÉ, RIEN N'A CHANGÉ : le démon refuse cette adresse (illisible, protégée, ou sous un engagement autorisé). Le démon en nomme la cause —",
+    en: 'BAN REFUSED, NOTHING CHANGED: the daemon refuses this address (unreadable, protected, or under an authorised engagement). The daemon names the cause —' },
+  refus_plafond: {
+    fr: "BAN REFUSÉ, RIEN N'A CHANGÉ : le store des bans est plein — lever un ban, ou bloquer en amont (pare-feu, CDN). Le démon en nomme la cause —",
+    en: 'BAN REFUSED, NOTHING CHANGED: the ban store is full — lift a ban, or block upstream (firewall, CDN). The daemon names the cause —' },
+  refus_non_arme: {
+    fr: "BAN NON POSÉ : la base n'a pas pris l'écriture, l'adresse N'EST PAS bloquée — réessayer. Le démon en nomme la cause —",
+    en: 'BAN NOT SET: the database did not take the write, the address is NOT blocked — try again. The daemon names the cause —' },
+  refus_droit: {
+    fr: "BAN REFUSÉ, RIEN N'A CHANGÉ : la pose d'un ban est réservée à l'administrateur. Le démon en nomme la cause —",
+    en: 'BAN REFUSED, NOTHING CHANGED: setting a ban is reserved to administrators. The daemon names the cause —' },
+  secret_absent: {
+    fr: "BAN REFUSÉ, RIEN N'A CHANGÉ : le démon exige le secret des gestes pour couper un accès, et il n'est pas arrivé avec la demande. Le démon en nomme la cause —",
+    en: 'BAN REFUSED, NOTHING CHANGED: the daemon requires the gesture secret to cut off access, and it did not arrive with the request. The daemon names the cause —' },
+  // La liste des bans (`GET /api/netban`).
+  liste_titre: { fr: 'Bans enregistrés (blocage HTTP natif)', en: 'Recorded bans (native HTTP block)' },
+  liste_objet: { fr: 'Liste des bans', en: 'Ban list' },
+  liste_vide: { fr: 'aucun ban enregistré', en: 'no ban recorded' },
+  liste_non_lue: { fr: 'Liste des bans NON LUE : le démon en nomme la cause —', en: 'Ban list NOT READ: the daemon names the cause —' },
+  liste_forme: { fr: 'Liste des bans NON LUE : la réponse ne porte pas de liste de bans.', en: 'Ban list NOT READ: the answer carries no list of bans.' },
+  liste_tronquee: {
+    fr: 'La base porte plus de bans que le store live n\'en charge (plafond {cap}) : certains bans listés ne bloquent PAS.',
+    en: 'The database holds more bans than the live store loads (cap {cap}): some listed bans do NOT block.' },
+  ligne: { fr: '{ip} · {echeance} · posé par {auteur} · raison : {raison}', en: '{ip} · {echeance} · set by {auteur} · reason: {raison}' },
+  echu: { fr: 'échu le {date}', en: 'expired on {date}' },
+  sans_raison: { fr: '(sans raison)', en: '(no reason)' },
+};
+const motDuBanManuel = (cle, valeurs) => faceDansLaLangue(MOTS_DU_BAN_MANUEL[cle], valeurs);
+const UNITE_SANS_FIN_DU_BAN_MANUEL = 'sans-fin';
+const ISSUES_DU_BAN_MANUEL = ['pose', 'allonge', 'conserve'];
+
+// La saisie -> `{ corps }` à envoyer, ou `{ refus }` (dit, rien envoyé). « Sans fin » envoie le corps SANS `ttl_s` : c'est le
+// ban permanent du démon, choisi en clair ; une durée vide ou non entière n'est jamais lue comme « sans fin ».
+function lireLeBanManuel(ipSaisie, valeurSaisie, uniteSaisie, raisonSaisie) {
+  const ip = String(ipSaisie ?? '').trim();
+  if (!ip) return { refus: motDuBanManuel('adresse_requise') };
+  const corps = { ip };
+  const raison = String(raisonSaisie ?? '').trim();
+  if (raison) corps.reason = raison;
+  if (uniteSaisie === UNITE_SANS_FIN_DU_BAN_MANUEL) return { corps };
+  const unite = UNITES_DE_LA_DUREE_DE_BAN.find(u => String(u.s) === String(uniteSaisie ?? ''));
+  const brut = String(valeurSaisie ?? '').trim();
+  const total = unite && /^[0-9]+$/.test(brut) ? Number(brut) * unite.s : NaN;
+  if (!Number.isSafeInteger(total) || total < 1) {
+    return { refus: motDuBanManuel('duree_refusee', { valeur: brut, unite: unite ? faceDansLaLangue(unite.mots) : String(uniteSaisie ?? '') }) };
+  }
+  corps.ttl_s = total;
+  return { corps, duree: brut + ' ' + faceDansLaLangue(unite.mots) };
+}
+
+// L'échéance SERVIE, dite : `null` = sans fin ; un entier = la date ; absente ou d'une autre forme = non servie.
+function echeanceDuBanManuel(porteur, maintenant) {
+  if (!porteur || !Object.prototype.hasOwnProperty.call(porteur, 'expires_ts')) return motDuBanManuel('echeance_non_servie');
+  const e = porteur.expires_ts;
+  if (e === null) return motDuBanManuel('echeance_sans_fin');
+  if (!Number.isSafeInteger(e)) return motDuBanManuel('echeance_non_servie');
+  return Number.isSafeInteger(maintenant) && e <= maintenant ? motDuBanManuel('echu', { date: fmtTs(e) }) : motDuBanManuel('jusqu_au', { date: fmtTs(e) });
+}
+
+// L'auteur du ban qui TIENT : la seule ligne de la liste relue qui porte la même adresse et la même échéance.
+function auteurDuBanQuiTient(j, liste) {
+  // Une liste NON LUE (`null` rendu par `chargerLaListeDesBans`, ou un corps qui porte `error`) n'établit pas l'auteur ;
+  // une réponse sans tableau de bans non plus. Deux faits distincts, dits par la même face : « non établi », jamais un vide.
+  if (!liste || liste.error) return motDuBanManuel('auteur_non_etabli');
+  if (!Array.isArray(liste.bans)) return motDuBanManuel('auteur_non_etabli');
+  const memes = liste.bans.filter(b => b && b.ip === j.ip && b.expires_ts === j.expires_ts);
+  if (memes.length !== 1) return motDuBanManuel('auteur_non_etabli');
+  const auteur = typeof memes[0].created_by === 'string' ? memes[0].created_by.trim() : '';
+  return auteur || motDuBanManuel('auteur_non_servi');
+}
+
+// La réponse d'une pose -> `{ issue, phrase }`. Une issue hors des trois, ou un `ok` qui n'est pas `true`, n'est PAS un succès.
+function direLIssueDuBanManuel(j, liste) {
+  const ip = j && typeof j.ip === 'string' && j.ip.trim() ? j.ip.trim() : motDuBanManuel('adresse_non_servie');
+  const issue = j ? j.issue_du_ban : undefined;
+  if (!j || j.ok !== true || !ISSUES_DU_BAN_MANUEL.includes(issue)) {
+    return { issue: 'issue_inconnue', phrase: motDuBanManuel('issue_inconnue', { ip, issue: issue === undefined || issue === null ? motDuBanManuel('issue_absente') : String(issue) }) };
+  }
+  const echeance = echeanceDuBanManuel(j);
+  if (issue === 'conserve') return { issue, phrase: motDuBanManuel('conserve', { ip, echeance, auteur: auteurDuBanQuiTient(j, liste) }) };
+  return { issue, phrase: motDuBanManuel(issue, { ip, echeance }) };
+}
+
+// Peint le refus d'une pose au puits de l'issue : la face, puis la cause servie dans un second nœud (sauf le secret non
+// saisi, qui n'a pas de réponse). `data-refus-du-ban-manuel` porte la nature (marque de pose, aucune règle de style ne la
+// vise). Les causes du secret sont lues d'abord (le secret non saisi n'a pas de réponse, et garde sa face). UNE SEULE garde
+// décide ensuite qu'une réponse ne vient pas du démon (`cadreDUneReponseQuiNeVientPasDuDemon` : passerelle, quel que soit
+// son statut, ou demande qui n'a pas abouti) : elle ne reçoit alors aucune nature propre, donc jamais le cadre « le démon
+// en nomme la cause » ni le corps reçu — la forme partagée du refus d'un geste la dit. Sans cette garde, une page de
+// passerelle en cinq cent trois ou en quatre cents serait lue comme l'écriture non faite ou l'adresse refusée.
+function peindreLeRefusDuBanManuel(puits, e) {
+  const duSecret = natureDuRefusDuSecretDesGestes(e);
+  let nature = duSecret === 'secret_des_gestes_absent' ? 'secret_absent' : duSecret;
+  if (!nature && !cadreDUneReponseQuiNeVientPasDuDemon(e)) {
+    nature = leRefusEstCeluiDuRole(e) ? 'refus_droit'
+      : e.statutDuRefus === 400 ? 'refus_adresse'
+        : e.statutDuRefus === 507 ? 'refus_plafond'
+          : e.statutDuRefus === 503 ? 'refus_non_arme' : '';
+  }
+  if (!nature) {
+    peindreLeRefusDUnGeste(puits, e);
+    puits.className = 'bad'; delete puits.dataset.issueDuBanManuel;
+    puits.dataset.refusDuBanManuel = 'forme_partagee';
+    return 'forme_partagee';
+  }
+  const dit = document.createElement('span');
+  dit.textContent = MOTS_DU_BAN_MANUEL[nature] ? motDuBanManuel(nature) : motDuRefusDuSecretDesGestes(nature, e.delaiDuRefus);
+  if (nature === 'secret_des_gestes_non_saisi') puits.replaceChildren(dit);
+  else puits.replaceChildren(dit, document.createTextNode(' « ' + phraseDuRefusDuDemon(e).trim() + ' »'));
+  puits.className = 'bad';
+  puits.dataset.refusDuBanManuel = nature;
+  delete puits.dataset.issueDuBanManuel;
+  puits.hidden = false;
+  return nature;
+}
+
+// La liste des bans, entière ou avouée, peinte dans `hote`. Rend le corps lu, ou `null` (non lue : dit dans l'hôte).
+async function chargerLaListeDesBans(hote) {
+  if (!hote) return null;
+  let d;
+  try { d = await api('/netban'); }
+  catch (e) {
+    hote.replaceChildren(noeudDuRefusDUneLecture(e, motDuBanManuel('liste_objet'), 'bad'));   // la face partagée d'une lecture refusée
+    hote.dataset.listeDesBans = 'non_lue';
+    return null;
+  }
+  if (d && d.error) {
+    const aveu = document.createElement('div'); aveu.className = 'bad';
+    const dit = document.createElement('span'); dit.textContent = motDuBanManuel('liste_non_lue');
+    aveu.append(dit, ' « ' + String(d.error).trim() + ' »');
+    hote.replaceChildren(aveu);
+    hote.dataset.listeDesBans = 'non_lue';
+    return null;
+  }
+  if (!d || !Array.isArray(d.bans)) {
+    const aveu = document.createElement('div'); aveu.className = 'bad';
+    aveu.textContent = motDuBanManuel('liste_forme');
+    hote.replaceChildren(aveu);
+    hote.dataset.listeDesBans = 'non_lue';
+    return null;
+  }
+  const titre = document.createElement('div'); titre.className = 'subh';
+  titre.textContent = motDuBanManuel('liste_titre');
+  const noeuds = [titre];
+  if (d.tronque === true) {
+    const t = document.createElement('div'); t.className = 'bad';
+    t.textContent = motDuBanManuel('liste_tronquee', { cap: Number.isSafeInteger(d.cap) ? String(d.cap) : '?' });
+    noeuds.push(t);
+  }
+  const maintenant = Math.floor(Date.now() / 1000);
+  if (!d.bans.length) noeuds.push(muted(motDuBanManuel('liste_vide')));
+  for (const b of d.bans) {
+    const ligne = document.createElement('div'); ligne.className = 'muted';
+    const ip = b && typeof b.ip === 'string' && b.ip.trim() ? b.ip.trim() : motDuBanManuel('adresse_non_servie');
+    const auteur = b && typeof b.created_by === 'string' && b.created_by.trim() ? b.created_by.trim() : motDuBanManuel('auteur_non_servi');
+    const raison = b && typeof b.reason === 'string' && b.reason.trim() ? b.reason.trim() : motDuBanManuel('sans_raison');
+    ligne.textContent = motDuBanManuel('ligne', { ip, echeance: echeanceDuBanManuel(b, maintenant), auteur, raison });
+    ligne.dataset.banListe = ip;
+    noeuds.push(ligne);
+  }
+  hote.replaceChildren(...noeuds);
+  hote.dataset.listeDesBans = 'lue';
+  return d;
+}
+
+// Le geste : lire la saisie, demander le secret, poser, relire la liste, dire l'issue (ou le refus). `f` porte les
+// champs, le puits de l'issue et l'hôte de la liste du bloc (`peindreLeBanManuel`).
+async function poserLeBanManuel(f) {
+  const { puits, hoteListe } = f;
+  puits.hidden = true; puits.replaceChildren(); delete puits.dataset.refusDuBanManuel; delete puits.dataset.issueDuBanManuel;
+  const lu = lireLeBanManuel(f.ip.value, f.duree.value, f.unite.value, f.raison.value);
+  if (lu.refus) {
+    puits.className = 'bad'; puits.textContent = lu.refus; puits.dataset.refusDuBanManuel = 'saisie'; puits.hidden = false;
+    return null;
+  }
+  const ip = lu.corps.ip;
+  const consequence = lu.duree ? motDuBanManuel('confirmer_consequence', { ip, duree: lu.duree }) : motDuBanManuel('confirmer_consequence_sans_fin', { ip });
+  if (!await confirmWithConsequence(motDuBanManuel('confirmer_titre', { ip }), consequence, { okText: motDuBanManuel('poser') })) {
+    puits.className = 'bad'; puits.textContent = motDuBanManuel('confirmation_annulee'); puits.dataset.refusDuBanManuel = 'confirmation_annulee'; puits.hidden = false;
+    return null;
+  }
+  let j;
+  try { j = await avecLeSecretDesGestes('poser_un_ban_manuel', (entetes) => apiSend('/netban', 'POST', lu.corps, entetes)); }
+  catch (e) { peindreLeRefusDuBanManuel(puits, e); return null; }
+  const liste = await chargerLaListeDesBans(hoteListe);
+  const dit = direLIssueDuBanManuel(j, liste);
+  const face = document.createElement('span'); face.textContent = dit.phrase;
+  puits.replaceChildren(face);
+  puits.className = dit.issue === 'issue_inconnue' ? 'bad' : 'ok';
+  puits.dataset.issueDuBanManuel = dit.issue;
+  const sansMaillon = causeDeLaTraceManquante(j);
+  if (sansMaillon) puits.append(' ', aveuDUneTraceManquante(motDuBanManuel('trace_manquante'), sansMaillon, 'span'));
+  puits.hidden = false;
+  if (dit.issue !== 'issue_inconnue') { f.ip.value = ''; f.raison.value = ''; }
+  return dit.issue;
+}
+
+// Le bloc, posé dans le panneau des actions pour un ADMINISTRATEUR seul ; retiré pour tout autre rôle. Retrouvé par sa
+// marque au chargement suivant : il n'est construit qu'une fois et garde sa saisie.
+function peindreLeBanManuel(panneau) {
+  if (!panneau) return null;
+  const present = [...(panneau.children || [])].find(n => n.dataset && n.dataset.banManuel === '1') || null;
+  if (!socIsAdmin()) { if (present) present.remove(); return null; }
+  if (present) return present;
+  const bloc = document.createElement('div'); bloc.dataset.banManuel = '1';
+  const tete = document.createElement('div'); tete.className = 'subh';
+  const titre = document.createElement('span'); titre.textContent = motDuBanManuel('titre');
+  const ouvrir = document.createElement('button'); ouvrir.type = 'button';
+  ouvrir.className = 'btn btn-sm'; ouvrir.textContent = motDuBanManuel('ouvrir'); ouvrir.dataset.ouvrirLeBanManuel = '1';
+  tete.append(titre, ouvrir);
+  const aide = muted(motDuBanManuel('aide'));
+  const form = document.createElement('form'); form.className = 'ruleform hidden';
+  const rangee = document.createElement('div'); rangee.className = 'rf-row';
+  const etiquette = (mot, controle) => { const l = document.createElement('label'); const s = document.createElement('span'); s.textContent = mot; l.append(s, ' ', controle); return l; };
+  const ip = document.createElement('input');
+  ip.className = 'field'; ip.type = 'text'; ip.spellcheck = false; ip.dataset.champDuBan = 'ip'; ip.setAttribute('aria-label', motDuBanManuel('adresse'));
+  const duree = document.createElement('input');
+  duree.className = 'field'; duree.type = 'text'; duree.inputMode = 'numeric'; duree.dataset.champDuBan = 'duree'; duree.value = '1'; duree.setAttribute('aria-label', motDuBanManuel('duree'));
+  const unite = document.createElement('select');
+  unite.className = 'field'; unite.dataset.champDuBan = 'unite'; unite.setAttribute('aria-label', motDuBanManuel('unite'));
+  for (const u of UNITES_DE_LA_DUREE_DE_BAN) { const o = document.createElement('option'); o.value = String(u.s); o.textContent = faceDansLaLangue(u.mots); unite.appendChild(o); }
+  const sansFin = document.createElement('option'); sansFin.value = UNITE_SANS_FIN_DU_BAN_MANUEL; sansFin.textContent = motDuBanManuel('sans_fin'); unite.appendChild(sansFin);
+  unite.value = '3600';
+  unite.onchange = () => { duree.disabled = unite.value === UNITE_SANS_FIN_DU_BAN_MANUEL; };
+  rangee.append(etiquette(motDuBanManuel('adresse'), ip), etiquette(motDuBanManuel('duree'), duree), unite);
+  const raison = document.createElement('input');
+  raison.className = 'field'; raison.type = 'text'; raison.dataset.champDuBan = 'raison'; raison.placeholder = motDuBanManuel('raison'); raison.setAttribute('aria-label', motDuBanManuel('raison'));
+  const actions = document.createElement('div'); actions.className = 'rf-actions';
+  const poser = document.createElement('button'); poser.type = 'submit';
+  poser.className = 'btn btn-primary'; poser.textContent = motDuBanManuel('poser');
+  const annuler = document.createElement('button'); annuler.type = 'button';
+  annuler.className = 'btn'; annuler.textContent = motDuBanManuel('annuler');
+  actions.append(poser, annuler);
+  const puits = document.createElement('div'); puits.hidden = true; puits.setAttribute('role', 'status'); puits.dataset.issueDuBanManuelPuits = '1';
+  form.append(rangee, raison, actions, puits);
+  const hoteListe = document.createElement('div'); hoteListe.dataset.listeDesBansHote = '1'; hoteListe.hidden = true;
+  bloc.append(tete, aide, form, hoteListe);
+  ouvrir.onclick = () => { form.classList.remove('hidden'); hoteListe.hidden = false; if (typeof ip.focus === 'function') ip.focus(); return chargerLaListeDesBans(hoteListe); };
+  annuler.onclick = () => { form.classList.add('hidden'); hoteListe.hidden = true; };
+  form.onsubmit = (e) => { e.preventDefault(); return poserLeBanManuel({ ip, duree, unite, raison, puits, hoteListe }); };
+  panneau.appendChild(bloc);
+  return bloc;
+}
+
 async function loadActions() {
   const wrap = $('#act-list'); if (!wrap) return;
+  peindreLeBanManuel($('#actions-panel'));   // `P11.25-a` : le ban manuel, posé pour un administrateur seul
   const d = await fetchInto(wrap, '/actions'); if (!d) return;   // P11.14-a : la cause est écrite dans le panneau
   // `P10.20-a` — UNE FILE D'ACTIONS NON LUE N'EST PAS UNE FILE VIDE. La route passe par le corps de liste
   // bornée partagé (`liste_bornee::corps`, daemon/src/handlers/actions.rs) : sur lecture ratée elle sert,
@@ -1677,16 +1994,8 @@ const PB = { name: '#pb-name', query: '#pb-query', issoql: '#pb-issoql', kind: '
 // quand le champ est vide (jamais un nombre deviné), et refuse avant envoi une valeur non entière ou hors borne. Le
 // refus 400 du serveur reste le sien : `contentSubmit` le peint tel quel, aucune phrase de la console ne le remplace.
 const BAN_TTL_MAX_S = 31536000;
-// Les unités du sélecteur, de la plus grande à la plus petite : une durée relue s'affiche dans la plus grande unité
-// qui la divise EXACTEMENT ; sinon en secondes — jamais arrondie.
-// Ce sont AUSSI les valeurs des `<option>` de `#pb-ban-unit` (web/index.html) : une option absente d'ici serait refusée
-// à l'envoi, une unité d'ici sans option ne pourrait pas être relue (le témoin 170 confronte les deux ensembles).
-const UNITES_DE_LA_DUREE_DE_BAN = [
-  { s: 86400, un: { fr: 'jour', en: 'day' }, mots: { fr: 'jours', en: 'days' } },
-  { s: 3600, un: { fr: 'heure', en: 'hour' }, mots: { fr: 'heures', en: 'hours' } },
-  { s: 60, un: { fr: 'minute', en: 'minute' }, mots: { fr: 'minutes', en: 'minutes' } },
-  { s: 1, un: { fr: 'seconde', en: 'second' }, mots: { fr: 'secondes', en: 'seconds' } },
-];
+// `UNITES_DE_LA_DUREE_DE_BAN` (les unités du sélecteur) est posée plus haut, avant le ban manuel (`P11.25-a`) qui la lit
+// dès le premier `loadActions()` du chargement du module.
 const MOTS_DE_LA_DUREE_DE_BAN = {
   defaut: { fr: 'défaut du serveur', en: 'server default' },
   defaut_servi: { fr: 'défaut du serveur ({duree})', en: 'server default ({duree})' },
@@ -1944,4 +2253,6 @@ export { cleDuRefusDeRiposte, motDuRefusDeRiposte, OUVERTURE_DE_L_APPROBATION_SA
   // `P11.25-a` (console) — la durée du ban d'un playbook, jugée par les témoins 170-172.
   dureeDeBanEnUnite, lireLaDureeDeBan, dureeDeBanLisible, openPbForm, enregistrerLePlaybookDuFormulaire, UNITES_DE_LA_DUREE_DE_BAN,
   // `P11.25-g` (console) — la requête de preuves d'une règle, peinte et gardée à l'enregistrement (témoin 185).
-  openRuleForm, enregistrerLaRegleDuFormulaire };
+  openRuleForm, enregistrerLaRegleDuFormulaire,
+  // `P11.25-a` (console) — le ban manuel sous le secret des gestes, jugé par les témoins 193-194.
+  peindreLeBanManuel, lireLeBanManuel, direLIssueDuBanManuel, chargerLaListeDesBans, MOTS_DU_BAN_MANUEL };

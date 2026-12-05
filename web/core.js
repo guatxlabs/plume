@@ -1037,8 +1037,18 @@ const MOTS_DES_GESTES_A_SECRET = {
   provisionner_un_tenant_et_son_administrateur: { fr: 'Provisionner un tenant et son premier administrateur', en: 'Provision a tenant and its first administrator' },
   poser_un_fournisseur: { fr: "Créer ou reconfigurer un fournisseur d'identité", en: 'Create or reconfigure an identity provider' },
   activer_un_fournisseur: { fr: "Activer un fournisseur d'identité", en: 'Enable an identity provider' },
+  // `P11.25-a` — le ban manuel COUPE un accès au lieu d'en poser un : sa fenêtre dit pourquoi le secret est exigé (`pourquoi`).
+  poser_un_ban_manuel: { fr: 'Poser un ban manuel', en: 'Set a manual ban',
+    pourquoi: {
+      fr: "« {geste} » coupe l'accès d'une adresse : le démon exige le secret des gestes en plus de ton droit. Il n'est ni mémorisé ni réaffiché, et ne part qu'avec cet envoi.",
+      en: '“{geste}” cuts off an address\'s access: the daemon requires the gesture secret on top of your role. It is neither remembered nor shown again, and leaves only with this request.' } },
 };
 const nomDuGesteASecret = (geste) => (MOTS_DES_GESTES_A_SECRET[geste] ? faceDansLaLangue(MOTS_DES_GESTES_A_SECRET[geste]) : String(geste || ''));
+// Pourquoi la fenêtre demande le secret : la phrase propre du geste quand il en porte une, sinon celle des gestes qui posent un accès.
+const pourquoiDuSecretDesGestes = (geste) => {
+  const propre = MOTS_DES_GESTES_A_SECRET[geste] && MOTS_DES_GESTES_A_SECRET[geste].pourquoi;
+  return propre ? faceDansLaLangue(propre, { geste: nomDuGesteASecret(geste) }) : faceDansLaLangue(MOTS_DE_LA_DEMANDE_DU_SECRET_DES_GESTES.message, { geste: nomDuGesteASecret(geste) });
+};
 // La nature d'un refus du secret, ou '' : lue sur le CHAMP `cause` servi (jamais sur la phrase), sous le seul quatre cent trois ;
 // le quatre cent vingt-neuf n'est le frein du secret que si le secret est parti avec la demande.
 function natureDuRefusDuSecretDesGestes(e) {
@@ -1081,7 +1091,7 @@ async function demanderLeSecretDesGestes(geste, ressaisie) {
   champ.type = 'password'; champ.autocomplete = 'off'; champ.setAttribute('autocomplete', 'off'); champ.spellcheck = false;
   champ.setAttribute('aria-label', f('champ')); champ.dataset.secretDesGestes = '1';
   etiquette.append(nom, champ);
-  const r = await modal({ title: f('titre'), message: (ressaisie ? f('ressaisir') + ' ' : '') + f('message', { geste: nomDuGesteASecret(geste) }), body: etiquette,
+  const r = await modal({ title: f('titre'), message: (ressaisie ? f('ressaisir') + ' ' : '') + pourquoiDuSecretDesGestes(geste), body: etiquette,
     okText: f('envoyer'), cancelText: f('annuler'), danger: true, validate: () => (champ.value ? null : f('requis')) });
   const secret = champ.value;
   champ.value = '';

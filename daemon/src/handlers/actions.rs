@@ -1439,7 +1439,8 @@ pub(crate) async fn netban_list(State(st): State<AppState>, Extension(au): Exten
     }))
 }
 
-/// POST /api/netban `{ip, ttl_s?, reason?}` — pose/rafraîchit un ban HTTP. `ttl_s` absent/≤0 = PERMANENT.
+/// POST /api/netban `{ip, ttl_s?, reason?}` + en-tête `x-plume-secret-des-gestes` — pose/rafraîchit un ban HTTP.
+/// `ttl_s` absent/≤0 = PERMANENT.
 ///
 /// `P11.25-a` — UN BAN NE RACCOURCIT JAMAIS UN BAN EN COURS, POSE D'UN ADMINISTRATEUR COMPRISE (décision de
 /// l'exploitant du 2026-11-10). Sur une ligne en cours du même `env_id`, l'échéance demandée n'est prise que si elle
@@ -1448,7 +1449,19 @@ pub(crate) async fn netban_list(State(st): State<AppState>, Extension(au): Exten
 /// l'échéance relue en base par l'écriture, et `issue_du_ban` vaut `pose`, `allonge` ou `conserve`
 /// (`auth::IssueDuBanManuel`). La ligne `netban.add` porte la durée demandée et l'issue ; un ban conservé y ajoute
 /// l'échéance et l'auteur du ban qui tient.
-pub(crate) async fn netban_add(State(st): State<AppState>, Extension(au): Extension<AuthUser>, Json(b): Json<Value>) -> Response {
+///
+/// `P11.25-a` — LA POSE MANUELLE EXIGE LE DROIT D'ADMINISTRATEUR ET LE SECRET DES GESTES (`P10.24-m`, décision de
+/// l'exploitant du 2026-12-04) : un ban coupe l'accès d'une adresse, et une session seule ne prouve pas qu'elle est
+/// tenue par qui a le droit de le couper. Même ordre que les autres gestes gardés : le droit, puis la validation du
+/// corps (un corps irrecevable n'engage aucun essai du secret), puis le secret, et seulement ensuite la connexion et
+/// l'écriture — sans le secret, ni ligne `net_ban`, ni entrée du cache, ni ligne `netban.*` au registre. Un secret
+/// faux est compté par le frein de la connexion ; sans fichier du secret, le refus est nommé.
+pub(crate) async fn netban_add(
+    State(st): State<AppState>,
+    secret_des_gestes: crate::secret_des_gestes::SecretDesGestesPresente,
+    Extension(au): Extension<AuthUser>,
+    Json(b): Json<Value>,
+) -> Response {
     if let Err(r) = require_admin(&au) { return r; } // défense en profondeur (route déjà admin-only)
     // Valide + CANONICALISE (IPv4/IPv6) : format + IP protégée refusée + engagement -> 400 explicite (anti
     // self-lockout). `ip` DEVIENT la forme canonique stockée (matche `real_client_ip` au gate).
@@ -1457,6 +1470,10 @@ pub(crate) async fn netban_add(State(st): State<AppState>, Extension(au): Extens
         Err(e) => return err_json(StatusCode::BAD_REQUEST, e),
     };
     let ttl = b.get("ttl_s").and_then(|v| v.as_i64()).filter(|t| *t > 0);
+    // Le libellé du geste (registre et journal du refus) ne porte ni l'adresse ni la raison, texte libre.
+    if let Err(refus) = crate::secret_des_gestes::exiger_le_secret_des_gestes(&st, &secret_des_gestes, &au.name, "pose manuelle d'un ban HTTP") {
+        return refus;
+    }
     let expires = ttl.map(|t| now() + t);
     let reason = b.str_field("reason");
     crate::req_conn!(st, au, conn);

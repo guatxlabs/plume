@@ -346,7 +346,7 @@ Creating an account, promoting an administrator, resetting the password of **ano
 minting a token (agent, HEC, data source, client) or a delivery key (push source), setting
 or reconfiguring an identity provider, opening an engagement (Engagement mode, all boxes: greybox
 and whitebox mint an account, blackbox suspends auto-ban on its scope), and — in multi-tenant mode — setting a tenant permission or the
-first administrator of a tenant require, **on top of the permission**, the gesture secret in the
+first administrator of a tenant, and setting a manual ban (`POST /api/netban`, which cuts off an address's access; listing and lifting a ban do not need it) require, **on top of the permission**, the gesture secret in the
 `x-plume-secret-des-gestes` header. This holds for every administrator, whatever their
 authentication mode (local session, header SSO, federation, Basic). **Without a secret set, these
 operations are refused** (403, `cause: secret_des_gestes_non_configure`), and the refusal says how to set it.

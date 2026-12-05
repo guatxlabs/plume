@@ -212,7 +212,7 @@
         netban_cache().write().clear();
         let st = sso_test_state("plume-admin", "plume-editor", "admins");
         for prot in ["127.0.0.1", "10.0.0.1", "192.168.1.1"] {
-            let resp = netban_add(State(st.clone()), Extension(mk_admin()), Json(json!({ "ip": prot }))).await;
+            let resp = netban_add(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(mk_admin()), Json(json!({ "ip": prot }))).await;
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{prot} (protégée) -> POST refusé (anti self-lockout)");
         }
         let n: i64 = st.db.lock().query_row("SELECT COUNT(*) FROM net_ban", [], |r| r.get(0)).unwrap();
@@ -227,7 +227,7 @@
         let st = sso_test_state("plume-admin", "plume-editor", "admins");
         let ip = "203.0.113.123";
         // POST avec TTL.
-        let resp = netban_add(State(st.clone()), Extension(mk_admin()), Json(json!({ "ip": ip, "ttl_s": 3600, "reason": "scan" }))).await;
+        let resp = netban_add(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(mk_admin()), Json(json!({ "ip": ip, "ttl_s": 3600, "reason": "scan" }))).await;
         assert_eq!(resp.status(), StatusCode::OK, "POST IP publique valide -> 200");
         {
             let c = st.db.lock();
@@ -255,7 +255,7 @@
         netban_cache().write().clear();
         let st = sso_test_state("plume-admin", "plume-editor", "admins");
         let ip = "203.0.113.124";
-        let resp = netban_add(State(st.clone()), Extension(mk_admin()), Json(json!({ "ip": ip }))).await;
+        let resp = netban_add(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(mk_admin()), Json(json!({ "ip": ip }))).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let exp: Option<i64> = st.db.lock().query_row("SELECT expires_ts FROM net_ban WHERE ip=?1", params![ip], |r| r.get(0)).unwrap();
         assert_eq!(exp, None, "sans ttl_s -> ban PERMANENT (expires_ts NULL)");
@@ -567,7 +567,7 @@
         let _g = NETBAN_TEST_LOCK.lock();
         let st = sso_test_state("plume-admin", "plume-editor", "admins");
         netban_remplir_le_cache(NETBAN_CACHE_CAP);
-        let resp = netban_add(State(st.clone()), Extension(mk_admin()), Json(json!({ "ip": "203.0.113.211" }))).await;
+        let resp = netban_add(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(mk_admin()), Json(json!({ "ip": "203.0.113.211" }))).await;
         assert_eq!(resp.status(), StatusCode::INSUFFICIENT_STORAGE, "store plein -> 507, jamais un 200 mensonger");
         let n: i64 = st.db.lock().query_row("SELECT COUNT(*) FROM net_ban", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0, "aucune ligne écrite par un POST refusé");

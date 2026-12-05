@@ -99,7 +99,7 @@ mod primitives_avouent_leur_ecriture {
 
     async fn pae_poser_un_ban(st: &AppState, ip: &str) -> (u16, Value) {
         let corps = json!({ "ip": ip, "ttl_s": 600, "reason": "temoin P10.20-v" });
-        pb_json(netban_add(State(st.clone()), Extension(pae_au()), Json(corps)).await).await
+        pb_json(netban_add(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(pae_au()), Json(corps)).await).await
     }
 
     // -------------------------------------------------------------------------------------

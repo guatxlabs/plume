@@ -108,7 +108,7 @@ mod ban_manuel_ne_raccourcit_pas_un_ban_en_cours {
         if let Some(t) = ttl {
             corps["ttl_s"] = json!(t);
         }
-        pb_json(netban_add(State(st.clone()), Extension(bmr_alice()), Json(corps)).await).await
+        pb_json(netban_add(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(bmr_alice()), Json(corps)).await).await
     }
 
     fn bmr_preparer() {

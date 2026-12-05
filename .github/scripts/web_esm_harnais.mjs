@@ -15710,11 +15710,15 @@ function ecrituresDuGesteHorsPreferences(journal, depuis) {
     exiger(passentParLaFabrique102.join(",") === lecteursDuRegistre102.join(","),
       `(102c) une vue qui lit le registre rend le genre SANS passer par la fabrique partagée — elle écrirait sa propre traduction, et c'est celle-là qui vieillirait : ${JSON.stringify(lecteursDuRegistre102.filter((f) => !passentParLaFabrique102.includes(f)))}`);
     // L'AVEU D'UNE TRACE MANQUANTE : QUI PEUT LE RECEVOIR, ET QUI LE LIT. La clé est servie par le
-    // succès de DEUX routes. Aucun module de `web/` n'appelle la seconde — MESURÉ ici, pas supposé :
-    // le jour où l'un le fera, il recevra la même clé et devra la lire.
-    const appelantsDuBanDirect102 = CORPUS_WEB.filter(([f, src]) => f.endsWith(".js") && /apiSend\('\/netban'/.test(src)).map(([f]) => f);
-    exiger(appelantsDuBanDirect102.length === 0,
-      `(102c) un module de web/ met désormais un ban en place PAR LA ROUTE DIRECTE : il reçoit « ${CLE_SANS_MAILLON102} » dans son succès et doit le lire comme l'étape de runbook le lit — ${JSON.stringify(appelantsDuBanDirect102)}`);
+    // succès de DEUX routes. `P11.25-a` (vague CW) : le ban manuel de `detection_admin.js` appelle la seconde, et
+    // lit la clé par le lecteur commun (jugé ici, et rendu par le témoin 193) ; tout AUTRE appelant rougit, nommé.
+    const litLaTraceManquanteDuBan102 = (f) => {
+      const src = (CORPUS_WEB.find(([g]) => g === f) || [])[1] || "";
+      return /import \{[^}]*\bcauseDeLaTraceManquante\b[^}]*\} from '\.\/core\.js';/.test(src) && /=\s*causeDeLaTraceManquante\(\w+\);\s*\n\s*if \(\w+\) \w+\.append\(' ', aveuDUneTraceManquante\(motDuBanManuel\('trace_manquante'\)/.test(src);
+    };
+    const appelantsDuBanDirect102 = CORPUS_WEB.filter(([f, src]) => f.endsWith(".js") && /apiSend\('\/netban'/.test(src)).map(([f]) => f).sort();
+    exiger(appelantsDuBanDirect102.join(",") === "detection_admin.js" && appelantsDuBanDirect102.every((f) => litLaTraceManquanteDuBan102(f)),
+      `(102c) l'ensemble des modules de web/ qui mettent un ban en place PAR LA ROUTE DIRECTE n'est plus « detection_admin.js », ou l'un d'eux ne lit pas « ${CLE_SANS_MAILLON102} » de son succès par le lecteur commun — ${JSON.stringify(appelantsDuBanDirect102)}`);
     // LE RESTE EST NOMMÉ, ET IL EST DATÉ. Les trois surfaces qui mettent une riposte en file reçoivent
     // toutes la clé. L'INCLUSION est le « au plus » des ensembles : une surface qui se met à la lire est
     // un reste FERMÉ et laisse ce verdict vert, une surface NEUVE qui l'ignore le fait rougir en la
@@ -23823,7 +23827,9 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
       "sources.js › MOTS_DE_LA_CADENCE_DECLAREE",
       // `P10.32-s` (console) — les tables que les témoins 191 et 192 posent : le libellé long d'un état (en-tête de groupe et
       // infobulle de vignette de la fraîcheur), l'infobulle du bouton d'un groupe, l'infobulle de la colonne Cadence.
-      "freshness.js › MOTS_DU_LIBELLE_LONG_D_ETAT", "freshness.js › MOTS_DE_L_EN_TETE_DE_GROUPE", "sources.js › MOTS_DE_L_INFOBULLE_DE_CADENCE"];
+      "freshness.js › MOTS_DU_LIBELLE_LONG_D_ETAT", "freshness.js › MOTS_DE_L_EN_TETE_DE_GROUPE", "sources.js › MOTS_DE_L_INFOBULLE_DE_CADENCE",
+      // `P11.25-a` (console) — la table que les témoins 193 et 194 posent : le ban manuel (issues, refus, liste des bans).
+      "detection_admin.js › MOTS_DU_BAN_MANUEL"];
     const tablesLues119 = [], pairesFautives119 = [];
     const placeholders119 = (t) => [...String(t).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
     const jugerLesPaires119 = (ou, texte) => {
@@ -26257,7 +26263,7 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
     // (10) LE RECENSEMENT : chaque appel d'une route gardée, sous web/, passe par `avecLeSecretDesGestes` (même ligne),
     //      jugé dans les deux sens (une ligne fabriquée sans l'enveloppe est accusée).
     const ROUTES_GARDEES123 = [/apiSend\('\/tokens', 'POST'/, /apiSend\('\/users', 'POST'/, /apiSend\('\/users\/' \+ [\w.]+, 'POST'/, /\/grants', 'POST'/, /apiSend\('\/connectors\/push-source', 'POST'/,
-      /apiSend\('\/tenants', 'POST'/, /apiSend\('\/idp\/providers\/?'(?: \+ [\w.]+)?, 'POST'/];
+      /apiSend\('\/tenants', 'POST'/, /apiSend\('\/idp\/providers\/?'(?: \+ [\w.]+)?, 'POST'/, /apiSend\('\/netban', 'POST'/];   // `P11.25-a` : le ban manuel
     const recenser123 = (corpus) => corpus.flatMap(([f, src]) => src.split("\n").map((ligne, i) => [f, i + 1, ligne]))
       .filter(([, , ligne]) => ROUTES_GARDEES123.some((r) => r.test(ligne)));
     const sites123 = recenser123(CORPUS_WEB);
@@ -34901,6 +34907,412 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   if (echecs.length !== echecsAvant192) console.log(`(192) EN ÉCHEC — ${echecs.length - echecsAvant192} écart(s), dits ci-dessus`);
   else console.log("(192) OK — `P10.32-s` (console) : l'infobulle de la colonne Cadence de l'inventaire (événementielle, continue, sans cadence ; déclarant humain daté ou non, déclarant servi par le démon, rythme observé) est en anglais sous LANG='en' et celle d'avant, à l'octet, sous le français ; la cellule du statut et la légende de l'inventaire disent « pending » sous l'anglais. Ce qu'il NE tient PAS : la mise en page, un navigateur réel ; `cadence_declarant` est une valeur servie, collée telle quelle.");
 }
+// ---------------------------------------------------------------------------------------------
+// (193) (194) `P11.25-a` (console, vague CW) — LE BAN MANUEL, POSÉ PAR UN ADMINISTRATEUR SOUS LE SECRET DES GESTES.
+//
+// CE QUE LE DÉMON SERT (RELU dans daemon/src/handlers/actions.rs, `netban_add`) : `POST /api/netban` `{ip, ttl_s?, reason?}`
+// exige le droit d'administrateur PUIS le secret des gestes (`exiger_le_secret_des_gestes`) ; le succès porte `ok`, `ip`,
+// `expires_ts` (relue en base, `null` = sans fin) et `issue_du_ban` (`pose` / `allonge` / `conserve`), plus
+// `registre_sans_maillon` quand le registre n'a pas pris la ligne ; refus 400 (adresse), 507 (plafond), 503 (non armé),
+// 403 `{error, cause}` du secret, 429 du frein. `GET /api/netban` sert `bans` (ip, reason, expires_ts, created_by…), ou
+// `error` dans le corps quand la liste n'a pas été lue.
+// (193) LE RENDU RÉEL DU MODULE (`web/detection_admin.js`), dans les deux langues, chaque face À L'OCTET (littéraux écrits
+//       ici) : les trois issues — `conserve` avec l'échéance et l'auteur du ban qui tient, lus dans la liste relue, et
+//       « pour raccourcir : lever puis reposer », avec la route d'API où la levée se fait (la console ne l'offre pas) —, l'échéance sans fin et l'échéance non servie, une issue hors des trois
+//       qui n'est pas un succès, l'aveu `registre_sans_maillon` ; la confirmation partagée (`confirmWithConsequence`) qui
+//       nomme la conséquence avant le secret, et son annulation sans envoi ; chaque refus avec sa phrase (adresse, plafond, non
+//       armé, rôle, secret absent, non configuré, faux puis annulé, frein avec son délai, non saisi sans envoi) ; le
+//       secret part dans l'en-tête et nulle part ailleurs ; le bouton n'existe pas pour un non-administrateur ; une réponse
+//       qui ne vient pas du démon (passerelle en cinq cent deux, cinq cent trois à corps vide ou HTML, quatre cents HTML ;
+//       demande qui n'a pas abouti) rend la forme partagée, mot à mot, sans le cadre « le démon en nomme la cause » ni le
+//       corps reçu — les cinq cent trois et quatre cents sont les statuts que le ban associe à un refus propre — ; un refus
+//       du démon d'une autre sorte (cinq cents JSON) rend la forme partagée avec la cause servie.
+// (194) LA LISTE (entière, échue, sans raison ni auteur, balise restée texte, store tronqué, vide, `error` avouée, refus
+//       avoué, forme sans liste), LA SAISIE refusée avant envoi et le CORPS envoyé (durée en secondes exactes, « sans
+//       fin » sans `ttl_s`), et LE SITE : `loadActions` pose le bloc pour un administrateur et le retire pour un lecteur.
+// MUTANTS (posés dans web/, vus rouges, remis) : voir le rapport du lot ; un par site modifié.
+// CE QU'ILS NE TIENNENT PAS : la mise en page peinte, un navigateur réel ; que le démon tienne ce qu'il sert (témoins
+// Rust `cw2_*`).
+// ---------------------------------------------------------------------------------------------
+{
+  const echecsAvant193 = echecs.length;
+  const instrument193 = (vrai, quoi) => exiger(vrai, `(193-instrument) ${quoi} : ce témoin REFUSE DE CONCLURE`);
+  const importer193 = async (adresse) => ({ noyau: await import(adresse("core.js")), det: await import(adresse("detection_admin.js")), etat: await import(adresse("state.js")) });
+  const FR193 = { nom: "fr", ...(await importer193((f) => pathToFileURL(path.join(WEB, f)).href)) };
+  const langueOrigine193 = localStorage.getItem("soc_lang");
+  localStorage.setItem("soc_lang", "en");
+  const EN193 = { nom: "en", ...(await importer193((f) => adresseSousLaLangue(f))) };
+  if (langueOrigine193 === null) localStorage.removeItem("soc_lang"); else localStorage.setItem("soc_lang", langueOrigine193);
+  instrument193(FR193.noyau.LANG !== "en" && EN193.noyau.LANG === "en", "les deux instances de core.js ne portent pas deux langues");
+  for (const L of [FR193, EN193]) instrument193(["peindreLeBanManuel", "lireLeBanManuel", "direLIssueDuBanManuel", "chargerLaListeDesBans", "loadActions"].every((n) => typeof L.det[n] === "function"),
+    `${L.nom} : detection_admin.js n'exporte plus les fonctions jugées`);
+  // Le démon relu : la route, l'extracteur du secret et les trois issues, sinon ce témoin juge un contrat disparu.
+  let ACTIONS193 = "", AUTH193 = "";
+  try { ACTIONS193 = readFileSync(path.join(RACINE, "daemon", "src", "handlers", "actions.rs"), "utf8"); AUTH193 = readFileSync(path.join(RACINE, "daemon", "src", "auth.rs"), "utf8"); } catch (e) { ACTIONS193 = ""; }
+  const corpsDuPoseur193 = (ACTIONS193.split("pub(crate) async fn netban_add(")[1] || "").split("\npub(crate) async fn netban_delete(")[0];
+  instrument193(/SecretDesGestesPresente/.test(corpsDuPoseur193) && /exiger_le_secret_des_gestes\(/.test(corpsDuPoseur193) && /"issue_du_ban": tient\.issue\.mot\(\)/.test(corpsDuPoseur193),
+    "netban_add n'exige plus le secret des gestes ou ne sert plus `issue_du_ban` : le contrat jugé ici a disparu");
+  const motsServis193 = [...AUTH193.matchAll(/IssueDuBanManuel::\w+ => "([a-z]+)"/g)].map((m) => m[1]).sort();
+  instrument193(JSON.stringify(motsServis193) === JSON.stringify(["allonge", "conserve", "pose"]), `les mots d'issue servis par auth.rs ne sont plus les trois jugés : ${JSON.stringify(motsServis193)}`);
+
+  const tic193 = () => new Promise((r) => setTimeout(r, 0));
+  const laisser193 = async (n = 30) => { for (let i = 0; i < n; i++) await tic193(); };
+  const nu193 = (el) => String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  const cueillir193 = (el, pred, acc = []) => { if (el && pred(el)) acc.push(el); ((el && el.childNodes) || []).forEach((c) => { if (c && c.tagName) cueillir193(c, pred, acc); }); return acc; };
+  const attr193 = (e, a) => (e && typeof e.getAttribute === "function" ? e.getAttribute(a) : null);
+  const premier193 = (el, a, v) => cueillir193(el, (e) => attr193(e, a) === v)[0] || null;
+  const fermer193 = () => document.body.children.filter((c) => c.classList && c.classList.contains("modal-ov")).forEach((c) => c.remove());
+  const SECRET193 = "secret-193-" + "z".repeat(18);
+  const T193 = 1_900_000_000, T193b = 1_900_086_400, PASSE193 = 1_000_000;
+  const IP193 = "203.0.113.93";
+
+  const fetchOrigine193 = globalThis.fetch, minuterieOrigine193 = globalThis.setTimeout, roleOrigine193 = document.body.className, qsOrigine193 = document.querySelector;
+  // Le rôle courant : `S.AUTH.role` fait foi (`socRole`, web/core.js), sinon la classe `role-*` du corps. Un témoin amont a
+  // pu poser `S.AUTH` : il est retiré le temps de ces témoins (et remis), le rôle est joué par la classe du corps.
+  const authOrigine193 = [FR193, EN193].map((L) => L.etat.S.AUTH);
+  for (const L of [FR193, EN193]) L.etat.S.AUTH = null;
+  let servis193 = [];
+  const envois193 = [];
+  const surRejet193 = (e) => { exiger(false, `(193) une promesse rejetée n'est pas traitée : ${e && e.message}`); };
+  process.on("unhandledRejection", surRejet193);
+  const ecarts193 = [], ecarts194 = [];
+  try {
+    globalThis.setTimeout = (fn, ms) => (ms >= 1000 ? 0 : minuterieOrigine193(fn, ms >= 100 ? 0 : ms));
+    globalThis.fetch = async (u, init) => {
+      const chemin = String(u).split("?")[0], methode = ((init && init.method) || "GET").toUpperCase();
+      const entetes = (init && init.headers) || null;
+      envois193.push({ route: methode + " " + chemin, url: String(u), secret: entetes ? entetes["x-plume-secret-des-gestes"] : undefined, entetes, corps: init && init.body });
+      const r = servis193.length ? servis193.shift() : { statut: 200, corps: {} };
+      if (r.rejet) throw new TypeError(r.rejet);   // une demande qui n'a pas abouti : `fetch` rejeté, aucune réponse lue
+      const texte = typeof r.corps === "string" ? r.corps : JSON.stringify(r.corps === undefined ? {} : r.corps);
+      return { ok: r.statut >= 200 && r.statut < 300, status: r.statut, headers: { get: (h) => (/retry-after/i.test(h) ? (r.reessai || null) : (/content-type/i.test(h) ? (typeof r.corps === "string" ? "text/plain" : "application/json") : null)) }, text: async () => texte, json: async () => JSON.parse(texte) };
+    };
+    // Une pose jouée de bout en bout par le formulaire du bloc, en répondant aux fenêtres du secret par `saisies`.
+    // `confirmer` répond à la confirmation partagée (`confirmWithConsequence`) : vrai = la valider, faux = l'annuler.
+    const poser193 = async (L, saisie, reponses, saisies = [SECRET193], confirmer = true) => {
+      servis193 = [...reponses]; envois193.length = 0; fermer193();
+      document.body.className = "role-admin";
+      const panneau = new Element("section");
+      const bloc = L.det.peindreLeBanManuel(panneau);
+      if (!bloc) return { absent: true, texte: "", envois: [], fenetres: [], confirmations: [], ordre: [] };
+      const champ = (n) => premier193(bloc, "data-champ-du-ban", n);
+      champ("ip").value = saisie.ip; champ("duree").value = saisie.duree; champ("unite").value = saisie.unite; champ("raison").value = saisie.raison || "";
+      const form = cueillir193(bloc, (e) => e.tagName === "FORM")[0];
+      const puits = premier193(bloc, "data-issue-du-ban-manuel-puits", "1");
+      const fenetres = [], confirmations = [], ordre = [];
+      let fini = false;
+      const p = Promise.resolve(form.onsubmit({ preventDefault() {} })).finally(() => { fini = true; });
+      for (let i = 0; i < 12 && !fini; i++) {
+        await laisser193(8);
+        const f = fenetreDuSecretDesGestes();
+        if (f && !fini) { fenetres.push(nu193(f.ov)); ordre.push("secret:" + envois193.length); await repondreAuSecretDesGestes(saisies.length ? saisies.shift() : null, () => laisser193(4)); continue; }
+        const ov = document.body.children.filter((c) => c.classList && c.classList.contains("modal-ov") && !c.classList.contains("out")).pop() || null;
+        const formDeLaModale = ov && ov.children[0] ? ov.children[0].children[0] || null : null;
+        if (ov && formDeLaModale && !fini) {
+          confirmations.push({ texte: nu193(ov), consequence: nu193(cueillir193(ov, (e) => e.classList && e.classList.contains("modal-consequence"))[0]) });
+          ordre.push("confirmation:" + envois193.length);
+          if (confirmer) await Promise.resolve(formDeLaModale.onsubmit({ preventDefault() {} }));
+          else { const b = formDeLaModale.querySelector(".m-cancel"); if (b && typeof b.onclick === "function") b.onclick(); }
+          await laisser193(4);
+        }
+      }
+      await p; await laisser193(10);
+      const trace = cueillir193(puits, (e) => attr193(e, "data-trace-manquante") === "1")[0] || null;
+      return { bloc, puits, texte: nu193(puits), classe: puits.className, cache: puits.hidden, issue: attr193(puits, "data-issue-du-ban-manuel"), refus: attr193(puits, "data-refus-du-ban-manuel"),
+        trace: trace ? nu193(trace) : null, envois: envois193.slice(), fenetres, confirmations, ordre, champIp: champ("ip").value };
+    };
+    const liste193 = (bans, o) => ({ statut: 200, corps: Object.assign({ bans, active: bans.length, charges: bans.length, cap: 10000, tronque: false }, o) });
+    const ban193 = (o) => Object.assign({ ip: IP193, reason: "scan", created_ts: 1, expires_ts: T193, created_by: "bob", env_id: "prod", active: true }, o);
+    const ok193 = (o) => ({ statut: 200, corps: Object.assign({ ok: true, ip: IP193, expires_ts: T193, issue_du_ban: "pose" }, o) });
+    const SAISIE193 = { ip: " " + IP193 + " ", duree: "2", unite: "3600", raison: " essai 193 " };
+
+    // ══ (193) LES ISSUES, LES REFUS, LE SECRET, LE BOUTON ══════════════════════════════════════════════════════════
+    const ATTENDU193 = {
+      fr: (d) => ({
+        pose: `BAN POSÉ sur ${IP193} : il tient jusqu'au ${d(T193)}.`,
+        allonge_sans_fin: `BAN ALLONGÉ sur ${IP193} : un ban plus court tenait ; il tient désormais sans fin, jusqu'à sa levée.`,
+        conserve: `BAN CONSERVÉ sur ${IP193}, RIEN N'A CHANGÉ : un ban au moins aussi long tient déjà jusqu'au ${d(T193b)}, posé par bob. Un ban ne raccourcit jamais un ban en cours — pour raccourcir : lever puis reposer ; la console n'offre pas la levée, elle se fait par la route d'API DELETE /api/netban/${IP193}, réservée à l'administrateur.`,
+        conserve_non_etabli: `BAN CONSERVÉ sur ${IP193}, RIEN N'A CHANGÉ : un ban au moins aussi long tient déjà jusqu'au ${d(T193b)}, posé par un auteur que la liste relue n'établit pas. Un ban ne raccourcit jamais un ban en cours — pour raccourcir : lever puis reposer ; la console n'offre pas la levée, elle se fait par la route d'API DELETE /api/netban/${IP193}, réservée à l'administrateur.`,
+        conserve_sans_auteur: `BAN CONSERVÉ sur ${IP193}, RIEN N'A CHANGÉ : un ban au moins aussi long tient déjà sans fin, jusqu'à sa levée, posé par (auteur non servi). Un ban ne raccourcit jamais un ban en cours — pour raccourcir : lever puis reposer ; la console n'offre pas la levée, elle se fait par la route d'API DELETE /api/netban/${IP193}, réservée à l'administrateur.`,
+        non_servie: `BAN POSÉ sur ${IP193} : il tient jusqu'à une échéance que le démon n'a pas servie.`,
+        inconnue: `Réponse du démon NON RECONNUE pour ${IP193} (issue servie : remplace) : rien ici n'établit ce qui tient — relire la liste ci-dessous avant de rejouer le geste.`,
+        pas_ok: `Réponse du démon NON RECONNUE pour ${IP193} (issue servie : pose) : rien ici n'établit ce qui tient — relire la liste ci-dessous avant de rejouer le geste.`,
+        trace: "Ban EN PLACE, mais SANS TRACE D'AUDIT : le blocage tient, la ligne du registre tamper-evident qui l'atteste manque — ne reposez pas le ban pour l'écrire. Le démon en nomme la cause — « registre hors d'atteinte (fabriqué) »",
+        refus_adresse: "BAN REFUSÉ, RIEN N'A CHANGÉ : le démon refuse cette adresse (illisible, protégée, ou sous un engagement autorisé). Le démon en nomme la cause — « IP protégée (fabriquée) »",
+        refus_plafond: "BAN REFUSÉ, RIEN N'A CHANGÉ : le store des bans est plein — lever un ban, ou bloquer en amont (pare-feu, CDN). Le démon en nomme la cause — « store de bans plein (fabriqué) »",
+        refus_non_arme: "BAN NON POSÉ : la base n'a pas pris l'écriture, l'adresse N'EST PAS bloquée — réessayer. Le démon en nomme la cause — « BAN NON ARMÉ (fabriqué) »",
+        refus_droit: "BAN REFUSÉ, RIEN N'A CHANGÉ : la pose d'un ban est réservée à l'administrateur. Le démon en nomme la cause — « réservé à l'administrateur »",
+        secret_absent: "BAN REFUSÉ, RIEN N'A CHANGÉ : le démon exige le secret des gestes pour couper un accès, et il n'est pas arrivé avec la demande. Le démon en nomme la cause — « secret absent (fabriqué) »",
+        non_configure: "GESTE REFUSÉ, RIEN N'A CHANGÉ — ce n'est PAS une erreur de saisie : aucun secret des gestes n'est posé sur ce démon. L'exploitant doit le poser (fichier désigné par PLUME_GESTURE_SECRET_FILE) ; d'ici là, ce geste est refusé à tous. Le démon en nomme la cause — « non configuré (fabriqué) »",
+        faux: "GESTE REFUSÉ, RIEN N'A CHANGÉ : le secret des gestes présenté est FAUX. Rejouer le geste pour le ressaisir. Le démon en nomme la cause — « secret faux (fabriqué) »",
+        freine: "Secret des gestes FREINÉ : trop d'essais refusés, le démon refuse sans examiner — réessayer dans 42 s. Rien n'a changé. Le démon en nomme la cause — « trop d'essais (fabriqué) »",
+        non_saisi: "GESTE NON FAIT : le secret des gestes n'a pas été saisi — rien n'a changé.",
+        fenetre: "coupe l'accès d'une adresse",
+        // La phrase ENTIÈRE de la fenêtre du secret : celle du ban, et celle d'un AUTRE geste (la phrase commune des gestes
+        // qui posent un accès, que la phrase propre du ban ne doit pas remplacer), en première saisie et en ressaisie.
+        fenetres_entieres: [
+          ["poser_un_ban_manuel", false, "« Poser un ban manuel » coupe l'accès d'une adresse : le démon exige le secret des gestes en plus de ton droit. Il n'est ni mémorisé ni réaffiché, et ne part qu'avec cet envoi."],
+          ["creer_un_compte", false, "« Créer un compte » pose un accès persistant : le démon exige le secret des gestes en plus de ton droit. Il n'est ni mémorisé ni réaffiché, et ne part qu'avec cet envoi."],
+          ["creer_un_compte", true, "Le secret présenté était FAUX — ressaisis-le. « Créer un compte » pose un accès persistant : le démon exige le secret des gestes en plus de ton droit. Il n'est ni mémorisé ni réaffiché, et ne part qu'avec cet envoi."],
+        ],
+        bouton: "+ Ban manuel",
+        confirmer_titre: `Poser un ban manuel sur ${IP193}`,
+        consequence: `toute requête HTTP de ${IP193} vers ce démon est refusée pendant 2 heures ; un ban plus long déjà en place est conservé.`,
+        annulee: "BAN NON ENVOYÉ : la confirmation a été annulée. Rien n'est envoyé.",
+        passerelle: "Réponse d'une PASSERELLE, pas du démon : le service est peut-être momentanément injoignable, ou un intermédiaire a répondu à sa place. Rien ici n'établit ce que le démon a fait de cette demande — vérifie son effet avant de la rejouer.",
+        non_aboutie: "Geste NON confirmé : la demande n'a pas abouti, et rien ici n'établit s'il a été pris — vérifier son effet avant de le rejouer. Cause — « Failed to fetch »",
+        autre_refus: "Le démon a refusé ce geste et en nomme la cause — « panne interne (fabriquée) »",
+      }),
+      en: (d) => ({
+        pose: `BAN SET on ${IP193}: it holds until ${d(T193)}.`,
+        allonge_sans_fin: `BAN EXTENDED on ${IP193}: a shorter ban was in force; it now holds with no end, until lifted.`,
+        conserve: `BAN KEPT on ${IP193}, NOTHING CHANGED: a ban at least as long already holds until ${d(T193b)}, set by bob. A ban never shortens a ban in force — to shorten: lift, then set again; the console does not offer lifting, it is done through the API route DELETE /api/netban/${IP193}, reserved to administrators.`,
+        conserve_non_etabli: `BAN KEPT on ${IP193}, NOTHING CHANGED: a ban at least as long already holds until ${d(T193b)}, set by an author the reloaded list does not establish. A ban never shortens a ban in force — to shorten: lift, then set again; the console does not offer lifting, it is done through the API route DELETE /api/netban/${IP193}, reserved to administrators.`,
+        conserve_sans_auteur: `BAN KEPT on ${IP193}, NOTHING CHANGED: a ban at least as long already holds with no end, until lifted, set by (author not served). A ban never shortens a ban in force — to shorten: lift, then set again; the console does not offer lifting, it is done through the API route DELETE /api/netban/${IP193}, reserved to administrators.`,
+        non_servie: `BAN SET on ${IP193}: it holds until a deadline the daemon did not serve.`,
+        inconnue: `Daemon answer NOT RECOGNISED for ${IP193} (served outcome: remplace): nothing here establishes what holds — read the list below before replaying the action.`,
+        pas_ok: `Daemon answer NOT RECOGNISED for ${IP193} (served outcome: pose): nothing here establishes what holds — read the list below before replaying the action.`,
+        trace: "Ban IN PLACE, but WITHOUT AUDIT TRACE: the block holds, the tamper-evident ledger line attesting it is missing — do not set the ban again to write it. The daemon names the cause — « registre hors d'atteinte (fabriqué) »",
+        refus_adresse: "BAN REFUSED, NOTHING CHANGED: the daemon refuses this address (unreadable, protected, or under an authorised engagement). The daemon names the cause — « IP protégée (fabriquée) »",
+        refus_plafond: "BAN REFUSED, NOTHING CHANGED: the ban store is full — lift a ban, or block upstream (firewall, CDN). The daemon names the cause — « store de bans plein (fabriqué) »",
+        refus_non_arme: "BAN NOT SET: the database did not take the write, the address is NOT blocked — try again. The daemon names the cause — « BAN NON ARMÉ (fabriqué) »",
+        refus_droit: "BAN REFUSED, NOTHING CHANGED: setting a ban is reserved to administrators. The daemon names the cause — « réservé à l'administrateur »",
+        secret_absent: "BAN REFUSED, NOTHING CHANGED: the daemon requires the gesture secret to cut off access, and it did not arrive with the request. The daemon names the cause — « secret absent (fabriqué) »",
+        non_configure: "ACTION REFUSED, NOTHING CHANGED — this is NOT a typing error: no gesture secret is set on this daemon. The operator must set it (file named by PLUME_GESTURE_SECRET_FILE); until then, this action is refused to everyone. The daemon names the cause — « non configuré (fabriqué) »",
+        faux: "ACTION REFUSED, NOTHING CHANGED: the gesture secret presented is WRONG. Replay the action to enter it again. The daemon names the cause — « secret faux (fabriqué) »",
+        freine: "Gesture secret THROTTLED: too many refused attempts, the daemon refuses without examining — try again in 42 s. Nothing changed. The daemon names the cause — « trop d'essais (fabriqué) »",
+        non_saisi: "ACTION NOT DONE: the gesture secret was not entered — nothing changed.",
+        fenetre: "cuts off an address's access",
+        fenetres_entieres: [
+          ["poser_un_ban_manuel", false, "“Set a manual ban” cuts off an address's access: the daemon requires the gesture secret on top of your role. It is neither remembered nor shown again, and leaves only with this request."],
+          ["creer_un_compte", false, "“Create an account” grants lasting access: the daemon requires the gesture secret on top of your role. It is neither remembered nor shown again, and leaves only with this request."],
+          ["creer_un_compte", true, "The secret presented was WRONG — enter it again. “Create an account” grants lasting access: the daemon requires the gesture secret on top of your role. It is neither remembered nor shown again, and leaves only with this request."],
+        ],
+        bouton: "+ Manual ban",
+        confirmer_titre: `Set a manual ban on ${IP193}`,
+        consequence: `every HTTP request from ${IP193} to this daemon is refused for 2 hours; a longer ban already in place is kept.`,
+        annulee: "BAN NOT SENT: the confirmation was cancelled. Nothing is sent.",
+        passerelle: "Answer from a GATEWAY, not from the daemon: the service may be momentarily unreachable, or an intermediary answered in its place. Nothing here establishes what the daemon did with this request — check its effect before replaying it.",
+        non_aboutie: "Action NOT confirmed: the request did not complete, and nothing here establishes whether it was taken — check its effect before replaying it. Cause — « Failed to fetch »",
+        autre_refus: "The daemon refused this action and names the cause — « panne interne (fabriquée) »",
+      }),
+    };
+    const refus403 = (cause, phrase) => ({ statut: 403, corps: { error: phrase, cause } });
+    for (const L of [FR193, EN193]) {
+      const A = ATTENDU193[L.nom](L.noyau.fmtTs);
+      const voir = (quoi, r, attendu, issue, refus) => {
+        if (r.absent) { ecarts193.push(`${L.nom}/${quoi} : le bloc n'est pas posé pour un administrateur`); return; }
+        if (r.texte !== attendu) ecarts193.push(`${L.nom}/${quoi} : « ${r.texte} » au lieu de « ${attendu} »`);
+        if (issue !== undefined && r.issue !== issue) ecarts193.push(`${L.nom}/${quoi} : issue marquée « ${r.issue} » au lieu de « ${issue} »`);
+        if (refus !== undefined && r.refus !== refus) ecarts193.push(`${L.nom}/${quoi} : refus marqué « ${r.refus} » au lieu de « ${refus} »`);
+        if (r.cache) ecarts193.push(`${L.nom}/${quoi} : le puits de l'issue reste caché`);
+      };
+      // Les trois issues ; la liste relue après chaque pose.
+      let r = await poser193(L, SAISIE193, [ok193({}), liste193([ban193({})])]);
+      voir("pose", r, A.pose, "pose", null);
+      if (r.classe !== "ok") ecarts193.push(`${L.nom}/pose : classe « ${r.classe} »`);
+      const pose = r.envois.find((x) => x.route === "POST /api/netban");
+      if (r.fenetres.length !== 1 || !pose || pose.secret !== SECRET193) ecarts193.push(`${L.nom}/pose : ${r.fenetres.length} fenêtre(s), secret porté « ${pose && pose.secret} »`);
+      if (!(r.fenetres[0] || "").includes(A.fenetre)) ecarts193.push(`${L.nom}/la fenêtre du secret ne dit pas que le ban coupe un accès : « ${r.fenetres[0]} »`);
+      for (const [geste, ressaisie, attendu] of A.fenetres_entieres) {
+        fermer193();
+        const demande = L.noyau.demanderLeSecretDesGestes(geste, ressaisie);
+        await laisser193(4);
+        const f = fenetreDuSecretDesGestes();
+        const message = f ? nu193(cueillir193(f.ov, (e) => !!(e.classList && e.classList.contains("modal-msg")))[0]) : "(aucune fenêtre)";
+        if (message !== attendu) ecarts193.push(`${L.nom}/fenêtre du secret de « ${geste} »${ressaisie ? " (ressaisie)" : ""} : « ${message} » au lieu de « ${attendu} »`);
+        if (f) await repondreAuSecretDesGestes(null, () => laisser193(4));
+        const rendu = await demande;
+        if (rendu !== "") ecarts193.push(`${L.nom}/fenêtre du secret de « ${geste} » annulée : rend « ${rendu} » au lieu d'un secret vide`);
+        fermer193();
+      }
+      if (pose && (String(pose.corps).includes(SECRET193) || pose.url.includes(SECRET193) || (pose.entetes && "x-plume-secret-des-gestes" in pose.entetes))) ecarts193.push(`${L.nom}/le secret part ailleurs que dans l'en-tête, ou y reste après l'envoi`);
+      if (nu193(document.body).includes(SECRET193) || nu193(r.bloc).includes(SECRET193)) ecarts193.push(`${L.nom}/le secret est écrit au document`);
+      if (JSON.stringify(r.envois.map((x) => x.route)) !== JSON.stringify(["POST /api/netban", "GET /api/netban"])) ecarts193.push(`${L.nom}/pose : envois ${JSON.stringify(r.envois.map((x) => x.route))} — la liste n'est pas relue après la pose`);
+      if (r.champIp !== "") ecarts193.push(`${L.nom}/pose : l'adresse reste saisie après le succès`);
+      // La confirmation partagée nomme la conséquence, AVANT la fenêtre du secret et avant tout envoi ; l'annuler n'envoie rien.
+      if (r.confirmations.length !== 1 || !r.confirmations[0].texte.startsWith(A.confirmer_titre) || r.confirmations[0].consequence !== A.consequence || JSON.stringify(r.ordre) !== JSON.stringify(["confirmation:0", "secret:0"]))
+        ecarts193.push(`${L.nom}/pose : confirmations ${JSON.stringify(r.confirmations)}, ordre ${JSON.stringify(r.ordre)}`);
+      const sansConfirmation = await poser193(L, SAISIE193, [ok193({})], [SECRET193], false);
+      if (sansConfirmation.envois.length || sansConfirmation.fenetres.length || sansConfirmation.texte !== A.annulee || sansConfirmation.refus !== "confirmation_annulee" || sansConfirmation.classe !== "bad" || sansConfirmation.champIp === "")
+        ecarts193.push(`${L.nom}/confirmation annulée : ${sansConfirmation.envois.length} envoi(s), ${sansConfirmation.fenetres.length} fenêtre(s), « ${sansConfirmation.texte} »`);
+      r = await poser193(L, SAISIE193, [ok193({ expires_ts: null, issue_du_ban: "allonge" }), liste193([])]);
+      voir("allonge sans fin", r, A.allonge_sans_fin, "allonge", null);
+      r = await poser193(L, SAISIE193, [ok193({ expires_ts: T193b, issue_du_ban: "conserve" }), liste193([ban193({ expires_ts: T193, created_by: "eve", env_id: "autre" }), ban193({ expires_ts: T193b, created_by: "bob" })])]);
+      voir("conserve", r, A.conserve, "conserve", null);
+      r = await poser193(L, SAISIE193, [ok193({ expires_ts: T193b, issue_du_ban: "conserve" }), liste193([], { error: "liste illisible (fabriquée)" })]);
+      voir("conserve, liste non lue", r, A.conserve_non_etabli, "conserve", null);
+      r = await poser193(L, SAISIE193, [ok193({ expires_ts: T193b, issue_du_ban: "conserve" }), liste193([ban193({ expires_ts: T193b, created_by: "bob" }), ban193({ expires_ts: T193b, created_by: "eve", env_id: "autre" })])]);
+      voir("conserve, deux lignes candidates", r, A.conserve_non_etabli, "conserve", null);
+      r = await poser193(L, SAISIE193, [ok193({ expires_ts: null, issue_du_ban: "conserve" }), liste193([ban193({ expires_ts: null, created_by: null })])]);
+      voir("conserve, auteur non servi", r, A.conserve_sans_auteur, "conserve", null);
+      const sansEcheance = { ok: true, ip: IP193, issue_du_ban: "pose" };
+      r = await poser193(L, SAISIE193, [{ statut: 200, corps: sansEcheance }, liste193([])]);
+      voir("échéance non servie", r, A.non_servie, "pose", null);
+      r = await poser193(L, SAISIE193, [ok193({ issue_du_ban: "remplace" }), liste193([])]);
+      voir("issue hors des trois", r, A.inconnue, "issue_inconnue", null);
+      if (r.classe !== "bad" || r.champIp === "") ecarts193.push(`${L.nom}/issue hors des trois : classe « ${r.classe} », saisie vidée — rendue comme un succès`);
+      r = await poser193(L, SAISIE193, [ok193({ ok: false }), liste193([])]);
+      voir("ok faux", r, A.pas_ok, "issue_inconnue", null);
+      r = await poser193(L, SAISIE193, [ok193({ registre_sans_maillon: "registre hors d'atteinte (fabriqué)" }), liste193([])]);
+      if (r.issue !== "pose" || r.trace !== A.trace || !r.texte.startsWith(A.pose)) ecarts193.push(`${L.nom}/registre sans maillon : issue « ${r.issue} », aveu « ${r.trace} »`);
+      // Les refus : chacun sa phrase, aucune issue, la saisie gardée.
+      const refuser = async (quoi, reponses, attendu, refus, saisies) => {
+        const x = await poser193(L, SAISIE193, reponses, saisies);
+        voir(quoi, x, attendu, null, refus);
+        if (x.classe !== "bad") ecarts193.push(`${L.nom}/${quoi} : classe « ${x.classe} » — un refus rendu comme un succès`);
+        if (x.champIp === "") ecarts193.push(`${L.nom}/${quoi} : la saisie est vidée comme après un succès`);
+        if (x.envois.some((e) => e.route === "GET /api/netban")) ecarts193.push(`${L.nom}/${quoi} : la liste est relue comme après une pose`);
+        return x;
+      };
+      await refuser("adresse refusée", [{ statut: 400, corps: { error: "IP protégée (fabriquée)" } }], A.refus_adresse, "refus_adresse");
+      await refuser("plafond", [{ statut: 507, corps: { error: "store de bans plein (fabriqué)" } }], A.refus_plafond, "refus_plafond");
+      await refuser("non armé", [{ statut: 503, corps: { error: "BAN NON ARMÉ (fabriqué)", id: "plume-193" } }], A.refus_non_arme, "refus_non_arme");
+      await refuser("rôle", [{ statut: 403, corps: "réservé à l'administrateur" }], A.refus_droit, "refus_droit");
+      await refuser("secret absent", [refus403("secret_des_gestes_absent", "secret absent (fabriqué)")], A.secret_absent, "secret_absent");
+      await refuser("non configuré", [refus403("secret_des_gestes_non_configure", "non configuré (fabriqué)")], A.non_configure, "secret_des_gestes_non_configure");
+      const faux = await refuser("faux puis annulé", [refus403("secret_des_gestes_faux", "secret faux (fabriqué)")], A.faux, "secret_des_gestes_faux", [SECRET193, null]);
+      if (faux.fenetres.length !== 2) ecarts193.push(`${L.nom}/faux : ${faux.fenetres.length} fenêtre(s) — le faux ne rouvre pas la saisie`);
+      await refuser("frein", [{ statut: 429, corps: { error: "trop d'essais (fabriqué)" }, reessai: "42" }], A.freine, "secret_des_gestes_freine");
+      // Les réponses qui ne viennent pas du démon : la forme partagée, mot à mot, jamais le cadre du démon ni le corps reçu.
+      // Les cinq cent trois, le quatre cents et le cinq cent sept sont des statuts que le ban associe à un refus propre
+      // (écriture non faite, adresse refusée, plafond atteint) : c'est là que la garde de `peindreLeRefusDuBanManuel` décide.
+      for (const [quoi, reponse, attendu, natureDuGeste] of [
+        ["passerelle 502 HTML", { statut: 502, corps: "<html><body>corps-193 Bad Gateway</body></html>" }, A.passerelle, "reponse_hors_demon"],
+        ["passerelle 503 vide", { statut: 503, corps: "" }, A.passerelle, "reponse_hors_demon"],
+        ["passerelle 503 HTML", { statut: 503, corps: "<!DOCTYPE html><html><body>corps-193 Service Unavailable</body></html>" }, A.passerelle, "reponse_hors_demon"],
+        ["passerelle 400 HTML", { statut: 400, corps: "<html><body>corps-193 400 Bad Request</body></html>" }, A.passerelle, "reponse_hors_demon"],
+        ["passerelle 507 HTML", { statut: 507, corps: "<html><body>corps-193 507 Insufficient Storage</body></html>" }, A.passerelle, "reponse_hors_demon"],
+        ["demande non aboutie", { rejet: "Failed to fetch" }, A.non_aboutie, "demande_non_aboutie"],
+      ]) {
+        const x = await refuser(quoi, [reponse], attendu, "forme_partagee");
+        if (x.issue !== null) ecarts193.push(`${L.nom}/${quoi} : issue marquée « ${x.issue} »`);
+        if (/Le démon en nomme|The daemon names|corps-193|<html|<!DOCTYPE/i.test(x.texte)) ecarts193.push(`${L.nom}/${quoi} : le cadre du démon ou le corps reçu est rendu — « ${x.texte} »`);
+        if (attr193(x.puits, "data-refus-d-un-geste") !== natureDuGeste) ecarts193.push(`${L.nom}/${quoi} : forme partagée de nature « ${attr193(x.puits, "data-refus-d-un-geste")} » au lieu de « ${natureDuGeste} »`);
+        if (JSON.stringify(x.envois.map((e) => e.route)) !== JSON.stringify(["POST /api/netban"])) ecarts193.push(`${L.nom}/${quoi} : envois ${JSON.stringify(x.envois.map((e) => e.route))}`);
+      }
+      // Un refus du DÉMON d'une sorte que le ban n'associe à aucune phrase propre (cinq cents JSON) : la forme partagée, avec
+      // la cause servie — « le démon a refusé ce geste », ce qui est vrai —, jamais une phrase du ban.
+      const autre = await refuser("refus du démon en 500", [{ statut: 500, corps: { error: "panne interne (fabriquée)" } }], A.autre_refus, "forme_partagee");
+      if (attr193(autre.puits, "data-refus-d-un-geste") !== "refus_nomme") ecarts193.push(`${L.nom}/refus du démon en 500 : forme partagée de nature « ${attr193(autre.puits, "data-refus-d-un-geste")} »`);
+      const annule = await refuser("non saisi", [], A.non_saisi, "secret_des_gestes_non_saisi", [null]);
+      if (annule.envois.length !== 0) ecarts193.push(`${L.nom}/non saisi : ${annule.envois.length} envoi(s) sans secret`);
+      // Le bouton : présent pour l'administrateur, absent pour tout autre rôle, et retiré quand le rôle tombe.
+      document.body.className = "role-admin";
+      const panneau = new Element("section");
+      const bloc = L.det.peindreLeBanManuel(panneau);
+      const bouton = bloc ? premier193(bloc, "data-ouvrir-le-ban-manuel", "1") : null;
+      if (!bouton || nu193(bouton) !== A.bouton || bouton.tagName !== "BUTTON") ecarts193.push(`${L.nom}/administrateur : bouton « ${nu193(bouton)} »`);
+      if (L.det.peindreLeBanManuel(panneau) !== bloc || panneau.children.filter((c) => attr193(c, "data-ban-manuel") === "1").length !== 1) ecarts193.push(`${L.nom}/le bloc est reconstruit au chargement suivant`);
+      for (const role of ["role-viewer", "role-editor", ""]) {
+        document.body.className = role;
+        const autre = new Element("section");
+        const rendu = L.det.peindreLeBanManuel(autre);
+        if (rendu !== null || cueillir193(autre, (e) => attr193(e, "data-ban-manuel") === "1" || attr193(e, "data-ouvrir-le-ban-manuel") === "1").length) ecarts193.push(`${L.nom}/rôle « ${role || "(aucun)"} » : le bouton du ban manuel est posé`);
+      }
+      document.body.className = "role-admin"; L.etat.S.AUTH = { role: "viewer" };
+      const sousAuth = new Element("section");
+      if (L.det.peindreLeBanManuel(sousAuth) !== null || sousAuth.children.length) ecarts193.push(`${L.nom}/S.AUTH dit lecteur sous une classe d'administrateur : le bouton du ban manuel est posé`);
+      L.etat.S.AUTH = null;
+      document.body.className = "role-viewer";
+      L.det.peindreLeBanManuel(panneau);
+      if (panneau.children.some((c) => attr193(c, "data-ban-manuel") === "1")) ecarts193.push(`${L.nom}/le rôle tombé à lecteur : le bloc d'administrateur reste posé`);
+    }
+    exiger(ecarts193.length === 0, `(193) \`P11.25-a\` (console) — LE BAN MANUEL NE DIT PAS CE QUI TIENT, REND UN REFUS COMME UN SUCCÈS, LAISSE PARTIR LE SECRET AILLEURS QUE DANS L'EN-TÊTE, OU MONTRE SON BOUTON À UN NON-ADMINISTRATEUR : ${JSON.stringify(ecarts193)}`);
+
+    // ══ (194) LA LISTE, LA SAISIE ET LE CORPS, LE SITE ════════════════════════════════════════════════════════════
+    const XSS194 = "<img src=x onerror=alert(194)>";
+    const LIGNES194 = {
+      fr: (d) => [`${IP193} · jusqu'au ${d(T193)} · posé par alice · raison : scan`, "2001:db8::5 · sans fin, jusqu'à sa levée · posé par (auteur non servi) · raison : (sans raison)",
+        `203.0.113.94 · échu le ${d(PASSE193)} · posé par bob · raison : ${XSS194}`, "(adresse non servie) · jusqu'à une échéance que le démon n'a pas servie · posé par (auteur non servi) · raison : (sans raison)"],
+      en: (d) => [`${IP193} · until ${d(T193)} · set by alice · reason: scan`, "2001:db8::5 · with no end, until lifted · set by (author not served) · reason: (no reason)",
+        `203.0.113.94 · expired on ${d(PASSE193)} · set by bob · reason: ${XSS194}`, "(address not served) · until a deadline the daemon did not serve · set by (author not served) · reason: (no reason)"],
+    };
+    const FACES194 = {
+      fr: { titre: "Bans enregistrés (blocage HTTP natif)", vide: "aucun ban enregistré", non_lue: "Liste des bans NON LUE : le démon en nomme la cause — « liste illisible (fabriquée) »",
+        refusee: "Liste des bans — LECTURE NON SERVIE : le démon a refusé cette lecture — rien n'est établi sur ce qu'elle porte. Le démon en nomme la cause — « lecture refusée (fabriquée) »", forme: "Liste des bans NON LUE : la réponse ne porte pas de liste de bans.",
+        tronquee: "La base porte plus de bans que le store live n'en charge (plafond 10000) : certains bans listés ne bloquent PAS.",
+        adresse: "BAN NON ENVOYÉ : l'adresse est requise. Rien n'est envoyé.", sans_fin: `toute requête HTTP de ${IP193} vers ce démon est refusée sans fin, jusqu'à la levée du ban.`, duree: (v, u) => `BAN NON ENVOYÉ : « ${v} » (${u}) n'est pas une durée d'au moins une seconde en nombre entier ; choisissez « sans fin » pour un ban qui tient jusqu'à sa levée. Rien n'est envoyé.`, heures: "heures" },
+      en: { titre: "Recorded bans (native HTTP block)", vide: "no ban recorded", non_lue: "Ban list NOT READ: the daemon names the cause — « liste illisible (fabriquée) »",
+        refusee: "Ban list — READ NOT SERVED: the daemon refused this read — nothing is established about what it holds. The daemon names the cause — « lecture refusée (fabriquée) »", forme: "Ban list NOT READ: the answer carries no list of bans.",
+        tronquee: "The database holds more bans than the live store loads (cap 10000): some listed bans do NOT block.",
+        adresse: "BAN NOT SENT: the address is required. Nothing is sent.", sans_fin: `every HTTP request from ${IP193} to this daemon is refused with no end, until the ban is lifted.`, duree: (v, u) => `BAN NOT SENT: “${v}” (${u}) is not a whole-number duration of at least one second; choose “no end” for a ban that holds until it is lifted. Nothing is sent.`, heures: "hours" },
+    };
+    for (const L of [FR193, EN193]) {
+      const F = FACES194[L.nom];
+      document.body.className = "role-admin";
+      const ouvrirLaListe = async (reponse) => {
+        servis193 = [reponse]; envois193.length = 0;
+        const panneau = new Element("section");
+        const bloc = L.det.peindreLeBanManuel(panneau);
+        const hote = premier193(bloc, "data-liste-des-bans-hote", "1");
+        const bouton = premier193(bloc, "data-ouvrir-le-ban-manuel", "1");
+        await bouton.onclick(); await laisser193(10);
+        const lignes = cueillir193(hote, (e) => attr193(e, "data-ban-liste") !== null).map(nu193);
+        return { hote, texte: nu193(hote), lignes, etat: attr193(hote, "data-liste-des-bans"), cache: hote.hidden, envois: envois193.map((x) => x.route) };
+      };
+      let r = await ouvrirLaListe(liste193([ban193({ created_by: "alice" }), ban193({ ip: "2001:db8::5", reason: null, expires_ts: null, created_by: null }),
+        ban193({ ip: "203.0.113.94", reason: XSS194, expires_ts: PASSE193, created_by: "bob", active: false }), { reason: "   ", created_by: "  ", expires_ts: "demain" }]));
+      const attendues = LIGNES194[L.nom](L.noyau.fmtTs);
+      if (JSON.stringify(r.lignes) !== JSON.stringify(attendues)) ecarts194.push(`${L.nom}/liste entière : ${JSON.stringify(r.lignes)} au lieu de ${JSON.stringify(attendues)}`);
+      if (!r.texte.startsWith(F.titre) || r.etat !== "lue" || r.cache || JSON.stringify(r.envois) !== JSON.stringify(["GET /api/netban"])) ecarts194.push(`${L.nom}/liste entière : titre, état « ${r.etat} », cachée ${r.cache}, envois ${JSON.stringify(r.envois)}`);
+      if (cueillir193(r.hote, (e) => e.tagName === "IMG").length) ecarts194.push(`${L.nom}/une raison balisée devient un élément`);
+      r = await ouvrirLaListe(liste193([ban193({})], { tronque: true }));
+      if (!r.texte.includes(F.tronquee) || r.lignes.length !== 1) ecarts194.push(`${L.nom}/store tronqué non dit : « ${r.texte} »`);
+      r = await ouvrirLaListe(liste193([]));
+      if (r.texte !== F.titre + F.vide || r.hote.children.length !== 2 || r.etat !== "lue") ecarts194.push(`${L.nom}/liste vide : « ${r.texte} »`);
+      r = await ouvrirLaListe(liste193([], { active: null, error: "liste illisible (fabriquée)" }));
+      if (r.texte !== F.non_lue || r.etat !== "non_lue" || r.texte.includes(F.vide)) ecarts194.push(`${L.nom}/liste avec \`error\` : « ${r.texte} » (état « ${r.etat} ») — rendue comme une absence`);
+      r = await ouvrirLaListe({ statut: 403, corps: { error: "lecture refusée (fabriquée)" } });
+      if (r.texte !== F.refusee || r.etat !== "non_lue") ecarts194.push(`${L.nom}/liste refusée : « ${r.texte} »`);
+      r = await ouvrirLaListe({ statut: 200, corps: { active: 0 } });
+      if (r.texte !== F.forme || r.etat !== "non_lue") ecarts194.push(`${L.nom}/réponse sans liste : « ${r.texte} »`);
+      // La saisie refusée avant envoi, et le corps envoyé.
+      for (const [quoi, saisie, attendu] of [["adresse vide", { ip: "  ", duree: "2", unite: "3600" }, F.adresse], ["durée décimale", { ip: IP193, duree: "1.5", unite: "3600" }, F.duree("1.5", F.heures)],
+        ["durée nulle", { ip: IP193, duree: "0", unite: "3600" }, F.duree("0", F.heures)], ["durée vide", { ip: IP193, duree: "", unite: "3600" }, F.duree("", F.heures)]]) {
+        const x = await poser193(L, saisie, [ok193({})]);
+        if (x.envois.length || x.fenetres.length || x.confirmations.length || x.texte !== attendu.replace(/\s+/g, " ").trim() || x.refus !== "saisie" || x.classe !== "bad") ecarts194.push(`${L.nom}/${quoi} : ${x.envois.length} envoi(s), ${x.fenetres.length} fenêtre(s), « ${x.texte} »`);
+      }
+      // Une unité hors de la liste (le sélecteur ne la propose pas) est refusée et nommée telle quelle, jamais lue comme des secondes.
+      const inconnue = L.det.lireLeBanManuel(IP193, "2", "quinzaine", "");
+      if (JSON.stringify(inconnue) !== JSON.stringify({ refus: F.duree("2", "quinzaine") })) ecarts194.push(`${L.nom}/unité inconnue : ${JSON.stringify(inconnue)}`);
+      let consequenceDuDernier = null;
+      const corps = async (saisie) => { const x = await poser193(L, saisie, [ok193({}), liste193([])]); consequenceDuDernier = x.confirmations.length === 1 ? x.confirmations[0].consequence : null; const p = x.envois.find((e) => e.route === "POST /api/netban"); try { return p ? JSON.parse(p.corps) : null; } catch (e) { return null; } };
+      let c = await corps(SAISIE193);
+      if (JSON.stringify(c) !== JSON.stringify({ ip: IP193, reason: "essai 193", ttl_s: 7200 })) ecarts194.push(`${L.nom}/corps de 2 heures : ${JSON.stringify(c)}`);
+      c = await corps({ ip: IP193, duree: "90", unite: "60", raison: "  " });
+      if (JSON.stringify(c) !== JSON.stringify({ ip: IP193, ttl_s: 5400 })) ecarts194.push(`${L.nom}/corps de 90 minutes sans raison : ${JSON.stringify(c)}`);
+      c = await corps({ ip: IP193, duree: "abc", unite: "sans-fin", raison: "" });
+      if (JSON.stringify(c) !== JSON.stringify({ ip: IP193 }) || Object.prototype.hasOwnProperty.call(c || {}, "ttl_s")) ecarts194.push(`${L.nom}/corps sans fin : ${JSON.stringify(c)}`);
+      if (consequenceDuDernier !== F.sans_fin) ecarts194.push(`${L.nom}/sans fin : la confirmation dit « ${consequenceDuDernier} »`);
+    }
+    // LE SITE : `loadActions` (le vrai chargement du panneau, sur le document de la page) pose le bloc pour un administrateur
+    // et le retire pour un lecteur.
+    {
+      const panneauReel = document.querySelector("#actions-panel");
+      instrument193(!!panneauReel && !!document.querySelector("#act-list"), "le document de la page ne porte plus le panneau des actions");
+      const blocsDuPanneau = () => (panneauReel ? panneauReel.children.filter((c) => attr193(c, "data-ban-manuel") === "1") : []);
+      servis193 = [{ statut: 200, corps: { actions: [], served: 0, window: 200, total: 0 } }];
+      document.body.className = "role-admin";
+      await FR193.det.loadActions(); await laisser193();
+      if (blocsDuPanneau().length !== 1) ecarts194.push(`site : loadActions sous un administrateur pose ${blocsDuPanneau().length} bloc(s) de ban manuel dans #actions-panel`);
+      servis193 = [{ statut: 200, corps: { actions: [], served: 0, window: 200, total: 0 } }];
+      document.body.className = "role-viewer";
+      await FR193.det.loadActions(); await laisser193();
+      if (blocsDuPanneau().length !== 0) ecarts194.push("site : loadActions sous un lecteur laisse le bloc de ban manuel dans #actions-panel");
+      blocsDuPanneau().forEach((b) => b.remove());
+    }
+    exiger(ecarts194.length === 0, `(194) \`P11.25-a\` (console) — LA LISTE DES BANS N'EST PAS ENTIÈRE OU AVOUÉE, LA SAISIE PART SANS ÊTRE JUGÉE, LE CORPS N'EST PAS CELUI QUE LE DÉMON ATTEND, OU LE PANNEAU NE POSE PAS LE BLOC SELON LE RÔLE : ${JSON.stringify(ecarts194)}`);
+  } finally {
+    globalThis.fetch = fetchOrigine193; globalThis.setTimeout = minuterieOrigine193; document.body.className = roleOrigine193; document.querySelector = qsOrigine193;
+    [FR193, EN193].forEach((L, i) => { L.etat.S.AUTH = authOrigine193[i]; });
+    process.off("unhandledRejection", surRejet193);
+    fermer193();
+  }
+  if (echecs.length !== echecsAvant193) console.log(`(193)(194) EN ÉCHEC — ${echecs.length - echecsAvant193} écart(s), dits ci-dessus`);
+  else console.log("(193) OK — `P11.25-a` (console) : le ban manuel dit ce qui TIENT — posé, allongé (sans fin compris), conservé avec l'échéance et l'auteur du ban qui tient (lu dans la liste relue, « non établi » quand elle ne le désigne pas d'une seule ligne) et « pour raccourcir : lever puis reposer » avec la route d'API où la levée se fait —, une échéance non servie se dit, une issue hors des trois ou un `ok` faux n'est pas un succès, l'aveu du registre sans maillon suit le succès ; la confirmation partagée nomme la conséquence avant la fenêtre du secret, et l'annuler n'envoie rien ; chaque refus a sa phrase (adresse, plafond, non armé, rôle, secret absent, non configuré, faux puis annulé, frein et délai, non saisi sans envoi) ; une passerelle (502 HTML, 503 vide ou HTML, 400 HTML) ou une demande qui n'a pas abouti rend la forme partagée mot à mot, sans le cadre du démon ni le corps reçu, et un refus du démon en 500 la forme partagée avec sa cause ; le secret ne part que dans l'en-tête, et le bouton n'existe que pour l'administrateur, dans les deux langues. (194) OK — la liste est entière (échue, sans raison ni auteur, balise restée texte, store tronqué dit) ou avouée (`error`, refus, réponse sans liste), la saisie est jugée avant envoi, le corps porte la durée en secondes exactes et « sans fin » sans `ttl_s`, et `loadActions` pose le bloc pour l'administrateur seul. Ce qu'ils NE tiennent PAS : la mise en page, un navigateur réel.");
+}
+
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;
 verdictRendu = true;
 if (echecs.length) {

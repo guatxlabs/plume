@@ -434,7 +434,8 @@ fn actions_mode_engagements_routes() -> Router<AppState> {
 }
 
 /// BAN NATIF PLUME (chantier ② Phase 1) — API de pilotage du blocage HTTP par IP réelle. admin-only
-/// (route_min_role -> Admin sur `/api/netban`) : canal appelé par admin-console (plan de contrôle).
+/// (route_min_role -> Admin sur `/api/netban`) : canal appelé par admin-console (plan de contrôle). La pose (`POST`)
+/// exige en plus le secret des gestes (`P11.25-a`, voir `netban_add`) ; la liste et la levée ne l'exigent pas.
 fn netban_routes() -> Router<AppState> {
     Router::<AppState>::new()
         .route("/api/netban", get(netban_list).post(netban_add))

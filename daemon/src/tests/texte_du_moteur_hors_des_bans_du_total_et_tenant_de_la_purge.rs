@@ -256,7 +256,9 @@ mod bf3_texte_du_moteur_hors_des_bans_du_total_et_tenant_de_la_purge {
 
     /// Une requête à travers le routeur réel : statut, corps JSON (corps `chunked` recollé), réponse brute.
     async fn bf3_envoyer(addr: std::net::SocketAddr, methode: &str, chemin: &str, authz: &str, corps: &str) -> (u16, Value, String) {
-        let entetes = [("Content-Type", "application/json")];
+        // Le secret des gestes de l'état de test part avec chaque envoi : la pose manuelle (`POST /api/netban`) l'exige
+        // (`P11.25-a`), les autres routes jouées ici l'ignorent.
+        let entetes = [("Content-Type", "application/json"), (crate::secret_des_gestes::ENTETE_DU_SECRET_DES_GESTES, crate::secret_des_gestes::SECRET_DES_GESTES_DE_TEST)];
         let (code, brut) = router_probe_envoi(addr, methode, chemin, Some(authz), &entetes, corps).await;
         let (tete, c) = brut.split_once("\r\n\r\n").unwrap_or(("", ""));
         let octets: Vec<u8> = if tete.to_ascii_lowercase().contains("transfer-encoding: chunked") {
@@ -474,7 +476,7 @@ mod bf3_texte_du_moteur_hors_des_bans_du_total_et_tenant_de_la_purge {
         assert_eq!(s, 503, "{t} : mise en file refusée");
         let (s, _) = bf3_corps(action_approve(State(st.clone()), Extension(admin.clone()), Path(5101)).await).await;
         assert_eq!(s, 503, "{t} : ban de l'approbation refusé");
-        let (s, _) = bf3_corps(netban_add(State(st.clone()), Extension(admin.clone()), Json(json!({ "ip": "203.0.113.84", "ttl_s": 600 }))).await).await;
+        let (s, _) = bf3_corps(netban_add(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(admin.clone()), Json(json!({ "ip": "203.0.113.84", "ttl_s": 600 }))).await).await;
         assert_eq!(s, 503, "{t} : ban manuel refusé");
         joues += 3;
         // TOTAL : trois classes journalisées, la phrase du produit sans ligne.

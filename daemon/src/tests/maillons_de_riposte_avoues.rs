@@ -152,7 +152,7 @@ mod maillons_de_riposte_avoues {
     }
 
     async fn ac1_ban_manuel(st: &AppState, ip: &str) -> (u16, String, Value) {
-        ac1_reponse(netban_add(State(st.clone()), Extension(ac1_admin()), Json(json!({ "ip": ip, "ttl_s": 600 }))).await).await
+        ac1_reponse(netban_add(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(ac1_admin()), Json(json!({ "ip": ip, "ttl_s": 600 }))).await).await
     }
 
     /// CE QU'IL TIENT : le verdict d'agent écrit dont le maillon `action.remote` n'est pas entré rend 200

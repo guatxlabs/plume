@@ -1797,37 +1797,44 @@ jobs:
       # corpus ne porte AUCUNE écriture — contrôle positif contre le vert par vacuité.
       - { name: "Aucune écriture au stockage du site n'est nue dans web/ (P4.13-b)", run: python3 .github/scripts/check_no_naked_site_storage_write.py, id: garde_19, continue-on-error: true }
 
-      # `P11.21-k` — UN AVEU SE PROUVE LÀ OÙ IL SE VOIT, PAS LÀ OÙ IL EST ÉCRIT. Le harnais ESM
-      # juge le RANG d'un nœud dans le document ; sa propre section 0 PUBLIE qu'il ne tient NI la
-      # mise en page NI le style calculé, et écrit la conséquence : « un masquage, une troncature
-      # ou une couleur imposés par la feuille de style sont invisibles ici […] la preuve passe
-      # alors par un vrai moteur de rendu ». Une règle qui masquerait l'aveu de matrice ATT&CK
-      # partiellement lue, le rendrait transparent ou l'INVERSERAIT le laissait donc VERT.
+      # `P11.21-k` `P11.21-l` — UN AVEU SE PROUVE LÀ OÙ IL SE VOIT, PAS LÀ OÙ IL EST ÉCRIT. Le harnais
+      # ESM juge le RANG d'un nœud dans le document ; sa propre section 0 PUBLIE qu'il ne tient NI la
+      # mise en page NI le style calculé. Cette garde tient ce qu'il ne tient pas pour les quatre aveux
+      # de deux vues : l'aveu de la matrice ATT&CK partiellement lue et son signe « au moins », l'aveu
+      # de page incomplète de la liste d'alertes et la marque du compte incomplet.
       # UN SUBSTITUT STATIQUE EST REFUSÉ, ET LA RAISON EST DANS CE DÉPÔT : `web/index.html` porte
       # `html:not(.app-ready) main { visibility: hidden; }`, une règle INLINE qui masque toute la
-      # surface depuis un ANCÊTRE sans jamais nommer l'aveu — aucune grammaire de sélecteur ne
-      # relie ces deux faits. Cette garde ne lit AUCUNE propriété CSS : elle sert la VRAIE page et
-      # la VRAIE feuille sur une origine HTTP locale (donc polices et chemins absolus de
-      # production), y peint un balisage DÉRIVÉ de `web/attack.js` — ordre des nœuds LU dans la
-      # source comprise — et demande au moteur ce qui est PEINT.
-      # L'INSTRUMENT SE VALIDE AVANT TOUT VERDICT, ET DANS LES DEUX SENS : 10 mutations injectées
-      # doivent TOUTES rougir, sinon la garde REFUSE (code 2) sans rien conclure. Deux passent par
-      # un ANCÊTRE en `@media` + `:has()` — dont une par `display`, qui ne s'HÉRITE PAS, de sorte
-      # que seule la marche vers les ancêtres peut la voir (elle nomme `section#attack-panel`) — et
-      # une inverse l'ordre PEINT (`column-reverse`) à rang de document INCHANGÉ : c'est la preuve
-      # que ce banc mesure autre chose que le harnais ESM. Deux autres peignent l'aveu SANS ENCRE
-      # (`color:transparent`, puis encre égale au fond) — que ni `display`, ni `visibility`, ni
-      # `opacity`, ni la géométrie ne voient.
-      # CE QU'ELLE NE TIENT PAS : un seul gabarit de fenêtre (1600x1400) ; aucun test de
-      # RECOUVREMENT (un nœud peint par-dessus, un `clip-path`, une encre seulement PÂLE passent) ;
-      # et les aveux jumeaux de `web/alerts.js`, qui restent à couvrir.
-      # LE MOTEUR EST LÀ, MESURÉ LE 2026-08-30 : zéro installation, `--dump-dom` d'un Chrome sans
-      # tête suffit ; l'image `ubuntu-24.04` — sur laquelle TOUS les jobs d'ici tournent, épinglée —
-      # publie Google Chrome installé PAR DÉFAUT. Le coût a PLUS QUE DOUBLÉ le 2026-08-31 en couvrant
-        # les deux aveux de la liste d'alertes : 11 rendus et une douzaine de secondes sont devenus
-        # 22 rendus et une vingtaine — c'est dit ici plutôt que découvert. Le refus de conclure
-      # n'est donc pas un bruit permanent : c'est le canal du jour où le moteur quitterait l'image.
-      - { name: "Un aveu est PEINT là où il est lu — moteur de rendu, ni masqué ni transparent ni inversé ni rogné, sur la matrice ATT&CK ET les deux aveux de la liste d'alertes (P11.21-k, P11.21-l)", run: python3 .github/scripts/check_an_admission_is_painted_where_it_is_read.py, id: garde_20, continue-on-error: true }
+      # surface depuis un ANCÊTRE sans jamais nommer l'aveu. La garde ne lit AUCUNE propriété CSS :
+      # elle sert la VRAIE page et la VRAIE feuille sur une origine HTTP locale, y peint des balisages
+      # DÉRIVÉS de `web/attack.js` et de `web/alerts.js` (ordre des nœuds lu dans la source), dans
+      # plusieurs cellules — gabarits de fenêtre × langues —, et demande au moteur ce qui est PEINT :
+      # ni masqué, ni transparent, ni sans encre, ni hors du document, ni inversé, ni rogné, ET NI
+      # RECOUVERT. Le recouvrement se mesure en PIXELS : deux captures du même document, avec et sans
+      # l'encre du seul aveu (un surlignage à encre transparente), donnent dans sa région le pixel
+      # composé et le fond réel sous lui ; la somme des logarithmes de leurs rapports de contraste —
+      # l'AMPLEUR de l'encre, pas son existence — doit atteindre un plancher épinglé, dérivé de la
+      # mesure saine ; hors des régions les deux captures doivent être identiques, sinon la garde
+      # refuse. Un nœud peint par-dessus — opaque ou translucide, que le pointeur le traverse ou non —
+      # fait tomber cette masse, ce que `elementFromPoint` ne voit pas.
+      # L'INSTRUMENT SE VALIDE AVANT TOUT VERDICT, DANS LES DEUX SENS : des mutations de style et des
+      # recouvrements injectés doivent rougir là où ils le doivent (dont des nappes translucides dont
+      # presque chaque pixel change encore), une nappe faiblement translucide et une règle hors de sa
+      # condition de largeur doivent rester vertes, des paires truquées doivent faire parler chacune
+      # son contrôle et les juges sont éprouvés sur des mesures fabriquées, sinon la garde REFUSE
+      # (code 2) sans rien conclure. Les NOMBRES — propriétés, aveux, cellules, mutations, recouvrements, rendus
+      # — sont imprimés par la garde elle-même dans sa ligne `VERT` et sa ligne `[coût]`, pas recopiés
+      # ici. Ce qu'elle ne tient pas (seuil de contraste de la norme, recouvrement partiel sous la moitié,
+      # thème clair non rendu, police système du signe, largeurs non rendues, encre jugée à une seule
+      # position de défilement, chemins des modules non rendus) est écrit dans son en-tête et dans son
+      # verdict.
+      # LE MOTEUR EST LÀ : zéro installation. Un Chrome sans tête suffit — `--dump-dom` pour les
+      # propriétés de style, son protocole de débogage sur un TUYAU pour les captures d'écran, décodées
+      # par la bibliothèque standard de Python ; l'image `ubuntu-24.04` — sur laquelle TOUS les jobs
+      # d'ici tournent, épinglée — publie Google Chrome installé PAR DÉFAUT. Le refus de conclure
+      # (moteur absent, capture impossible) n'est donc pas un bruit permanent : c'est le canal du jour
+      # où le moteur quitterait l'image. Le coût de la mesure par pixels est dit dans l'en-tête de la
+      # garde.
+      - { name: "Un aveu est PEINT là où il est lu — moteur de rendu, ni masqué ni transparent ni inversé ni rogné ni recouvert, sur la matrice ATT&CK ET les deux aveux de la liste d'alertes (P11.21-k, P11.21-l)", run: python3 .github/scripts/check_an_admission_is_painted_where_it_is_read.py, id: garde_20, continue-on-error: true }
 
       # `P11.21-n` — LA LANGUE DÉCLARÉE EST CELLE QUI EST RENDUE, ET C'EST LA GARDE VOISINE QUI A NOMMÉ
       # LE DÉFAUT SANS LE CORRIGER : « `web/index.html` déclare `lang="fr"` en dur et AUCUN module ne pose

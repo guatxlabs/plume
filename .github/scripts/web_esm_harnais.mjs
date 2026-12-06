@@ -7974,8 +7974,8 @@ function ecrituresDuGesteHorsPreferences(journal, depuis) {
 //     la langue, et le verdict sur le refus ne voudrait rien dire.
 //
 //     CE QU'IL NE TIENT PAS : il juge le TEXTE d'un arbre, jamais l'encre peinte ni la POSITION
-//     visuelle de la marque ; et il ne dit rien de la TEINTE DE FOND de la cellule, qui est dérivée
-//     du même compte d'alertes et donc elle aussi sous-comptée — c'est nommé, ce n'est pas tenu.
+//     visuelle de la marque. La TEINTE DE FOND de la cellule, qui dérivait du même compte d'alertes,
+//     ne lit plus que `rule_count` sous une lecture incomplète : c'est le témoin 195 qui le tient.
 // ---------------------------------------------------------------------------------------------
 {
   const CAUSE_57 = "CAUSE-DE-TRONCATURE-FABRIQUÉE-PAR-CE-BANC-57 : aucune phrase du démon n'est citée ici";
@@ -8070,7 +8070,7 @@ function ecrituresDuGesteHorsPreferences(journal, depuis) {
   exiger(covRefusFR.innerHTML !== covRefusEN.innerHTML,
     `(57c) LA PHRASE DE REFUS DE LA COUVERTURE EST FRANÇAISE SEULE : les deux instances rendent le même texte, et sous l'autre langue cette vue met DEUX REGISTRES dans le même écran — l'aveu de lecture partielle, juste à côté, est bilingue. C'est l'issue la plus grave qui reste sans traduction : la seule qui interdise toute conclusion. Rendu : « ${covRefusFR.innerHTML} »`);
 
-  console.log(`[sous-compte-marque-la-ou-le-nombre-se-lit] la marque descend jusqu'au NOMBRE : une cellule de technique COUVERTE rend « ${cnt57(couverte57)} » sur un corps tronqué et « ${cnt57(cellules57(matEntiere57).find((c) => c.textContent.includes("T1046")))} » sur une lecture entière — le signe ne touche QUE le compte d'alertes, jamais le compte de règles ni l'état de couverture, que la cause servie déclare établis ; une cellule d'angle mort n'en porte aucun (témoin négatif) ; le total de la rangée de fraîcheur porte le mot d'incomplétude COLLÉ au nombre, sur le détail comme sur le pulse, et rien sur une lecture entière ; et le refus de la couverture par détections rend deux textes dans les deux instances du graphe, l'aveu partiel voisin servant de témoin d'instrument. CE QUE CE TÉMOIN NE TIENT PAS : l'encre peinte et la POSITION visuelle des marques, et la teinte de fond de la cellule — dérivée du même compte d'alertes, donc elle aussi sous-comptée, ce qui est nommé et non tenu.`);
+  console.log(`[sous-compte-marque-la-ou-le-nombre-se-lit] la marque descend jusqu'au NOMBRE : une cellule de technique COUVERTE rend « ${cnt57(couverte57)} » sur un corps tronqué et « ${cnt57(cellules57(matEntiere57).find((c) => c.textContent.includes("T1046")))} » sur une lecture entière — le signe ne touche QUE le compte d'alertes, jamais le compte de règles ni l'état de couverture, que la cause servie déclare établis ; une cellule d'angle mort n'en porte aucun (témoin négatif) ; le total de la rangée de fraîcheur porte le mot d'incomplétude COLLÉ au nombre, sur le détail comme sur le pulse, et rien sur une lecture entière ; et le refus de la couverture par détections rend deux textes dans les deux instances du graphe, l'aveu partiel voisin servant de témoin d'instrument. CE QUE CE TÉMOIN NE TIENT PAS : l'encre peinte et la POSITION visuelle des marques ; la teinte de fond de la cellule, qui ne lit plus que rule_count sous une lecture incomplète, est tenue par le témoin 195.`);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -35311,6 +35311,92 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   }
   if (echecs.length !== echecsAvant193) console.log(`(193)(194) EN ÉCHEC — ${echecs.length - echecsAvant193} écart(s), dits ci-dessus`);
   else console.log("(193) OK — `P11.25-a` (console) : le ban manuel dit ce qui TIENT — posé, allongé (sans fin compris), conservé avec l'échéance et l'auteur du ban qui tient (lu dans la liste relue, « non établi » quand elle ne le désigne pas d'une seule ligne) et « pour raccourcir : lever puis reposer » avec la route d'API où la levée se fait —, une échéance non servie se dit, une issue hors des trois ou un `ok` faux n'est pas un succès, l'aveu du registre sans maillon suit le succès ; la confirmation partagée nomme la conséquence avant la fenêtre du secret, et l'annuler n'envoie rien ; chaque refus a sa phrase (adresse, plafond, non armé, rôle, secret absent, non configuré, faux puis annulé, frein et délai, non saisi sans envoi) ; une passerelle (502 HTML, 503 vide ou HTML, 400 HTML) ou une demande qui n'a pas abouti rend la forme partagée mot à mot, sans le cadre du démon ni le corps reçu, et un refus du démon en 500 la forme partagée avec sa cause ; le secret ne part que dans l'en-tête, et le bouton n'existe que pour l'administrateur, dans les deux langues. (194) OK — la liste est entière (échue, sans raison ni auteur, balise restée texte, store tronqué dit) ou avouée (`error`, refus, réponse sans liste), la saisie est jugée avant envoi, le corps porte la durée en secondes exactes et « sans fin » sans `ttl_s`, et `loadActions` pose le bloc pour l'administrateur seul. Ce qu'ils NE tiennent PAS : la mise en page, un navigateur réel.");
+}
+
+// ---------------------------------------------------------------------------------------------
+// (195) `P11.21-j` (console, vague CX) — SOUS UNE LECTURE INCOMPLÈTE, LA TEINTE D'UNE CELLULE ATT&CK NE DÉRIVE PLUS
+//       D'UN SOUS-COMPTE. (Le numéro 194 est déjà porté par le bloc `P11.25-a` ci-dessus.)
+//
+// CE QUI ÉTAIT FAUX : `techWeight` = max(rule_count, alert_count) peignait le fond de la cellule couverte ET fixait le
+// maximum commun de l'échelle, même quand le démon sert la matrice avec la cause des comptes d'alertes non établis. Le
+// nombre portait « ≥ », la couleur lisait le minorant : une cellule pouvait être peinte plus pâle qu'elle ne l'est, et
+// le sous-compte le plus haut fixait l'échelle de TOUTES les cellules. Le témoin 57 le nommait sans le tenir.
+//
+// CE QU'IL JUGE, sur le RENDU RÉEL de `loadAttackMatrix` et le STYLE POSÉ sur la cellule (`style.background`), pour deux
+// réponses du démon aux mêmes techniques — l'une entière, l'autre incomplète (`error` à côté des tactiques) :
+//   (a) incomplète : deux techniques de même `rule_count` et d'`alert_count` différents ont la MÊME teinte ; une
+//       technique à `rule_count` plus grand est plus soutenue et porte le haut de l'échelle ; la technique dont
+//       l'`alert_count` (sous-compté) est le plus haut ne fixe plus l'échelle ; l'ordre de la colonne suit le même
+//       poids ; chaque teinte égale la formule sur `rule_count` seul ;
+//   (b) entière : chaque teinte égale la formule d'avant, max(rule_count, alert_count), à l'octet — contrôle positif ;
+//   (c) une cellule non couverte ne reçoit aucun fond, dans les deux cas.
+// LA FORMULE EST ÉCRITE ICI EN CLAIR (16 % à 58 % de `--ok`) : ce sont les bornes décidées de l'échelle, et le
+// contrôle positif doit pouvoir rougir si le chemin entier change d'un octet.
+// INSTRUMENT : la séparation alertes / couverture est lue dans l'arbre du démon par le témoin 57 (même cause, mêmes
+// identifiants) ; ce témoin ne la relit pas.
+// MUTANTS (posés dans web/attack.js, vus rouges, remis) : le poids de la cellule reste celui d'une lecture entière ; le
+// maximum de l'échelle reste dérivé des alertes ; l'état n'est plus transmis à la cellule ; la branche entière perd le
+// compte d'alertes ; l'ordre de la colonne garde le poids d'une lecture entière.
+// CE QU'IL NE TIENT PAS : la couleur réellement peinte par un navigateur (`color-mix`, thèmes), la légende (ses deux
+// pastilles sont des points fixes de l'échelle, `coveredBg(1, 6)` et `coveredBg(6, 6)`, et ne nomment que des règles).
+// ---------------------------------------------------------------------------------------------
+{
+  const echecsAvant195 = echecs.length;
+  const CAUSE_195 = "CAUSE-DE-TRONCATURE-FABRIQUÉE-PAR-CE-BANC-195 : aucune phrase du démon n'est citée ici";
+  const rendre195 = async (corps) => {
+    const hote = new Element("div"), leg = new Element("div");
+    const qs = document.querySelector, fx = globalThis.fetch;
+    document.querySelector = (s) => (s === "#attack-body" ? hote : s === "#attack-legend" ? leg : qs(s));
+    globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(corps) });
+    try { const m = await import(pathToFileURL(path.join(WEB, "attack.js")).href); await m.loadAttackMatrix(); }
+    finally { document.querySelector = qs; globalThis.fetch = fx; }
+    return hote;
+  };
+  // Mêmes techniques dans les deux réponses. T1018 : même rule_count que T1046, plus d'alertes. T1082 : le plus de règles.
+  // T1005 (autre tactique) : le plus d'alertes, la valeur que la troncature sous-compte et qui fixait l'échelle.
+  const TECH195 = {
+    T1046: { tid: "T1046", name: "Network Service Discovery", covered: true, rule_count: 2, alert_count: 0 },
+    T1018: { tid: "T1018", name: "Remote System Discovery", covered: true, rule_count: 2, alert_count: 9 },
+    T1082: { tid: "T1082", name: "System Information Discovery", covered: true, rule_count: 5, alert_count: 1 },
+    T1083: { tid: "T1083", name: "File and Directory Discovery", covered: false, rule_count: 0, alert_count: 0 },
+    T1005: { tid: "T1005", name: "Data from Local System", covered: true, rule_count: 1, alert_count: 20 },
+  };
+  const tactiques195 = () => [
+    { tactic: "discovery", rule_count: 9, covered: true, techniques: ["T1046", "T1018", "T1082", "T1083"].map((k) => ({ ...TECH195[k] })) },
+    { tactic: "collection", rule_count: 1, covered: true, techniques: [{ ...TECH195.T1005 }] }];
+  const entiere195 = await rendre195({ tactics: tactiques195(), totals: {} });
+  const incomplete195 = await rendre195({ tactics: tactiques195(), totals: {}, error: CAUSE_195 });
+  const cellules195 = (n) => n.querySelectorAll(".attack-cell");
+  const tid195 = (c) => (c.querySelectorAll(".attack-tid")[0] || { textContent: "" }).textContent;
+  const fonds195 = (n) => Object.fromEntries(cellules195(n).map((c) => [tid195(c), (c.style && c.style.background) || ""]));
+  const pct195 = (fond) => { const m = /var\(--ok\) (\d+)%/.exec(fond || ""); return m ? Number(m[1]) : NaN; };
+  const formule195 = (w, max) => `color-mix(in srgb, var(--ok) ${Math.round(16 + (max > 0 ? Math.min(1, w / max) : 0) * 42)}%, transparent)`;
+  const ordre195 = (n) => cellules195(n).map(tid195).filter((t) => ["T1046", "T1018", "T1082", "T1083"].includes(t)).join(",");
+  const FI = fonds195(incomplete195), FE = fonds195(entiere195);
+  exiger(cellules195(entiere195).length === 5 && cellules195(incomplete195).length === 5 && incomplete195.textContent.includes(CAUSE_195)
+    && !entiere195.textContent.includes(CAUSE_195) && /≥/.test(incomplete195.textContent),
+    `(195-instrument) le rendu réel ne porte pas ses cinq cellules dans les deux cas, ou l'incomplète n'est pas rendue comme telle (${cellules195(entiere195).length} / ${cellules195(incomplete195).length}) : ce témoin REFUSE DE CONCLURE`);
+  // (a) incomplète
+  exiger(FI.T1046 && FI.T1046 === FI.T1018,
+    `(195a) SOUS UNE LECTURE INCOMPLÈTE, DEUX TECHNIQUES DE MÊME rule_count ONT DES TEINTES DIFFÉRENTES : la couleur lit encore le compte d'alertes, un MINORANT — T1046 « ${FI.T1046} », T1018 « ${FI.T1018} »`);
+  exiger(pct195(FI.T1082) > pct195(FI.T1046),
+    `(195a) sous une lecture incomplète, la technique au rule_count le plus grand n'est pas plus soutenue : T1082 « ${FI.T1082} », T1046 « ${FI.T1046} »`);
+  exiger(FI.T1082 === formule195(1, 1) && pct195(FI.T1005) < pct195(FI.T1082),
+    `(195a) SOUS UNE LECTURE INCOMPLÈTE, LE SOUS-COMPTE D'ALERTES LE PLUS HAUT FIXE ENCORE L'ÉCHELLE : T1082 (le plus de règles) « ${FI.T1082} » au lieu du haut de l'échelle « ${formule195(1, 1)} », T1005 (le plus d'alertes) « ${FI.T1005} »`);
+  const ecartsI195 = Object.keys(TECH195).filter((k) => TECH195[k].covered && FI[k] !== formule195(TECH195[k].rule_count, 5)).map((k) => `${k} « ${FI[k]} » au lieu de « ${formule195(TECH195[k].rule_count, 5)} »`);
+  exiger(ecartsI195.length === 0, `(195a) sous une lecture incomplète, une teinte ne dérive pas de rule_count seul sur l'échelle des règles : ${ecartsI195.join(" ; ")}`);
+  exiger(ordre195(incomplete195) === "T1082,T1046,T1018,T1083",
+    `(195a) sous une lecture incomplète, l'ordre de la colonne suit encore le compte d'alertes : « ${ordre195(incomplete195)} » au lieu de « T1082,T1046,T1018,T1083 » — une cellule plus pâle rangée au-dessus d'une plus soutenue`);
+  // (b) entière — contrôle positif, à l'octet de la formule d'avant
+  const ecartsE195 = Object.keys(TECH195).filter((k) => TECH195[k].covered && FE[k] !== formule195(Math.max(TECH195[k].rule_count, TECH195[k].alert_count), 20)).map((k) => `${k} « ${FE[k]} » au lieu de « ${formule195(Math.max(TECH195[k].rule_count, TECH195[k].alert_count), 20)} »`);
+  exiger(ecartsE195.length === 0, `(195b) SUR UNE LECTURE ENTIÈRE, LA TEINTE A CHANGÉ : elle doit rester max(rule_count, alert_count) sur l'échelle commune, à l'octet — ${ecartsE195.join(" ; ")}`);
+  exiger(ordre195(entiere195) === "T1018,T1082,T1046,T1083",
+    `(195b) sur une lecture entière, l'ordre de la colonne a changé : « ${ordre195(entiere195)} » au lieu de « T1018,T1082,T1046,T1083 »`);
+  // (c) non couverte : aucun fond
+  exiger(FI.T1083 === "" && FE.T1083 === "",
+    `(195c) une cellule NON COUVERTE reçoit un fond : entière « ${FE.T1083} », incomplète « ${FI.T1083} »`);
+  if (echecs.length !== echecsAvant195) console.log(`(195) EN ÉCHEC — ${echecs.length - echecsAvant195} écart(s), dits ci-dessus`);
+  else console.log("(195) OK — `P11.21-j` (console) : sous une matrice servie avec des comptes d'alertes non établis, la teinte de chaque cellule couverte, le maximum commun de l'échelle et l'ordre de la colonne ne dérivent que de rule_count (deux techniques de même rule_count ont la même teinte, la plus dense en règles porte le haut de l'échelle, le plus haut sous-compte d'alertes ne la fixe plus) ; sur une lecture entière, les teintes sont celles de max(rule_count, alert_count), à l'octet, et l'ordre celui d'avant ; une cellule non couverte n'a de fond dans aucun des deux cas. Ce qu'il NE tient PAS : la couleur peinte par un navigateur, la légende.");
 }
 
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;

@@ -17,7 +17,8 @@
 //                                            techniques:[{ tid, name|null, rule_count, alert_count, covered }] }],
 //                                 totals }
 // Rendu : tactiques en COLONNES, techniques en CELLULES colorées par couverture (couvert = échelle verte
-// selon rule/alert_count ; non couvert = grisé -> les ANGLES MORTS ressortent). Clic technique -> ses alertes.
+// selon rule/alert_count, `rule_count` seul quand les comptes d'alertes ne sont pas établis ; non couvert =
+// grisé -> les ANGLES MORTS ressortent). Clic technique -> ses alertes.
 // DÉGRADATION : si l'endpoint 404 (daemon non déployé), message « couverture indisponible » (pas d'erreur dure).
 // SÉCU UI : tout en textContent/attributs (anti-XSS). Aucune mutation (aucun apiSend).
 import { $, LANG, api, muted, socIsAdmin, socRole, closeModals, faceDansLaLangue, noeudDuRefusDUneLecture } from './core.js';
@@ -73,8 +74,18 @@ function techniqueDisplayName(t) {
   return servi || null;
 }
 
-// Intensité de couverture d'une technique : max(rule_count, alert_count). Sert l'échelle de couleur.
-function techWeight(t) { return Math.max(Number(t && t.rule_count) || 0, Number(t && t.alert_count) || 0); }
+// Intensité de couverture d'une technique — le SEUL endroit qui décide du poids : la teinte de la cellule,
+// le maximum commun de l'échelle et l'ordre de la colonne le lisent tous ici, avec l'état de la lecture.
+// Lecture entière : max(rule_count, alert_count), comme avant `P11.21-j`. Comptes d'alertes NON ÉTABLIS
+// (`comptesDAlertesNonEtablis`, la cause servie avec la matrice) : `rule_count` SEUL. La cause sépare les
+// deux — la couverture ne vient pas de la lecture tronquée, les alertes sont des MINORANTS — et une teinte
+// dérivée d'un minorant peindrait une cellule plus pâle qu'elle ne l'est, et fausserait l'échelle entière
+// dès que le sous-compte le plus haut en fixerait le maximum. Le nombre affiché garde, lui, son « ≥ ».
+function techWeight(t, comptesDAlertesNonEtablis) {
+  const regles = Number(t && t.rule_count) || 0;
+  if (comptesDAlertesNonEtablis) return regles;
+  return Math.max(regles, Number(t && t.alert_count) || 0);
+}
 
 // P9.5-a — LE TROISIÈME ÉTAT D'UNE TECHNIQUE, LU UNE SEULE FOIS.
 //
@@ -196,7 +207,8 @@ function motDuSousCompteDAlertes() {
 // pour la nourrir -> classe .attente (trait plein, encre d'avertissement) ; aucune règle -> .uncovered (grisé
 // pointillé). Les deux derniers partagent `covered:false`, et c'est vrai des deux — rien ne tire.
 // `comptesDAlertesNonEtablis` (`P11.21-j`) : la lecture des alertes par technique n'est pas allée au bout,
-// donc `alert_count` est un MINORANT. Absent ou faux -> rendu inchangé.
+// donc `alert_count` est un MINORANT : le nombre porte « ≥ » et la teinte ne dérive que de `rule_count`
+// (`techWeight`). Absent ou faux -> rendu inchangé.
 function techniqueCell(t, max, comptesDAlertesNonEtablis) {
   const tid = (t && t.tid) || '?';
   const covered = !!(t && t.covered);
@@ -210,7 +222,7 @@ function techniqueCell(t, max, comptesDAlertesNonEtablis) {
   // QUATRE classes pour QUATRE états : une cellule en attente de source ou à règle éteinte n'est pas
   // grisée comme un angle mort — la règle existe, et le grisé du vide dirait le contraire.
   cell.className = 'attack-cell' + (covered ? '' : attente ? ' attente' : eteinte ? ' eteinte' : ' uncovered');
-  if (covered) cell.style.background = coveredBg(techWeight(t), max);
+  if (covered) cell.style.background = coveredBg(techWeight(t, comptesDAlertesNonEtablis), max);
   const rc = Number(t && t.rule_count) || 0;
   const ac = Number(t && t.alert_count) || 0;
   const manquantes = sourcesManquantes(t);
@@ -426,7 +438,7 @@ function tacticColumn(tac, max, comptesDAlertesNonEtablis) {
   // éteinte, puis les vrais angles morts : l'ordre suit ce que l'exploitant peut FAIRE — regarder,
   // brancher, activer, écrire.
   const rang = x => (x && x.covered ? 3 : enAttenteDeSource(x) ? 2 : avecRegleEteinte(x) ? 1 : 0);
-  techs.sort((a, b) => (rang(b) - rang(a)) || (techWeight(b) - techWeight(a)));
+  techs.sort((a, b) => (rang(b) - rang(a)) || (techWeight(b, comptesDAlertesNonEtablis) - techWeight(a, comptesDAlertesNonEtablis)));
   techs.forEach(t => col.appendChild(techniqueCell(t, max, comptesDAlertesNonEtablis)));
   return col;
 }
@@ -621,8 +633,9 @@ async function loadAttackMatrix() {
   const refus = refusDeMatrice(d);
   if (refus) { host.replaceChildren(muted(refus)); return; }
   // poids max sur TOUTES les techniques -> échelle de couleur commune (comparaison inter-tactiques honnête).
+  // Le poids reçoit l'état de la lecture (`P11.21-j`) : un compte d'alertes sous-compté ne fixe pas l'échelle.
   let max = 0;
-  tactics.forEach(tac => (tac.techniques || []).forEach(t => { const w = techWeight(t); if (w > max) max = w; }));
+  tactics.forEach(tac => (tac.techniques || []).forEach(t => { const w = techWeight(t, etat.incomplet); if (w > max) max = w; }));
   renderLegend(tactics);
   const matrix = document.createElement('div'); matrix.className = 'attack-matrix';
   // `P11.21-j` — L'ÉTAT LU PLUS HAUT DESCEND JUSQU'À LA CELLULE. Le bandeau ne suffit pas : un lecteur qui

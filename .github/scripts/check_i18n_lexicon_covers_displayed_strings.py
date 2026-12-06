@@ -708,10 +708,10 @@ PLAFOND_DE_TROUS = {
 RELEVE_HORS_REGARD_FICHIER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lexique_hors_regard_releve.json")
 
 
-def releve_hors_regard() -> dict[str, list[str]] | None:
+def releve_hors_regard(chemin: str = RELEVE_HORS_REGARD_FICHIER) -> dict[str, list[str]] | None:
     """Le relevé nommé des libellés hors-regard, module par module ; `None` s'il est absent ou illisible."""
     try:
-        with open(RELEVE_HORS_REGARD_FICHIER, encoding="utf-8") as fh:
+        with open(chemin, encoding="utf-8") as fh:
             brut = json.load(fh)
     except (OSError, ValueError):
         return None
@@ -1031,14 +1031,16 @@ PLAFOND_FRAGMENTS_ILLISIBLES = 8
 RAISON_DU_REGISTRE = "registre {fr:{title,body}, en:{title,body}} choisi par LANG : bilingue par construction ; exempt sur la portée de sa définition seulement"
 
 
-def registre_d_aide(aveux: dict | None = None) -> tuple[str, str] | None:
-    """(nom du module de `web/` qui définit `const HELP = {`, son texte sans commentaires) ; None si aucun ou
+def registre_d_aide(aveux: dict | None = None, web: str = WEB) -> tuple[str, str] | None:
+    """(nom du module de `web` qui définit `const HELP = {`, son texte sans commentaires) ; None si aucun ou
     plusieurs. `aveux` recueille les pertes de synchronisation : le dépouillement est le LECTEUR PARTAGÉ
-    (`P11.8-f`), et une région avalée ici déplacerait la PORTÉE exemptée du registre — donc la population."""
+    (`P11.8-f`), et une région avalée ici déplacerait la PORTÉE exemptée du registre — donc la population.
+    `web` est le `web/` de l'arbre JUGÉ (`arbre_juge`) : le verdict ne lit jamais le registre d'un autre arbre
+    que celui dont il mesure les modules."""
     corpus = {}
-    for f in sorted(os.listdir(WEB)):
+    for f in sorted(os.listdir(web)):
         if f.endswith(".js") and f != "sw.js":
-            with open(os.path.join(WEB, f), encoding="utf-8") as fh:
+            with open(os.path.join(web, f), encoding="utf-8") as fh:
                 brut = fh.read()
             journal: list[tuple[str, int]] = []
             corpus[f] = sans_commentaires_js(brut, journal)
@@ -2339,7 +2341,7 @@ def cles_du_lexique(src: str) -> set[str]:
 # ---------------------------------------------------------------------------------------------
 # L'excès : ce que le lexique porte et que plus rien ne sert (`P11.8-g`).
 # ---------------------------------------------------------------------------------------------
-def corpus_du_depot() -> tuple[str, set[str]]:
+def corpus_du_depot(racine: str = RACINE) -> tuple[str, set[str]]:
     """(TEXTE du dépôt qui peut atteindre un nœud rendu, LITTÉRAUX de l'arbre servi).
 
     Le texte porte chaque source TEL QU'ÉCRIT et, quand elles en diffèrent, sa copie DÉSÉCHAPPÉE et sa copie
@@ -2357,10 +2359,14 @@ def corpus_du_depot() -> tuple[str, set[str]]:
     clé d'ORPHELINE à INDÉCIDABLE, jamais l'inverse : le biais va toujours vers le refus d'accuser.
     Les LITTÉRAUX, eux, ne viennent que de l'arbre servi et de sources SANS COMMENTAIRES : un littéral cité
     dans un commentaire n'en est pas un, et c'est avec eux seuls qu'on juge si un nœud COMPOSÉ peut valoir la
-    clé. Le texte, lui, GARDE les commentaires — voir l'en-tête : le biais va vers l'indécidable."""
+    clé. Le texte, lui, GARDE les commentaires — voir l'en-tête : le biais va vers l'indécidable.
+    `racine` est l'arbre JUGÉ (`arbre_juge`) ; son `web/` et son lexique s'en dérivent."""
+    racine = os.path.realpath(racine)
+    web = os.path.join(racine, "web")
+    lexique = os.path.join(web, "i18n.js")
     morceaux: list[str] = []
     litteraux: set[str] = set()
-    for base, dossiers, fichiers in os.walk(RACINE):
+    for base, dossiers, fichiers in os.walk(racine):
         # LE MÊME NOM EXCLUT LES DEUX, ET LES DEUX LIGNES SE LISENT ENSEMBLE POUR QU'ELLES NE DÉRIVENT PLUS
         # (`P11.8-l`) : un `.git` RÉPERTOIRE et un `.git` FICHIER sont le même artefact sous deux modes de
         # sortie de l'arbre ; n'en retirer qu'un rendait la mesure dépendante de celui qu'on avait sous la main.
@@ -2369,7 +2375,7 @@ def corpus_du_depot() -> tuple[str, set[str]]:
             if f in NOMS_HORS_CORPUS:
                 continue
             chemin = os.path.join(base, f)
-            if chemin == LEXIQUE or f.endswith(".md"):
+            if chemin == lexique or f.endswith(".md"):
                 continue
             try:
                 with open(chemin, encoding="utf-8") as fh:
@@ -2380,11 +2386,11 @@ def corpus_du_depot() -> tuple[str, set[str]]:
             for copie in (RE_ECHAPPEMENT.sub(r"\1", src), html.unescape(src)):
                 if copie != src:
                     morceaux.append(copie)
-            if os.path.dirname(chemin) == WEB and f.endswith(".js"):
+            if os.path.dirname(chemin) == web and f.endswith(".js"):
                 for s, *_ in chaines_js(sans_commentaires_js(src)):
                     litteraux.add(s)
                     morceaux.append(s)
-            elif chemin == os.path.join(WEB, "index.html"):
+            elif chemin == os.path.join(web, "index.html"):
                 textes, attributs = _textes_html(src)
                 litteraux.update(textes)
                 litteraux.update(attributs)
@@ -2949,37 +2955,68 @@ def lancer(tache, *args) -> concurrent.futures.Future:
 
 
 def sous_un_temoin() -> bool:
-    """Vrai dans un enfant lancé par un témoin (une des trois variables posée) : il ne relance aucun témoin."""
+    """Vrai dans un enfant lancé par un témoin (une des quatre variables posée) : il ne relance aucun témoin."""
     return (os.environ.get(ENV_TEMOIN_FABRIQUE_ABSENTE) == "1" or os.environ.get(ENV_TEMOIN_FACES_ET_CONSEQUENCES) == "1"
-            or bool(os.environ.get(ENV_TEMOIN_RELEVE_DES_PLANCHERS)))
+            or bool(os.environ.get(ENV_TEMOIN_RELEVE_DES_PLANCHERS)) or bool(os.environ.get(ENV_TEMOIN_ARBRE_JUGE)))
+
+
+# `P11.8-k` — L'ARBRE JUGÉ. Le verdict mesure `RACINE`, sauf sous `ENV_TEMOIN_ARBRE_JUGE` (chemin d'un arbre
+# FABRIQUÉ par `lancer_les_temoins_du_registre`) : son `web/`, son lexique et son relevé hors-regard
+# remplacent ceux du dépôt, pour le registre d'aide, la mesure des modules et le corpus, par les mêmes
+# fonctions et la même mesure en fond que sur l'arbre réel. L'instrument, lui, se valide toujours sur le
+# dépôt. Elle n'est admise qu'avec `ENV_TEMOIN_RELEVE_DES_PLANCHERS` (`juger` refuse sinon), si bien que la garde
+# n'y rend jamais vert (`main` rend 3) : un arbre fabriqué n'est pas l'arbre.
+ENV_TEMOIN_ARBRE_JUGE = "LEXIQUE_TEMOIN_ARBRE_JUGE"
+
+
+def arbre_juge() -> str:
+    return os.environ.get(ENV_TEMOIN_ARBRE_JUGE) or RACINE
+
+
+def chemin_du_releve_hors_regard(arbre: str) -> str:
+    """Le relevé hors-regard DE L'ARBRE JUGÉ, au même chemin relatif que celui du dépôt."""
+    return os.path.join(arbre, os.path.relpath(RELEVE_HORS_REGARD_FICHIER, RACINE))
 
 
 # LA MESURE DE L'ARBRE PAR LE PARENT TOURNE PENDANT LES TÉMOINS ENFANTS, ET UNE SEULE FOIS. Les témoins joués par
 # `main` attendent leurs enfants (des processus) ; le parent, lui, attendait sans rien faire, puis mesurait l'arbre
 # APRÈS eux — la plus longue étape de la garde, mise bout à bout avec les deux vagues d'enfants. Elle part donc
 # dès le début, dans un fil à part, et le verdict lit ce qu'elle a rendu au moment où il en a besoin. Ce n'est ni
-# un cache ni une autre mesure : les mêmes fonctions, sur le même arbre, dont le résultat (ou l'exception) est
-# relu par le verdict EN UNE FOIS, là où il lisait le registre d'aide. UN ORDRE A DONC CHANGÉ, ET IL EST DIT : la
-# mesure des modules était appelée APRÈS les refus du registre non dérivable et du relevé hors-regard absent ;
-# son résultat est maintenant lu AVANT eux, si bien qu'une exception de cette mesure sortirait avant ces deux
-# refus. Les refus de l'instrument, des fabriques et du relevé des planchers sortent toujours avant elle. Elle
-# ne part pas dans un enfant de témoin (la plupart refusent avant de mesurer), ni pour `--mesure-des-planchers`
-# (il ne joue pas les enfants), ni pour le geste (il mesure l'archive, pas l'arbre) ; elle part en revanche
-# pour les modes de lecture qui ne lisent pas tout ce qu'elle rend, sans temps ajouté puisqu'elle tourne en fond.
+# un cache ni une autre mesure : les mêmes fonctions, sur le même arbre. TROIS RÉSULTATS, LUS CHACUN LÀ OÙ LE
+# VERDICT APPELAIT LA FONCTION AVANT QU'ELLE NE PARTE EN FOND, si bien que l'ordre des refus est celui d'avant :
+# le registre d'aide et ses aveux (lus avant le refus sur aveu et le refus du registre non dérivable), la mesure
+# des modules (lue APRÈS ces deux refus et après celui du relevé hors-regard absent — une exception de cette
+# mesure sort donc après eux, comme avant), puis le corpus (lu où `corpus_du_depot` l'était). Les refus de
+# l'instrument, des fabriques et du relevé des planchers sortent toujours avant les trois. Des témoins joués par
+# `main` épinglent cet ordre (relevé hors-regard absent et lexique absent : c'est le refus nommé qui sort, pas
+# l'exception de la mesure). Elle ne part pas dans un enfant de témoin (la plupart refusent avant de mesurer),
+# sauf sous `ENV_TEMOIN_ARBRE_JUGE` dont c'est l'objet ; ni pour `--mesure-des-planchers` (il ne joue pas les
+# enfants), ni pour le geste (il mesure l'archive, pas l'arbre) ; elle part en revanche pour les modes de lecture
+# qui ne lisent pas tout ce qu'elle rend, sans temps ajouté puisqu'elle tourne en fond.
 _EXECUTEUR_DE_LA_MESURE: list[concurrent.futures.ThreadPoolExecutor] = []
 
 
-def _registre_et_modules() -> tuple[dict[str, list[str]], tuple[str, str] | None, tuple | None]:
+def _registre_et_aveux(web: str) -> tuple[dict[str, list[str]], tuple[str, str] | None]:
     aveux: dict[str, list[str]] = {}
-    registre = registre_d_aide(aveux)
-    return aveux, registre, (mesurer(registre) if registre is not None else None)
+    registre = registre_d_aide(aveux, web)
+    return aveux, registre
 
 
-def mesurer_en_fond() -> tuple[concurrent.futures.Future, concurrent.futures.Future]:
-    """(registre et modules, corpus du dépôt), calculés l'un après l'autre dans un fil à part."""
+def _mesure_des_modules(registre_en_fond: concurrent.futures.Future, web: str) -> tuple | None:
+    # Le fil est unique : le registre, soumis avant, est déjà rendu (ou son exception, relancée ici et jamais lue,
+    # puisque le verdict lit le registre d'abord).
+    registre = registre_en_fond.result()[1]
+    return mesurer(registre, web) if registre is not None else None
+
+
+def mesurer_en_fond(arbre: str) -> tuple[concurrent.futures.Future, concurrent.futures.Future,
+                                         concurrent.futures.Future]:
+    """(registre et aveux, mesure des modules, corpus) de `arbre`, calculés l'un après l'autre dans un fil à part."""
+    web = os.path.join(arbre, "web")
     _EXECUTEUR_DE_LA_MESURE.append(concurrent.futures.ThreadPoolExecutor(max_workers=1))
-    return (_EXECUTEUR_DE_LA_MESURE[-1].submit(_registre_et_modules),
-            _EXECUTEUR_DE_LA_MESURE[-1].submit(corpus_du_depot))
+    registre = _EXECUTEUR_DE_LA_MESURE[-1].submit(_registre_et_aveux, web)
+    return (registre, _EXECUTEUR_DE_LA_MESURE[-1].submit(_mesure_des_modules, registre, web),
+            _EXECUTEUR_DE_LA_MESURE[-1].submit(corpus_du_depot, arbre))
 
 
 def jouer_la_garde(options: list[str], releve: dict | None, env_en_plus: dict | None = None
@@ -3177,6 +3214,254 @@ def temoins_des_planchers_joues_par_main() -> list[str]:
         errs.append(f"témoin du VRAI RELEVÉ : ouvert par les témoins enfants {ouverts} — l'instrument dépendrait du "
                     f"relevé que le geste doit réparer, et le refuserait avant de le laisser tourner.")
     return errs
+
+
+# `P11.8-k` — LE REGISTRE D'AIDE JUGÉ PAR LA VOIE DU VERDICT, SUR DES ARBRES FABRIQUÉS. Chaque cas relance la garde
+# ENTIÈRE sous `ENV_TEMOIN_ARBRE_JUGE` : la mesure part en fond comme sur l'arbre réel, sauf pour les cas joués avec
+# `--mesure-des-planchers`, qui mesurent dans le fil du verdict. C'est le verdict qui rend le code et les lignes
+# attendus — écrits en dur ici (textes, préfixe de la ligne de mesure), jamais relus dans le code jugé ; du code
+# jugé ne viennent que le lanceur et des ENTRÉES : noms des variables posées, chemin du relevé hors-regard, modules que
+# `PLAFOND_DE_TROUS` nomme, corpus de l'arbre concordant (recoupé, voir plus bas). L'arbre concordant porte tous
+# les modules qu'un plafond nomme (vides), un module de cent cinquante libellés au lexique (le plancher de lecture
+# du lexique), un libellé hors-regard relevé, la clé témoin dans `web/index.html`, et un registre dont le titre
+# n'est PAS au lexique : exempté, il ne compte pas ; jugé (registre ignoré ou lu ailleurs), il rougit.
+LIBELLES_DE_L_ARBRE_D_ESSAI = tuple(f"Libellé fabriqué numéro {i}" for i in range(1, 151))
+HORS_REGARD_DE_L_ARBRE_D_ESSAI = "Légende fabriquée hors regard"
+ORPHELINE_DE_L_ARBRE_D_ESSAI = "Clé fabriquée que rien n'écrit"
+REGISTRE_DE_L_ARBRE_D_ESSAI = ("export const HELP = {\n  alpha: { fr: { title: 'Titre fabriqué du registre', body: `Corps "
+                               "fabriqué` }, en: { title: 'Made-up registry title', body: `Made-up body` } },\n};\n")
+AVEU_DE_L_ARBRE_D_ESSAI = "const casse = 'jamais fermée\n"
+# Le même registre, sa face anglaise portant un littéral jamais fermé (ligne 3) : l'aveu est DANS la portée exemptée,
+# le seul endroit où les aveux du registre décident du verdict (ailleurs, le découpeur des modules refuse aussi).
+REGISTRE_AVOUANT_DE_L_ARBRE_D_ESSAI = ("export const HELP = {\n  alpha: { fr: { title: 'Titre fabriqué du registre', "
+                                       "body: `Corps fabriqué` },\n    en: { title: 'Made-up registry title, body: "
+                                       "`Made-up body` } },\n};\n")
+# Le même aveu dans la face FRANÇAISE (ligne 2) : un lecteur qui ne garderait les aveux que d'une face rougit ici.
+REGISTRE_AVOUANT_EN_FRANCAIS_DE_L_ARBRE_D_ESSAI = ("export const HELP = {\n  alpha: { fr: { title: 'Titre fabriqué du "
+                                                   "registre, body: `Corps fabriqué` },\n    en: { title: 'Made-up "
+                                                   "registry title', body: `Made-up body` } },\n};\n")
+
+
+def _arbre_d_essai_du_registre(racine: str, registre: str = REGISTRE_DE_L_ARBRE_D_ESSAI, en_double: bool = False,
+                               aveu_dans: str | None = None, lexique: bool = True, releve_hr: bool = True,
+                               orpheline: bool = False, cles_en_plus: tuple[str, ...] = ()) -> str:
+    """Écrit un arbre jugeable sous `racine` et le rend. `aveu_dans` : module dont la PREMIÈRE ligne ouvre une chaîne
+    jamais fermée (le lecteur partagé l'avoue) ; `en_double` : un second module définit `const HELP` ; `cles_en_plus` :
+    clés de lexique qu'aucun fichier n'écrit en entier."""
+    web = os.path.join(racine, "web")
+    os.makedirs(web)
+    fichiers = {m: "" for m in PLAFOND_DE_TROUS if m.endswith(".js")}
+    fichiers["app.js"] = ("".join(f"n.textContent = '{t}';\n" for t in LIBELLES_DE_L_ARBRE_D_ESSAI)
+                          + f"const legende = '{HORS_REGARD_DE_L_ARBRE_D_ESSAI}';\n")
+    fichiers["help.js"] = registre
+    if en_double:
+        fichiers["state.js"] = "const HELP = {\n};\n"
+    cles = (["Exécuter", *LIBELLES_DE_L_ARBRE_D_ESSAI] + ([ORPHELINE_DE_L_ARBRE_D_ESSAI] if orpheline else [])
+            + list(cles_en_plus))
+    if lexique:
+        fichiers["i18n.js"] = "const I18N_EN = {\n" + "".join(f'  "{c}": "Made-up {i}",\n' for i, c in enumerate(cles)) + "};\n"
+    if aveu_dans:
+        fichiers[aveu_dans] = AVEU_DE_L_ARBRE_D_ESSAI + fichiers.get(aveu_dans, "")
+    fichiers["index.html"] = "<!doctype html>\n<html><body><button>Exécuter</button></body></html>\n"
+    for nom, texte in fichiers.items():
+        with open(os.path.join(web, nom), "w", encoding="utf-8") as fh:
+            fh.write(texte)
+    chemin = chemin_du_releve_hors_regard(racine)
+    os.makedirs(os.path.dirname(chemin))  # le répertoire existe comme dans le dépôt : `--relever` y écrit
+    if releve_hr:
+        hr = {m: [] for m in fichiers if m != "i18n.js"}
+        hr["app.js"] = [HORS_REGARD_DE_L_ARBRE_D_ESSAI]
+        with open(chemin, "w", encoding="utf-8") as fh:
+            json.dump(hr, fh, ensure_ascii=False)
+    return racine
+
+
+# Les lignes attendues, en dur.
+_NON_DERIVABLE = ("::error::le module du registre d'aide (`const HELP = {` sous web/) n'est pas dérivable — aucun ou "
+                  "plusieurs porteurs : la garde refuse de conclure (il serait rendu sans être jugé, ou jugé sans sa "
+                  "raison d'exemption).")
+_HORS_REGARD_ABSENT = ("::error::le relevé des libellés hors-regard (`lexique_hors_regard_releve.json`) est absent ou "
+                       "illisible : la garde refuse de conclure. `--relever` l'écrit à partir de la mesure du jour (`P8.27-g`).")
+_REFUS_SUR_AVEU = "[lexique] REFUS DE CONCLURE — le lecteur avoue avoir sauté une région ; il ne rend pas un compte amputé en vert."
+_VERT_SOUS_TEMOIN = ("::error::`LEXIQUE_TEMOIN_RELEVE_DES_PLANCHERS` est posée : le relevé lu est un relevé de témoin et "
+                     "les témoins qui relancent la garde sont sautés. La garde ne rend pas vert sous cette variable (code 3).")
+_UN_DEPASSEMENT = "1 dépassement(s) de plafond (trous du lexique, hors-regard, ou orphelines)."
+_AVEU = " : une chaîne « ' » ou « \" » se termine sur une fin de ligne — le lecteur JavaScript a PERDU LA SYNCHRONISATION"
+_SANS_RELEVE = "arbre de témoin sans relevé de témoin"
+_ARBRE_SANS_RELEVE = ("::error::`LEXIQUE_TEMOIN_ARBRE_JUGE` est posée sans `LEXIQUE_TEMOIN_RELEVE_DES_PLANCHERS` : un arbre "
+                      "de témoin se juge avec un relevé de témoin, jamais avec le vrai, et la garde n'y rend jamais vert. "
+                      "La garde refuse de conclure.")
+# (nom, options de l'arbre, arguments de la garde, rc attendu, morceaux qu'UNE MÊME ligne porte (par ligne attendue),
+# dernière ligne non vide)
+_EXCES_UNE_COMPOSABLE = ("1 sont INDÉCIDABLES — 0 dont le texte est ailleurs dans le dépôt hors d'un puits reconnu, 1 "
+                         "qu'un littéral de bord pourrait composer — et 0 sont des ORPHELINES PROUVÉES")
+# Les LITTÉRAUX de l'arbre concordant, en dur : 150 libellés et la légende hors-regard de `app.js`, quatre chaînes du
+# registre, et deux textes de `web/index.html` : `Exécuter` et le saut de ligne entre deux balises (le relevé est un
+# ensemble, ce saut de ligne y compte une fois). Le nombre d'octets du corpus, lui,
+# dépend du nombre de modules que `PLAFOND_DE_TROUS` nomme (chacun est un fichier vide) : il n'est pas écrit ici, il
+# est RECOUPÉ entre la voie de la mesure en fond et celle du fil du verdict (`--mesure-des-planchers`).
+LITTERAUX_DE_L_ARBRE_D_ESSAI = 157
+_CORPUS_DERIVE = "Corpus dérivé : "
+_LITTERAUX_DERIVES = f" octets, {LITTERAUX_DE_L_ARBRE_D_ESSAI} littéraux de l'arbre servi"
+_MESURE_DE_L_ARBRE = "mesure des planchers de l'arbre"
+_RELEVE_ECRIT = "relevé hors-regard écrit dans l'arbre"
+# Le préfixe de la ligne de mesure, en dur : un préfixe renommé dans le code jugé rougit ici, il n'est pas suivi.
+_PREFIXE_DE_LA_MESURE = "MESURE DES PLANCHERS "
+CAS_DU_REGISTRE_JOUES_PAR_MAIN = (
+    ("registre concordant", {}, [], 3,
+     (("Surface exempte : la définition `const HELP` de help.js — ",), (_CORPUS_DERIVE, _LITTERAUX_DERIVES)),
+     _VERT_SOUS_TEMOIN),
+    ("aveu du registre dans un module", {"aveu_dans": "state.js"}, [], 2,
+     (("::error::state.js:ligne 1", _AVEU),), _REFUS_SUR_AVEU),
+    ("aveu du registre dans le lexique", {"aveu_dans": "i18n.js"}, [], 2,
+     (("::error::i18n.js:ligne 1", _AVEU),), _REFUS_SUR_AVEU),
+    # L'AVEU DANS LA PORTÉE DU REGISTRE : les deux cas ci-dessus refusent aussi par le découpeur des modules ; les deux
+    # suivants (face anglaise, face française) sont les seuls où rien d'autre que les aveux du registre ne refuse
+    # (aveux jetés : rc 3, la garde conclut).
+    ("aveu dans la portée du registre", {"registre": REGISTRE_AVOUANT_DE_L_ARBRE_D_ESSAI}, [], 2,
+     (("::error::help.js:ligne 3", _AVEU),), _REFUS_SUR_AVEU),
+    ("aveu dans la face française du registre", {"registre": REGISTRE_AVOUANT_EN_FRANCAIS_DE_L_ARBRE_D_ESSAI}, [], 2,
+     (("::error::help.js:ligne 2", _AVEU),), _REFUS_SUR_AVEU),
+    ("registre absent", {"registre": "n.textContent = 'Exécuter';\n"}, [], 2, (), _NON_DERIVABLE),
+    ("registre en double", {"en_double": True}, [], 2, (), _NON_DERIVABLE),
+    ("registre vide", {"registre": "const HELP = {};\nn.textContent = 'Texte fabriqué hors du registre vide';\n"}, [], 1,
+     (("::error::help.js : 1 chaîne(s) affichée(s) sans entrée au lexique, plafond 0 ",
+       "« Texte fabriqué hors du registre vide »"),), _UN_DEPASSEMENT),
+    ("clé orpheline", {"orpheline": True}, [], 1,
+     (("::error::lexique : 1 ORPHELINE(S) PROUVÉE(S), plafond 0 — « Clé fabriquée que rien n'écrit »",),),
+     _UN_DEPASSEMENT),
+    # LES LITTÉRAUX DÉPARTAGENT ORPHELINE ET INDÉCIDABLE : une clé que rien n'écrit en entier, mais dont un littéral de
+    # l'arbre servi forme le bord (la légende de `app.js`, le bouton de `web/index.html`), est indécidable — vert sous
+    # le relevé de témoin. Si les littéraux d'une des deux sources ne sont plus lus, la même clé est accusée (rc 1).
+    ("clé composée par un littéral JavaScript", {"cles_en_plus": (f"{HORS_REGARD_DE_L_ARBRE_D_ESSAI} en suite",)}, [],
+     3, ((_EXCES_UNE_COMPOSABLE,),), _VERT_SOUS_TEMOIN),
+    ("clé composée par un littéral de web/index.html", {"cles_en_plus": ("Exécuter la fabrique",)}, [], 3,
+     ((_EXCES_UNE_COMPOSABLE,),), _VERT_SOUS_TEMOIN),
+    # L'ORDRE DES REFUS : la mesure des modules (ici en échec, lexique absent) est lue APRÈS le refus du relevé
+    # hors-regard absent — le seul cas qui l'épingle est « relevé hors-regard absent, mesure en échec ». Sans registre
+    # dérivable, la mesure en fond ne mesure rien (`_mesure_des_modules`) : les cas « registre non dérivable … »
+    # épinglent seulement que ce refus-là sort avant celui du relevé hors-regard et avant toute lecture du lexique.
+    ("relevé hors-regard absent, mesure saine", {"releve_hr": False}, [], 2, (), _HORS_REGARD_ABSENT),
+    ("relevé hors-regard absent, mesure en échec", {"releve_hr": False, "lexique": False}, [], 2, (),
+     _HORS_REGARD_ABSENT),
+    ("registre non dérivable, lexique absent", {"en_double": True, "lexique": False}, [], 2, (), _NON_DERIVABLE),
+    ("registre non dérivable et relevé absent, lexique présent", {"en_double": True, "releve_hr": False}, [], 2, (),
+     _NON_DERIVABLE),
+    ("registre non dérivable et relevé absent, lexique absent",
+     {"en_double": True, "releve_hr": False, "lexique": False}, [], 2, (), _NON_DERIVABLE),
+    # LES MODES QUI NE MESURENT PAS EN FOND, OU QUI ÉCRIVENT. `--mesure-des-planchers` mesure dans le fil du verdict :
+    # registre, modules et corpus y sont lus sur l'arbre jugé, pas sur le dépôt (registre absent : refusé ; mesures :
+    # population et clés vivantes en dur, corpus recoupé avec celui du cas concordant). `--relever` écrit le relevé
+    # hors-regard DANS l'arbre jugé : le fichier écrit est comparé au relevé fabriqué de l'arbre concordant.
+    (_MESURE_DE_L_ARBRE, {}, ["--mesure-des-planchers"], 3,
+     ((_PREFIXE_DE_LA_MESURE, '"cles_vivantes": 151', '"population": 151'),), _VERT_SOUS_TEMOIN),
+    ("mesure des planchers, registre absent", {"registre": "n.textContent = 'Exécuter';\n"}, ["--mesure-des-planchers"],
+     2, (), _NON_DERIVABLE),
+    # Le même aveu dans la portée du registre, mesuré dans le fil du verdict : refusé, et la mesure n'est pas imprimée
+    # (aveux jetés : le geste de relevé recevrait la mesure d'un registre lu à moitié).
+    ("mesure des planchers, aveu dans la portée du registre", {"registre": REGISTRE_AVOUANT_DE_L_ARBRE_D_ESSAI},
+     ["--mesure-des-planchers"], 2, (("::error::help.js:ligne 3", _AVEU),), _REFUS_SUR_AVEU),
+    (_RELEVE_ECRIT, {"releve_hr": False}, ["--relever"], 3,
+     (("relevé écrit : ", " module(s), 1 libellé(s) hors-regard -> "),), _VERT_SOUS_TEMOIN),
+)
+# Le relevé des planchers donné aux témoins : population et clés vivantes de l'arbre concordant, EN DUR (150 libellés
+# de `app.js` et la clé témoin de `web/index.html`, toutes au lexique). Le corpus seul est mesuré — voir plus haut ; sa
+# valeur est épinglée par le recoupement, et les littéraux en dur par le cas concordant.
+POPULATION_DE_L_ARBRE_D_ESSAI = CLES_VIVANTES_DE_L_ARBRE_D_ESSAI = 151
+
+
+def lancer_les_temoins_du_registre() -> tuple[str, dict]:
+    """Fabrique un arbre par cas et lance la garde sur chacun ; rend (répertoire à retirer, cas -> (arbre, futur)).
+    Le relevé des planchers est celui de l'arbre CONCORDANT : ses trois planchers et son plafond de retard tiennent."""
+    racine = tempfile.mkdtemp(prefix="lexique-registre-")
+    futurs: dict = {}
+    try:
+        concordant = _arbre_d_essai_du_registre(os.path.join(racine, "mesure"))
+        releve = {"commit": COMMIT_TEMOIN, "date": "2026-01-02", "corpus": len(corpus_du_depot(concordant)[0]),
+                  "population": POPULATION_DE_L_ARBRE_D_ESSAI, "cles_vivantes": CLES_VIVANTES_DE_L_ARBRE_D_ESSAI}
+        futurs["concordant"] = concordant
+        for i, (nom, options, argv, *_attendus) in enumerate(CAS_DU_REGISTRE_JOUES_PAR_MAIN):
+            arbre = _arbre_d_essai_du_registre(os.path.join(racine, f"cas-{i}"), **options)
+            futurs[nom] = (arbre, lancer(jouer_la_garde, argv, releve, {ENV_TEMOIN_ARBRE_JUGE: arbre}))
+        # L'ARBRE SANS RELEVÉ DE TÉMOIN : refusé avant toute lecture, le vrai relevé jamais ouvert (variable vidée).
+        futurs[_SANS_RELEVE] = (concordant, lancer(jouer_la_garde, [], releve, {ENV_TEMOIN_ARBRE_JUGE: concordant,
+                                                                                ENV_TEMOIN_RELEVE_DES_PLANCHERS: ""}))
+    except Exception as e:  # un arbre qui ne se fabrique pas est un témoin absent, dit par son nom
+        futurs["fabrication"] = e
+    return racine, futurs
+
+
+def _lire_json(chemin: str):
+    try:
+        with open(chemin, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as e:
+        return f"illisible ({type(e).__name__})"
+
+
+def juger_les_temoins_du_registre(lances: tuple[str, dict]) -> list[str]:
+    racine, futurs = lances
+    errs: list[str] = []
+    corpus_par_voie: dict[str, str] = {}
+    try:
+        if "fabrication" in futurs:
+            errs.append(f"témoins du REGISTRE D'AIDE JOUÉS PAR `main` : arbres non fabriqués ({futurs['fabrication']!r}).")
+        for nom, _options, argv, rc_attendu, lignes_attendues, derniere_attendue in CAS_DU_REGISTRE_JOUES_PAR_MAIN:
+            if nom not in futurs:
+                continue
+            arbre, futur = futurs[nom]
+            rc, sortie, ouvert, _ = futur.result()
+            lignes = [l for l in sortie.splitlines() if l.strip()]
+            mode = "dans le fil du verdict" if "--mesure-des-planchers" in argv else "en fond"
+            manquantes = [m for m in ((f"arbre de témoin jugé — mesure {mode}",), *lignes_attendues)
+                          if not any(all(x in l for x in m) for l in lignes)]
+            derniere = lignes[-1] if lignes else ""
+            # Un refus (rc 2) n'imprime aucune ligne de mesure : la clause tient que le refus sort AVANT l'impression
+            # de la mesure dans `main` (une mesure imprimée puis refusée rougit). Le geste de relevé ne lirait pas
+            # cette ligne de toute façon (`mesurer_un_arbre` rejette tout rc non nul) : c'est l'ordre qui est tenu.
+            if rc_attendu == 2:
+                manquantes += [("aucune ligne « MESURE DES PLANCHERS »",)] * any(
+                    l.startswith("MESURE DES PLANCHERS ") for l in lignes)
+            if rc != rc_attendu or manquantes or derniere != derniere_attendue or ouvert:
+                errs.append(f"témoin du REGISTRE D'AIDE JOUÉ PAR `main` — {nom} : rc={rc} (attendu {rc_attendu}), "
+                            f"ligne(s) absente(s) {manquantes}, dernière ligne {derniere!r} (attendue "
+                            f"{derniere_attendue!r}), vrai relevé ouvert {ouvert}. Fin de sortie : {sortie[-400:]!r}")
+            if nom == "registre concordant":
+                corpus_par_voie["en fond"] = next((l.split(_CORPUS_DERIVE, 1)[1].split(" octets", 1)[0]
+                                                   for l in lignes if _CORPUS_DERIVE in l), "absent")
+            elif nom == _MESURE_DE_L_ARBRE:
+                mesures = next((l[len(_PREFIXE_DE_LA_MESURE):] for l in lignes
+                                if l.startswith(_PREFIXE_DE_LA_MESURE)), "")
+                lu = _lire_json_texte(mesures)
+                corpus_par_voie["dans le fil du verdict"] = str(lu.get("corpus", "absent")) if isinstance(lu, dict) \
+                    else "absent"
+            elif nom == _RELEVE_ECRIT and "concordant" in futurs:
+                ecrit = _lire_json(chemin_du_releve_hors_regard(arbre))
+                attendu = _lire_json(chemin_du_releve_hors_regard(futurs["concordant"]))
+                if ecrit != attendu or not isinstance(attendu, dict):
+                    errs.append(f"témoin du REGISTRE D'AIDE JOUÉ PAR `main` — {nom} : le relevé lu dans l'arbre jugé "
+                                f"après `--relever` vaut {str(ecrit)[:200]!r}, attendu celui de l'arbre concordant "
+                                f"{str(attendu)[:200]!r} — le geste écrirait ailleurs que dans l'arbre qu'il a mesuré.")
+        if len(corpus_par_voie) == 2 and (len(set(corpus_par_voie.values())) != 1
+                                          or not all(v.isdigit() for v in corpus_par_voie.values())):
+            errs.append(f"témoin du REGISTRE D'AIDE JOUÉ PAR `main` — corpus de l'arbre concordant par les deux voies "
+                        f"{corpus_par_voie} : la mesure en fond et celle du fil du verdict doivent lire le même arbre.")
+        if _SANS_RELEVE in futurs:
+            rc, sortie, ouvert, _ = futurs[_SANS_RELEVE][1].result()
+            lignes = [l for l in sortie.splitlines() if l.strip()]
+            if rc != 2 or lignes != [_ARBRE_SANS_RELEVE] or ouvert:
+                errs.append(f"témoin du REGISTRE D'AIDE JOUÉ PAR `main` — {_SANS_RELEVE} : rc={rc} (attendu 2), sortie "
+                            f"{lignes[-3:]!r} (attendue la seule ligne {_ARBRE_SANS_RELEVE!r}), vrai relevé ouvert {ouvert}.")
+    finally:
+        shutil.rmtree(racine, ignore_errors=True)
+    return errs
+
+
+def _lire_json_texte(texte: str):
+    try:
+        return json.loads(texte)
+    except ValueError:
+        return None
 
 
 def valider_les_planchers(jouer_les_enfants: bool) -> list[str]:
@@ -3406,6 +3691,8 @@ def valider_instrument(jouer_les_enfants: bool = True) -> list[str]:
     faces = lancer(jouer_la_garde, [], {"commit": COMMIT_TEMOIN, "date": "2026-01-02",
                                         **{c: 20 for c, _ in GRANDEURS_DES_PLANCHERS}},
                    {ENV_TEMOIN_FACES_ET_CONSEQUENCES: "1"}) if jouer_les_enfants else None
+    # Les témoins du registre d'aide sur arbres fabriqués partent ensuite, et tournent pendant ceux des planchers.
+    registre_joue = lancer_les_temoins_du_registre() if jouer_les_enfants else None
     errs += valider_les_planchers(jouer_les_enfants)
     # `P11.8-i` — L'ÉNUMÉRATION DES NŒUDS SE VALIDE DANS LES DEUX SENS, SUR DES ENTRÉES FABRIQUÉES.
     coupe = noeuds_a_cheval(CORPUS_NOEUD_A_CHEVAL[0], set())
@@ -3607,6 +3894,8 @@ def valider_instrument(jouer_les_enfants: bool = True) -> list[str]:
                         f"1), régression(s) absente(s) {absentes}, vrai relevé ouvert {ouvert} — l'appel de "
                         f"`faces_orphelines`/`consequences_hors_faces` dans `mesurer`, ou leur boucle dans `main`, "
                         f"est coupé : les deux règles ne jugent plus l'arbre. Fin de sortie : {sortie[-300:]!r}")
+    if registre_joue is not None:
+        errs += juger_les_temoins_du_registre(registre_joue)
     lex = cles_du_lexique('const I18N_EN = {\n  "Clé un": "Key one", "Clé deux": "Key two",\n  // c\n  "Clé trois": "Key three",\n  "Clé\\u00a0quatre": "Key four",\n};')
     if lex != {"Clé un", "Clé deux", "Clé trois", "Clé\xa0quatre"}:
         errs.append(f"témoin : lecture du lexique fausse : {sorted(lex)}")
@@ -3616,21 +3905,22 @@ def valider_instrument(jouer_les_enfants: bool = True) -> list[str]:
 # ---------------------------------------------------------------------------------------------
 # Mesure sur l'arbre réel.
 # ---------------------------------------------------------------------------------------------
-def mesurer(registre: tuple[str, str] | None) -> tuple[dict[str, dict], set[str], dict[str, list[str]]]:
+def mesurer(registre: tuple[str, str] | None, web: str = WEB) -> tuple[dict[str, dict], set[str], dict[str, list[str]]]:
     """`registre` = (module, texte sans commentaires) : ce module est jugé HORS de la portée de `const HELP`.
-    Le 3e retour = LES AVEUX DE PERTE DE SYNCHRONISATION du découpeur, `module -> [« motif, ligne N »]`."""
-    with open(LEXIQUE, encoding="utf-8") as fh:
+    Le 3e retour = LES AVEUX DE PERTE DE SYNCHRONISATION du découpeur, `module -> [« motif, ligne N »]`.
+    `web` est le `web/` de l'arbre JUGÉ (`arbre_juge`), lexique compris."""
+    with open(os.path.join(web, "i18n.js"), encoding="utf-8") as fh:
         cles = cles_du_lexique(fh.read())
     resultats: dict[str, dict] = {}
     desynchronisations: dict[str, list[str]] = {}
-    entrees: list[tuple[str, str | None]] = [(f, None) for f in sorted(os.listdir(WEB))]
+    entrees: list[tuple[str, str | None]] = [(f, None) for f in sorted(os.listdir(web))]
     if os.environ.get(ENV_TEMOIN_FACES_ET_CONSEQUENCES) == "1":
         entrees.append((MODULE_TEMOIN_FACES_ET_CONSEQUENCES, CORPUS_TEMOIN_JOUE_PAR_MAIN))
     for f, fabrique in entrees:
         if fabrique is not None:
             src = fabrique
         else:
-            chemin = os.path.join(WEB, f)
+            chemin = os.path.join(web, f)
             if f == "sw.js" or not (f.endswith(".js") or f == "index.html"):
                 continue
             with open(chemin, encoding="utf-8") as fh:
@@ -3700,7 +3990,8 @@ def main(argv: list[str]) -> int:
     """Le verdict de `juger`, sauf un : sous `ENV_TEMOIN_RELEVE_DES_PLANCHERS`, la garde ne rend JAMAIS 0. La
     variable fait sauter les témoins qui relancent la garde et remplace le vrai relevé : posée hors d'un témoin,
     elle rendrait vert un arbre que l'instrument n'a pas jugé entier. Aucun témoin n'attend 0 sous elle, et
-    `juger` n'y imprime pas sa ligne de verdict : rien de ce qui précède ce refus ne se lit comme un vert."""
+    `juger` n'y imprime pas sa ligne de verdict : rien de ce qui précède ce refus ne se lit comme un vert.
+    `ENV_TEMOIN_ARBRE_JUGE` n'est admise qu'avec elle (`juger` refuse sinon) : un arbre fabriqué ne rend pas vert."""
     code = juger(argv)
     if code == 0 and os.environ.get(ENV_TEMOIN_RELEVE_DES_PLANCHERS):
         print(f"::error::`{ENV_TEMOIN_RELEVE_DES_PLANCHERS}` est posée : le relevé lu est un relevé de témoin et les "
@@ -3727,8 +4018,20 @@ def juger(argv: list[str]) -> int:
     admettre_la_baisse = "--admettre-la-baisse" in argv
     mesure_des_planchers = "--mesure-des-planchers" in argv
 
-    en_fond = None if (sous_un_temoin() or mesure_des_planchers or relever_planchers or admettre_la_baisse) \
-        else mesurer_en_fond()
+    if os.environ.get(ENV_TEMOIN_ARBRE_JUGE) and not os.environ.get(ENV_TEMOIN_RELEVE_DES_PLANCHERS):
+        print(f"::error::`{ENV_TEMOIN_ARBRE_JUGE}` est posée sans `{ENV_TEMOIN_RELEVE_DES_PLANCHERS}` : un arbre de "
+              f"témoin se juge avec un relevé de témoin, jamais avec le vrai, et la garde n'y rend jamais vert. La "
+              f"garde refuse de conclure.")
+        return 2
+    arbre = arbre_juge()
+    web_juge = os.path.join(arbre, "web")
+    releve_hr_chemin = chemin_du_releve_hors_regard(arbre)
+    en_fond = None if ((sous_un_temoin() and not os.environ.get(ENV_TEMOIN_ARBRE_JUGE))
+                       or mesure_des_planchers or relever_planchers or admettre_la_baisse) \
+        else mesurer_en_fond(arbre)
+    if os.environ.get(ENV_TEMOIN_ARBRE_JUGE):
+        # Les témoins du registre exigent cette ligne : ils n'éprouvent la mesure en fond que si elle a bien tourné.
+        print(f"arbre de témoin jugé — mesure {'en fond' if en_fond is not None else 'dans le fil du verdict'}")
     errs = valider_instrument(jouer_les_enfants=not mesure_des_planchers)
     if errs:
         for e in errs:
@@ -3769,11 +4072,10 @@ def juger(argv: list[str]) -> int:
         releve_pl = lu_pl
 
     if en_fond is not None:
-        aveux_du_registre, registre, mesure_des_modules = en_fond[0].result()
+        aveux_du_registre, registre = en_fond[0].result()
     else:
         aveux_du_registre = {}
-        registre = registre_d_aide(aveux_du_registre)
-        mesure_des_modules = None
+        registre = registre_d_aide(aveux_du_registre, web_juge)
     if aveux_du_registre and refuser_sur_aveu("lexique", aveux_du_registre):
         return 2
     if registre is None:
@@ -3782,7 +4084,7 @@ def juger(argv: list[str]) -> int:
         return 2
     # Le module du registre est jugé au plafond zéro hors de la portée exempte (entrée dérivée, pas nommée).
     plafonds = {**PLAFOND_DE_TROUS, registre[0]: 0}
-    releve_hr = releve_hors_regard()
+    releve_hr = releve_hors_regard(releve_hr_chemin)
     if releve_hr is None and not relever:
         print(f"::error::le relevé des libellés hors-regard (`{os.path.basename(RELEVE_HORS_REGARD_FICHIER)}`) est absent ou "
               f"illisible : la garde refuse de conclure. `--relever` l'écrit à partir de la mesure du jour (`P8.27-g`).")
@@ -3791,7 +4093,8 @@ def juger(argv: list[str]) -> int:
     plafonds_hr = {**{m: len(v) for m, v in releve_hr.items()}, registre[0]: 0}
     if os.environ.get(ENV_TEMOIN_FACES_ET_CONSEQUENCES) == "1":  # le module fabriqué est jugé au plafond zéro
         plafonds[MODULE_TEMOIN_FACES_ET_CONSEQUENCES] = plafonds_hr[MODULE_TEMOIN_FACES_ET_CONSEQUENCES] = 0
-    resultats, cles, desynchronisations = mesurer(registre) if mesure_des_modules is None else mesure_des_modules
+    # La mesure des modules est lue ICI, après les trois refus qui la précédaient avant qu'elle ne parte en fond.
+    resultats, cles, desynchronisations = mesurer(registre, web_juge) if en_fond is None else en_fond[1].result()
     if desynchronisations:
         for m, aveux in sorted(desynchronisations.items()):
             for a in aveux:
@@ -3825,7 +4128,7 @@ def juger(argv: list[str]) -> int:
         # LE RELEVÉ EST ÉCRIT DEPUIS LA MESURE DU JOUR, jamais à la main : c'est le seul geste qui accepte un libellé
         # hors-regard neuf ou en retire un disparu. Il se fait en connaissance de cause (`P8.27-g`).
         contenu = {m: sorted(r["hors_regard"]) for m, r in sorted(resultats.items())}
-        with open(RELEVE_HORS_REGARD_FICHIER, "w", encoding="utf-8") as fh:
+        with open(releve_hr_chemin, "w", encoding="utf-8") as fh:
             json.dump(contenu, fh, ensure_ascii=False, indent=1)
             fh.write("\n")
         print(f"relevé écrit : {len(contenu)} module(s), {sum(len(v) for v in contenu.values())} libellé(s) hors-regard "
@@ -3860,7 +4163,7 @@ def juger(argv: list[str]) -> int:
     # L'EXCÈS : la moitié que cette garde ne mesurait pas. Son corpus est relu ICI, après les sorties courtes
     # (`--trous`, `--hors-regard`) qui n'en ont pas besoin ; quand la mesure du parent tourne en fond pendant les
     # témoins (`mesurer_en_fond`), il y a été lu dès le départ et n'est pas relu.
-    corpus, litteraux = corpus_du_depot() if en_fond is None else en_fond[1].result()
+    corpus, litteraux = corpus_du_depot(arbre) if en_fond is None else en_fond[2].result()
     vivantes = {c for r in resultats.values() for c in r["couvertes_liste"] if c in cles}
     hors_regard_global = {h for r in resultats.values() for h in r["hors_regard"]}
     # En `--mesure-des-planchers`, aucun plancher ne s'applique : c'est la mesure qui en fondera un, et le geste

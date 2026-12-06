@@ -110,6 +110,14 @@ on the next cycle (`P7.20-m`).
    cold_seal ». The second is expected when the hot archive
    is older than the last sealing: those days are still in the restored hot database and aging seals
    them again. Prefer the most recent hot archive, which names the most cold days.
+   When aging writes such a day again, the file put back under the same name is never overwritten:
+   the daemon renames it in place with the suffix `.mis-de-cote-<n>`, says so in the `[cold]` log, and
+   the escrow plan counts it at every cycle (« fichier(s) froid(s) mis de côté »). Each set-aside file
+   takes the first free `<n>`, counting from 0 and filling a gap left by a removed file, so none
+   replaces another; a daemon stop between a publication and its row
+   also leaves one, one per stop. A set-aside file is never read, never copied to the destination, and
+   never deleted by the daemon. The operator keeps it if an investigation needs it (it is still
+   encrypted under the tenant key), otherwise removes it once the day is sealed again.
 4. **The binary must carry the feature.** A `plume-daemon` built without `--features cold_tier` ignores
    `/data/cold` and still declares the `PLUME_COLD_*` variables — that is the `P4.5-a` defect, which stayed three
    days in production. **The check, and it is the binary itself that answers** — to run BEFORE dropping
@@ -286,7 +294,18 @@ environment, day and sequence bound inside the encrypted file must match the `co
 names it, so a file moved from another day, sequence or environment is refused. A refused day is
 never served as empty: the read of its events fails and says the cold read was not made. An
 aggregate served by the cold pre-aggregate opens no file: a replaced file does not change it, and it
-says nothing about it. That row, finally, comes
+says nothing about it. The row also carries the SHA-256 digest of the file as published (encrypted),
+written in the same transaction as the row: every cold read compares it after the identity check, and
+aging compares it before it deletes anything from the hot database, so an earlier version of the same
+file, with the same identity but another content, is refused. A row sealed before the digest existed
+(empty column) is still read: it ties the file to its row by identity only, and the escrow plan counts
+such rows at every cycle (« jour-file(s) scellé(s) sans condensé »). The local escrow copies each file
+while checking that digest, and a copy left under the same key with another content (a day sealed
+again) is set aside under the destination, then copied again (a copy attempt that publishes nothing
+puts the earlier copy back under its key); `cold-backup-plan`, which only sees keys, reports it as
+« copie(s) à l'abri non confirmée(s) » and does not emit it, unless the executor gives on its input,
+after the key and a tab, the object's SHA-256 in hexadecimal: equal to the seal's digest, the copy
+counts as escrowed. That row, finally, comes
 from the restored hot archive and is worth what the archive is worth. What the operator checks: the
 tenant key is the one the database opens with, the hot archive's signature was verified (an archive
 admitted by `--allow-unsigned`, or by the revoked-key lever, vouches for nothing about the cold days

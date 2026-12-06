@@ -1994,7 +1994,9 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
     // SÉLECTION PURE, aucun accès S3/mc/copie ici : le sidecar garde `mc`). Le tier froid est déjà zstd + chiffré
     // age (AEAD) + IMMUABLE dès qu'un jour-file est scellé -> le backup cold = COPIE VERBATIM INCRÉMENTALE des
     // fichiers NOUVELLEMENT scellés absents du remote. Lit les CLÉS d'objets DÉJÀ présentes au remote sur STDIN
-    // (une/ligne — le sidecar y pipe sa sortie `mc ls --recursive`), écrit sur STDOUT UNIQUEMENT `<chemin local>\t
+    // (une/ligne — le sidecar y pipe sa sortie `mc ls --recursive` ; forme facultative `P10.34-t` : la clé, une
+    // tabulation, puis le SHA-256 hexadécimal de l'objet, qui établit le contenu de la copie présente ; la clé seule
+    // d'un jour scellé avec condensé laisse sa copie « non confirmée », dite sur STDERR), écrit sur STDOUT UNIQUEMENT `<chemin local>\t
     // <clé objet>` par fichier À COPIER (le sidecar exécute le `mc cp` un-par-un). Tous les logs -> STDERR.
     //
     // POSTURE DE CONFIANCE (identique à backup-prune-plan) : ZÉRO credential S3, ZÉRO copie/suppression dans le
@@ -2014,12 +2016,11 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
         // -> préfixe "default". Un escrow MULTI-TENANT (mode PLUME_MULTI_TENANT) itérerait les tenants et passerait
         // un préfixe stable par-tenant (basename du db_path) ; hors périmètre de ce sidecar mono-tenant.
         let tenant_prefix = "default";
-        // Clés objets DÉJÀ au remote (STDIN) -> l'ensemble à partir duquel on calcule le DELTA à copier.
-        let remote_keys: std::collections::HashSet<String> = std::io::stdin().lock().lines()
-            .map_while(Result::ok)
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect();
+        // Clés objets DÉJÀ au remote (STDIN) -> l'ensemble à partir duquel on calcule le DELTA à copier. `P10.34-t` —
+        // une ligne peut porter, après une tabulation, le SHA-256 de l'objet (`cold_store::lire_les_cles_distantes`) :
+        // c'est ce qui établit, pour cet exécutant qui seul lit la destination, le contenu d'une copie présente.
+        let distantes = cold_store::lire_les_cles_distantes(std::io::stdin().lock().lines().map_while(Result::ok));
+        let remote_keys = distantes.cles;
         // Ouvre la base du tenant (clé SQLCipher) pour lire l'index cold_seal (métadonnées ; AUCUNE clé de
         // DÉCHIFFREMENT cold requise -> on ne lit AUCUN fichier Parquet). Garde de lisibilité : une clé fausse
         // ferait retourner un plan VIDE silencieux (= trou d'escrow) -> on ÉCHOUE bruyamment (exit 1).
@@ -2038,15 +2039,32 @@ deux compare une PARTIE a un TOUT (mecanisme detaille dans db_ventilation.rs)."
         // établir (index non lu, rétention illisible) ou a écarté (jours expirés) est dit sur STDERR, une ligne par
         // fait, et un index non lu sort en 1 : un STDOUT vide n'y vaut pas « rien à copier ».
         let plan = cold_store::cold_backup_plan(&conn, &conf, now(), &cold_dir, tenant_prefix, &remote_keys);
+        // `P10.34-t` — les copies présentes que le condensé donné de l'objet établit sortent des non confirmées.
+        let mut plan = plan;
+        let etablies = plan.confirmer_par_les_condenses_distants(&distantes.condenses);
         eprintln!(
-            "[cold-backup-plan] remote_keys={} à_copier={}  cold_dir={}  tenant_prefix={tenant_prefix}",
+            "[cold-backup-plan] remote_keys={} à_copier={} contenus_établis_par_condensé={etablies}  cold_dir={}  tenant_prefix={tenant_prefix}",
             remote_keys.len(), plan.items.len(), cold_dir.display());
+        if distantes.condenses_illisibles > 0 {
+            eprintln!(
+                "[cold-backup-plan] {} ligne(s) d'entrée dont le second champ n'est pas un SHA-256 hexadécimal : clé(s) tenue(s) présente(s), contenu non établi",
+                distantes.condenses_illisibles
+            );
+        }
         for aveu in plan.etat.aveux() {
             eprintln!("[cold-backup-plan] {aveu}");
         }
         // Ce que le disque oppose à l'index (fichier sans ligne `cold_seal`, ligne sans fichier) : dit, sortie inchangée.
         for aveu in plan.ecarts.aveux() {
             eprintln!("[cold-backup-plan] {aveu}");
+        }
+        // `P10.34-t` — ce que le plan sait du contenu : jours scellés sans condensé, copies présentes dont le contenu
+        // n'est pas établi (ce plan ne voit que des clés : il ne les émet pas, il les dit), fichiers mis de côté.
+        for aveu in plan.contenu.aveux() {
+            eprintln!("[cold-backup-plan] {aveu}");
+        }
+        if plan.contenu.copies_non_confirmees > 0 {
+            eprintln!("[cold-backup-plan] {}", cold_store::MOYEN_D_ETABLIR_UNE_COPIE);
         }
         // STDOUT = SEULEMENT `<chemin local>\t<clé objet>` par fichier à copier (contrat : rien d'autre sur stdout).
         let mut out = String::new();

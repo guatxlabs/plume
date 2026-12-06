@@ -1323,7 +1323,7 @@ jobs:
           # `P10.33-i` (2026-10-28) : +1, le MÊME que sur `EXPECTED_TESTS` — écart INCHANGÉ.
           # Vagues AW, AX et AY (2026-10-28) : +88, soit les +81 d'`EXPECTED_TESTS` et sept témoins froids de `P10.5-p` —
           # écart 343 -> 350. La dérivation est écrite auprès d'`EXPECTED_TESTS`, une seule fois.
-          EXPECTED_COLD_TESTS: "5383"
+          EXPECTED_COLD_TESTS: "5427"
           EXPECTED_DEFAULT_TESTS: ${{ env.EXPECTED_TESTS }}
         run: |
           set -euo pipefail

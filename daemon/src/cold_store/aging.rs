@@ -883,7 +883,9 @@ fn phase2_delete(db: &Arc<Mutex<Connection>>, cold_dir: &Path, env_id: &str, day
         }
         let path = file_path(cold_dir, env_id, day, f.seq);
         let ident = FileIdent { env_id, day, seq: f.seq, ts_min: f.ts_min, ts_max: f.ts_max };
-        verify_parquet_rows(&path, f.expected as usize, Some(ident), pass)
+        // `P10.34-t` — et le condensé du fichier contre celui de sa ligne, quand elle en porte un : un fichier qui n'est
+        // pas celui que le sceau désigne n'autorise aucune suppression du chaud (le jour reste SUSPENDU, rien retiré).
+        verifier_et_ouvrir(&path, f.expected as usize, Some(ident), f.condense.as_ref(), pass)
             .map_err(|e| format!("fichier scellé seq {} invalide au delete (SUSPENDU): {e}", f.seq))?;
         // COMPTE (`P10.5-a`) : le chiffre publié est celui que le DELETE a RENDU, jamais `f.expected` — un
         // re-run idempotent supprime zéro ligne pour un seal qui en annonce des milliers.

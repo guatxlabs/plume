@@ -11723,7 +11723,14 @@ fn p7_20f_l_escrow_local_copie_verbatim_et_ne_recopie_jamais() {
     // Rejouer : la destination est la mémoire — rien à copier, les deux clés sont vues.
     let r2 = { let c = db.lock(); escrow_local::mettre_a_l_abri_les_jours_froids(&c, &cbp_conf(), CBP_N, &cold, "default", &destination) };
     assert_eq!((r2.deja_a_l_abri, r2.a_copier, r2.copies), (2, 0, 0), "{}", r2.phrase());
-    assert!(!r2.a_quelque_chose_a_dire(), "un cycle sans jour neuf n'a rien à dire : {}", r2.phrase());
+    // `P10.34-t` — un cycle sans jour neuf n'a rien à dire, SAUF les deux lignes scellées sans condensé (`seal0_k`
+    // écrit une ligne d'avant le condensé), comptées et dites à chaque cycle.
+    assert_eq!(
+        r2.phrase(),
+        "2 jour(s) froid(s) déjà à l'abri, 0 à copier, 0 copié(s) (0 octets), 2 jour-file(s) scellé(s) sans condensé : lu(s) comme avant, \
+         lié(s) au sceau par l'identité seule (scellé(s) avant le condensé du contenu)",
+        "un cycle sans jour neuf ne dit que les lignes sans condensé"
+    );
     // Un troisième jour scellé : lui seul est copié.
     seal0_k(&db, "staging", 100, 2, 1, 2);
     touch_cold_file(&cold, "staging", 100, 0);
@@ -11869,3 +11876,5 @@ mod seals_illisibles_jamais_absents;
 // `P10.29-w` (vague BB) — `HorizonDeLecture::lire` libère son point de sauvegarde sur chaque issue, échecs compris.
 mod horizon_libere_sur_l_echec;
 mod authenticite_d_un_jour_froid_restaure; // `P10.34-t` — ce qui établit qu'un jour froid remis en place est celui que ce démon a scellé.
+mod contenu_d_un_jour_froid_lie_au_sceau; // `P10.34-t` — le contenu d'un jour froid lié à sa ligne cold_seal (condensé, mise de côté, escrow, fin de phase).
+mod mises_de_cote_distinctes_et_publication_defaite; // `P10.34-t` — une mise de côté n'en écrase jamais une autre ; chaque bras qui défait une publication ou remet une copie d'avant.

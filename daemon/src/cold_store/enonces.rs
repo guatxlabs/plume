@@ -177,6 +177,21 @@ pub(super) const SQL_SEALS_DU_JOUR: &str =
     "SELECT seq, expected_rows, purged, max_id, ts_min, ts_max, lo_ts, lo_id, hi_id, last_file, dim_stats \
      FROM cold_seal WHERE env_id=?1 AND day=?2 ORDER BY seq";
 
+/// (6 bis) `P10.34-t` — LE MÊME, AVEC LE CONDENSÉ du fichier publié (colonne 11), que chaque lecture compare avant de
+/// servir. C'est lui que la passe et les lecteurs exécutent ; `seal::seals_du_jour` se replie sur (6) quand la table,
+/// créée par un binaire d'avant, n'a pas encore la colonne (« no such column », jamais une autre erreur). La sonde
+/// mesure (6) : même table, même index, même plan, une colonne de moins.
+pub(super) const SQL_SEALS_DU_JOUR_ET_CONDENSE: &str =
+    "SELECT seq, expected_rows, purged, max_id, ts_min, ts_max, lo_ts, lo_id, hi_id, last_file, dim_stats, condense \
+     FROM cold_seal WHERE env_id=?1 AND day=?2 ORDER BY seq";
+
+/// (8 bis) `P10.34-t` — TOUS LES FICHIERS SCELLÉS ET LEURS DEUX CONDENSÉS, pour le plan d'escrow.
+pub(super) const SQL_TOUS_LES_SEALS_ET_CONDENSES: &str = "SELECT env_id, day, seq, condense, escrow_condense FROM cold_seal";
+
+/// (11) `P10.34-t` — UNE LIGNE DÉSIGNE-T-ELLE CE FICHIER ? Lu par l'écrivain, dans la transaction de publication,
+/// quand le nom final porte déjà un fichier : sans ligne, ce fichier est mis de côté, jamais écrasé.
+pub(super) const SQL_LIGNE_DU_FICHIER: &str = "SELECT 1 FROM cold_seal WHERE env_id=?1 AND day=?2 AND seq=?3";
+
 /// (7) LE DÉTECTEUR DE SEAL BLOQUÉ (phase-2 coincée). Petite table, borné `purged=0`.
 pub(super) const SQL_SEAL_BLOQUE: &str =
     "SELECT COUNT(*), COUNT(DISTINCT env_id||'/'||day), COALESCE(MIN(sealed_ts),0) \

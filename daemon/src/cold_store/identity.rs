@@ -22,7 +22,8 @@ use super::*;
 use std::path::Path;
 
 use parquet::file::metadata::KeyValue;
-use parquet::file::reader::FileReader;
+use parquet::file::reader::{FileReader, SerializedFileReader};
+use bytes::Bytes;
 use parquet::file::writer::SerializedFileWriter;
 
 const COLD_META_ENV_ID: &str = "plume.cold.env_id";
@@ -84,12 +85,53 @@ pub(crate) struct FileIdent<'a> {
 /// liaison (env_id, jour, `seq` — KV metadata DANS l'AEAD) ou ses `ts` (hors `[ts_min, ts_max]` déclaré) ne
 /// correspondent pas. `None` = vérif de compte+décodabilité SEULE (fixtures génériques). Un mismatch -> `Err`,
 /// exactement comme un échec de déchiffrement -> même fail-safe : l'aging NE SUPPRIME RIEN du hot.
+/// `P10.34-t` — depuis le condensé, la production passe par `verifier_et_ouvrir` ; cette forme sert les témoins.
+#[cfg(test)]
 pub(crate) fn verify_parquet_rows(path: &Path, expected: usize, expect_ident: Option<FileIdent<'_>>, pass: &str) -> Result<(), String> {
+    verifier_et_ouvrir(path, expected, expect_ident, None, pass).map(|_| ())
+}
+
+/// `P10.34-t` — LA CAUSE FIXE d'un fichier dont le condensé n'est pas celui que sa ligne `cold_seal` porte : il se
+/// déchiffre, porte la bonne identité, le bon compte et la bonne fenêtre, mais ce n'est pas le fichier scellé (une
+/// version antérieure du même fichier remise à sa place, par exemple). Refusé comme un fichier illisible.
+pub(crate) const CONTENU_DIFFERENT_DU_SCEAU: &str =
+    "contenu différent de celui que la ligne cold_seal a scellé (condensé SHA-256 du fichier chiffré) -> REFUS";
+
+/// `P10.34-t` — VÉRIFIER UN FICHIER CONTRE SON SCEAU ET RENDRE DE QUOI LE LIRE, EN UN SEUL DÉCHIFFREMENT. Les octets
+/// du fichier sont condensés pendant le déchiffrement (`dechiffrer_en_comptant`) ; la vérification d'avant (compte,
+/// identité liée, fenêtre, décodage intégral) joue sur le texte déchiffré, PUIS le condensé est comparé à
+/// `condense_du_sceau` quand la ligne en porte un. Le lecteur rendu est bâti sur les MÊMES octets déchiffrés : ce
+/// qui est servi est exactement ce qui a été vérifié, sans second déchiffrement ni seconde lecture du disque. Rend
+/// aussi le condensé calculé (l'écrivain le scelle). `condense_du_sceau = None` (fichier scellé avant le condensé,
+/// ou temporaire de l'écrivain) : la vérification d'avant seule.
+pub(super) fn verifier_et_ouvrir(
+    path: &Path,
+    expected: usize,
+    expect_ident: Option<FileIdent<'_>>,
+    condense_du_sceau: Option<&Condense>,
+    pass: &str,
+) -> Result<(SerializedFileReader<Bytes>, Condense), String> {
     // DÉCHIFFRE d'abord (fichier chiffré at-rest #18) : une clé fausse / un tag AEAD invalide / une troncature
     // échoue ICI -> `Err` -> l'aging ne supprime RIEN du hot (fail-safe, jamais de perte sur un cold non
     // prouvé LISIBLE). Le déchiffrement AEAD authentifie déjà l'INTÉGRALITÉ des octets ; le décodage intégral
     // ci-dessous (FIX #5) reste une défense EN PROFONDEUR (compte + matérialisation de chaque ligne).
-    let reader = open_cold_reader(path, pass)?;
+    let (octets, condense) = dechiffrer_en_comptant(path, pass)?;
+    verifier_les_lignes(&SerializedFileReader::new(octets.clone()).map_err(pe)?, path, expected, expect_ident)?;
+    if let Some(scelle) = condense_du_sceau {
+        if *scelle != condense {
+            return Err(format!("verify {}: {CONTENU_DIFFERENT_DU_SCEAU}", path.display()));
+        }
+    }
+    Ok((SerializedFileReader::new(octets).map_err(pe)?, condense))
+}
+
+/// Le corps de la vérification d'avant le condensé, sur un texte déjà déchiffré.
+fn verifier_les_lignes(
+    reader: &SerializedFileReader<Bytes>,
+    path: &Path,
+    expected: usize,
+    expect_ident: Option<FileIdent<'_>>,
+) -> Result<(), String> {
     let fmeta = reader.metadata().file_metadata();
     let footer = fmeta.num_rows();
     if footer < 0 || footer as usize != expected {

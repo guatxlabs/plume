@@ -515,6 +515,8 @@ struct SelFile {
     expected: usize,
     ts_min: i64,
     ts_max: i64,
+    /// `P10.34-t` — le condensé que la ligne porte (`None` : scellé avant le condensé).
+    condense: Option<Condense>,
 }
 
 /// Résultat de l'hydratation cold (#18 P2b) : la connexion ÉPHÉMÈRE EN MÉMOIRE portant `cold_event` (lignes
@@ -581,9 +583,9 @@ fn empreinte_de_numerotation(env_id: &str, q_start_ts: i64, q_end_ts: i64, cap: 
 }
 
 /// DÉCODE UN fichier cold (unité PER-FICHIER, appelée par un worker — AUCUN accès à la connexion tenant). Chaîne :
-/// `file_path` -> `verify_parquet_rows` (déchiffre UN fichier borné <= COLD_FILE_MAX_ROWS +
+/// `file_path` -> `verifier_et_ouvrir` (déchiffre UN fichier borné <= COLD_FILE_MAX_ROWS +
 /// décode INTÉGRALEMENT + IDENTITÉ (env,day,seq) + fenêtre ts DU FICHIER — la garantie crash-safety RÉUTILISÉE
-/// verbatim) -> ré-ouvre (2e déchiffrement, coût borné accepté hors chemin chaud) et décode avec PROJECTION ->
+/// verbatim — + condensé du sceau) -> décode avec PROJECTION, sur les mêmes octets déchiffrés ->
 /// garde les lignes `ts ∈ [q_start, q_end]`. Chaque ligne = `Vec<Value>` aligné sur `proj_cols` (ordre canonique).
 /// Toute erreur (déchiffrement/identité/décodage/absence) REMONTE -> fail-closed chez l'appelant (aucune donnée
 /// cold partielle). `ts_idx` = position de "ts" dans `proj_cols` (toujours présent, forcé par l'appelant).
@@ -601,12 +603,13 @@ fn decode_one_file(
     let path = file_path(cold_dir, env_id, f.day, f.seq);
     // GATE crash-safety RÉUTILISÉ : déchiffre+décode INTÉGRALEMENT + lie l'identité (env,day,seq) et la fenêtre
     // ts du fichier. Un fichier corrompu / mauvaise clé / identité étrangère -> Err ICI -> hydratation fail-closed.
+    // `P10.34-t` — et le condensé du fichier contre celui de sa ligne : un fichier qui n'est pas celui que le sceau
+    // désigne est refusé AVANT qu'une ligne en soit servie. Le lecteur rendu porte les octets MÊMES qui ont été
+    // vérifiés (un seul déchiffrement, aucune seconde lecture du disque entre la vérification et le décodage).
     let ident = FileIdent { env_id, day: f.day, seq: f.seq, ts_min: f.ts_min, ts_max: f.ts_max };
-    verify_parquet_rows(&path, f.expected, Some(ident), pass)?;
-    // Extraction PROJETÉE via le DÉCODE COLONNAIRE (P1) : 2e ouverture (le reader parquet exige un accès random
-    // au footer ; verify a déjà prouvé la lisibilité), puis lecture bas-niveau par colonne/row-group — ne
+    let (reader, _) = verifier_et_ouvrir(&path, f.expected, Some(ident), f.condense.as_ref(), pass)?;
+    // Extraction PROJETÉE via le DÉCODE COLONNAIRE (P1) : lecture bas-niveau par colonne/row-group — ne
     // MATÉRIALISE que les colonnes demandées, sans un objet `Row`/`Field` par ligne (le coût dominant en Row-API).
-    let reader = open_cold_reader(&path, pass)?;
     let ncol = proj_cols.len();
     let rows = decode_columnar(&reader, proj_cols)
         .map_err(|e| format!("hydrate {}: décodage colonnaire projeté échoué: {e}", path.display()))?;
@@ -723,7 +726,7 @@ pub(crate) fn hydrate_cold(
                         }
                     }
                 }
-                selected.push(SelFile { day, seq: s.seq, expected: s.expected as usize, ts_min: s.ts_min, ts_max: s.ts_max });
+                selected.push(SelFile { day, seq: s.seq, expected: s.expected as usize, ts_min: s.ts_min, ts_max: s.ts_max, condense: s.condense });
             } else {
                 pruned += 1;
             }

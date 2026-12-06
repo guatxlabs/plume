@@ -43,6 +43,29 @@ pub(super) fn file_path(cold_dir: &Path, env_id: &str, day: i64, seq: i64) -> Pa
     day_dir(cold_dir, env_id).join(format!("{}-{:04}.parquet", ymd_from_day(day), seq))
 }
 
+/// `P10.34-t` — LE SUFFIXE D'UN FICHIER MIS DE CÔTÉ, écrit UNE fois. Quand l'écrivain va publier un jour-file et
+/// que le nom final porte déjà un fichier qu'AUCUNE ligne `cold_seal` ne désigne (base chaude restaurée d'une
+/// archive plus ancienne, arbre froid remis depuis la destination de sauvegarde), ce fichier n'est pas écrasé : il
+/// est renommé, dans le même répertoire, en `<nom du jour-file>.mis-de-cote-<n>`. Ce nom ne finit pas par
+/// `.parquet` : le relevé des fichiers sans ligne et le plan d'escrow ne le prennent jamais pour un jour, et aucun
+/// lecteur ne l'ouvre (une lecture ne vise qu'un chemin bâti par `file_path` depuis une ligne).
+pub(super) const SUFFIXE_MIS_DE_COTE: &str = ".mis-de-cote-";
+
+/// Le `n`-ième nom de mise de côté d'un jour-file (`n` part de 0 ; l'écrivain prend le premier nom libre, jamais un
+/// nom déjà porté : une mise de côté n'en écrase pas une autre).
+pub(super) fn chemin_mis_de_cote(jour_file: &Path, n: u32) -> PathBuf {
+    let nom = jour_file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    jour_file.with_file_name(format!("{nom}{SUFFIXE_MIS_DE_COTE}{n}"))
+}
+
+/// Ce nom d'entrée est-il celui d'un fichier mis de côté (`<AAAA-MM-JJ>-<NNNN>.parquet.mis-de-cote-<n>`) ?
+pub(super) fn est_un_nom_mis_de_cote(nom: &str) -> bool {
+    match nom.split_once(SUFFIXE_MIS_DE_COTE) {
+        Some((jour_file, n)) => jour_file.ends_with(".parquet") && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()),
+        None => false,
+    }
+}
+
 /// RACINE COLD PAR-TENANT (FIX #2) — DÉRIVÉE du `db_path` du tenant, JAMAIS du `PLUME_COLD_DIR` global (qui
 /// est un config PROCESS partagé -> tous les tenants, `env_id='prod'` par défaut, écriraient le MÊME fichier).
 ///  - TENANT DEFAULT / MODE 0 (`db_path` vide OU == PLUME_DB) : comportement HISTORIQUE EXACT — `PLUME_COLD_DIR`

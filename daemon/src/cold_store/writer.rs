@@ -234,50 +234,75 @@ pub(super) fn write_day_files(
         fsync_file(&tmp)?;
         // VERIFY-DÉCHIFFRE+DÉCODE + IDENTITÉ (env,day,seq)+fenêtre ts AVANT rename (FIX #5 + FIX B/P2b) : on ne
         // publie/scelle un fichier que prouvé complet, déchiffrable ET décodable. Sinon rien n'est renommé/scellé.
+        // `P10.34-t` — la MÊME passe condense les octets du temporaire (`verifier_et_ouvrir`) : le condensé scellé
+        // est celui du fichier vérifié, sans relecture de plus.
         let ident = FileIdent { env_id, day, seq, ts_min: meta.ts_min, ts_max: meta.ts_max };
-        if let Err(e) = verify_parquet_rows(&tmp, meta.row_count, Some(ident), pass) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("verify tmp seq {seq} échoué (rien supprimé): {e}"));
-        }
+        let condense = match verifier_et_ouvrir(&tmp, meta.row_count, Some(ident), None, pass) {
+            Ok((_, condense)) => condense,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("verify tmp seq {seq} échoué (rien supprimé): {e}"));
+            }
+        };
         // PUBLICATION ET SCEAU DANS UNE MÊME TRANSACTION D'ÉCRITURE (`P10.34-t`). Le plan d'escrow relit sous ce
         // verrou chaque fichier qu'il a vu sans ligne (`backup::confirmer_sous_le_verrou_d_ecriture`) : un fichier
         // renommé ici n'y paraît donc jamais « présent sans ligne » le temps que la sienne s'écrive. L'ordre ne
         // change pas — renommage, fsync du répertoire, puis la ligne — et un échec avant le COMMIT n'écrit pas la
-        // ligne (le fichier renommé est ré-écrit à la reprise, comme après un arrêt entre renommage et sceau).
+        // ligne : la publication est alors défaite sur le disque (`defaire_la_publication`), et seul un arrêt entre
+        // renommage et sceau laisse un fichier sans ligne, mis de côté à la reprise.
         // La transaction s'ouvre par la forme commune (`ouvrir_sa_transaction`) : un `BEGIN` refusé — verrou tenu
         // ailleurs, ou transaction d'un autre geste pendante sur l'écrivain partagé — est dit au journal `[cold]`
         // avec sa cause et rend `Err` AVANT le renommage. Rien n'est alors annulé : une transaction qui n'est pas
         // celle de ce geste reste la sienne. Le temporaire vérifié reste en place, la reprise le ré-écrit.
+        // Ouverte, elle est tenue par `TransactionDuGeste` : tout échec, et une panique, n'annulent qu'elle.
         let conn = db.lock();
-        if let Err(refus) = crate::handlers::transaction_validee::ouvrir_sa_transaction(&conn, "cold", "publication d'un fichier froid") {
-            return Err(format!("publication du fichier seq {seq} non ouverte, rien renommé ni scellé : {refus}"));
-        }
+        let transaction = match TransactionDuGeste::ouvrir_le_geste(&conn, "publication d'un fichier froid") {
+            Ok(t) => t,
+            Err(refus) => return Err(format!("publication du fichier seq {seq} non ouverte, rien renommé ni scellé : {refus}")),
+        };
+        // Ce que la publication a fait sur le disque, pour le défaire si sa ligne n'est pas validée.
+        let mut mis_de_cote: Option<std::path::PathBuf> = None;
+        let mut renomme = false;
         let publie = (|| -> Result<(), String> {
+            // `P10.34-t` — UN FICHIER SANS LIGNE N'EST JAMAIS ÉCRASÉ : mis de côté d'abord (`mettre_de_cote_un_fichier_sans_ligne`).
+            mis_de_cote = mettre_de_cote_un_fichier_sans_ligne(&conn, &final_path, env_id, day, seq)?;
             std::fs::rename(&tmp, &final_path)
                 .map_err(|e| format!("rename {}->{}: {e}", tmp.display(), final_path.display()))?;
+            renomme = true;
+            // Rend durables le renommage de publication ET une mise de côté qui l'a précédé (même répertoire).
             fsync_dir(&dir)?;
             #[cfg(test)]
             crochet_de_publication::appeler(&final_path);
             // SEAL DURABLE du fichier (purged=0, last_file=0) AVANT tout DELETE — porte l'index d'élagage
             // (ts_min/ts_max), la fenêtre keyset (lo/hi) qui bornera son delete, et le max_id GLOBAL (FIX #1).
-            // REPLACE : idempotent si un seq est ré-écrit au resume (crash post-rename pré-seal) — même contenu,
-            // même seal.
+            // REPLACE : une ligne qui désigne déjà ce seq est remplacée (réécriture sur un fichier que le
+            // vieillissement a scellé). Un fichier renommé avant un arrêt sans que sa ligne s'écrive n'est désigné par
+            // aucune ligne : il a été mis de côté ci-dessus, jamais écrasé.
             // #28 PHASE B — scelle AUSSI les stats/bloom d'élagage dimensionnel (BLOB `dim_stats`) DANS la MÊME
             // ligne de seal, écrites APRÈS le VERIFY (donc un seal EXISTANT ⟹ fichier durable+stats cohérentes).
-            // INSERT OR REPLACE reste idempotent au resume (même contenu -> même stats -> même blob).
+            // `P10.34-t` — et le CONDENSÉ du fichier vérifié, dans la même ligne, donc dans la même transaction : un
+            // échec de la ligne ne laisse pas de condensé seul. `escrow_condense` n'est pas nommé : une ligne neuve ou
+            // remplacée n'a aucune copie établie à la destination.
             conn.execute(
-                "INSERT OR REPLACE INTO cold_seal(env_id,day,seq,expected_rows,sealed_ts,purged,max_id,ts_min,ts_max,lo_ts,lo_id,hi_id,last_file,dim_stats) \
-                 VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9,?10,?11,0,?12)",
-                params![env_id, day, seq, meta.row_count as i64, now(), max_id, meta.ts_min, meta.ts_max, lo_ts, lo_id, meta.hi_id, meta.dim_stats.encode()],
+                "INSERT OR REPLACE INTO cold_seal(env_id,day,seq,expected_rows,sealed_ts,purged,max_id,ts_min,ts_max,lo_ts,lo_id,hi_id,last_file,dim_stats,condense) \
+                 VALUES(?1,?2,?3,?4,?5,0,?6,?7,?8,?9,?10,?11,0,?12,?13)",
+                params![env_id, day, seq, meta.row_count as i64, now(), max_id, meta.ts_min, meta.ts_max, lo_ts, lo_id, meta.hi_id, meta.dim_stats.encode(), condense.as_slice()],
             )
             .map_err(pe)?;
-            conn.execute_batch("COMMIT").map_err(pe)?;
             Ok(())
         })();
-        if let Err(e) = publie {
-            // La transaction ouverte ci-dessus, et elle seule, est annulée : l'écrivain partagé revient en autocommit.
-            let _ = conn.execute_batch("ROLLBACK");
-            return Err(e);
+        // La transaction ouverte ci-dessus, et elle seule, est validée ou annulée (`TransactionDuGeste`). Non validée,
+        // la publication est défaite sur le disque (`defaire_la_publication`), sous le même verrou de l'écrivain.
+        let issue = match publie {
+            Ok(()) => transaction.valider_le_geste().map_err(pe),
+            Err(e) => {
+                drop(transaction);
+                Err(e)
+            }
+        };
+        if let Err(e) = issue {
+            let defait = defaire_la_publication(&conn, &dir, &tmp, &final_path, renomme, mis_de_cote.as_deref(), env_id, day, seq);
+            return Err(format!("{e}{defait}"));
         }
         drop(conn);
         // COMPTE (`P10.5-a`) : le fichier est scellé -> il est ACQUIS. Sa taille est relue SUR DISQUE (elle
@@ -322,22 +347,190 @@ pub(super) fn write_day_files(
             None
         }
     };
+    // `P10.34-t` — la transaction s'ouvre par la forme commune, comme la publication : un `BEGIN` refusé (verrou tenu
+    // ailleurs, transaction d'un autre geste pendante sur l'écrivain partagé) est dit et compté sous le journal
+    // `cold`, rend `Err` avec sa cause et n'annule RIEN. Ouverte, un échec ou une panique n'annulent qu'elle.
     let conn = db.lock();
-    let committed = (|| -> Result<(), String> {
-        conn.execute_batch("BEGIN IMMEDIATE").map_err(pe)?;
+    let transaction = match TransactionDuGeste::ouvrir_le_geste(&conn, "fin de la phase d'écriture d'un jour froid") {
+        Ok(t) => t,
+        Err(refus) => {
+            return Err(format!("fin de Phase 1 non ouverte ({refus}) — rien n'est écrit ni annulé (hot intact, retry au prochain tick)"));
+        }
+    };
+    let ecrit = (|| -> Result<(), String> {
         match &materialized {
             Some(m) => crate::rollups::apply_cold_rollup(&conn, env_id, day, m)?,
             None => crate::rollups::seal_cold_rollup(&conn, env_id, day, max_id)?,
         }
         conn.execute(SQL_SCELLER_DERNIER_FICHIER, params![env_id, day]).map_err(pe)?;
-        conn.execute_batch("COMMIT").map_err(pe)?;
         Ok(())
     })();
-    if let Err(e) = committed {
-        let _ = conn.execute_batch("ROLLBACK");
+    if let Err(e) = ecrit.and_then(|()| transaction.valider_le_geste().map_err(pe)) {
         return Err(format!("commit fin de Phase 1 + sidecar rollup cold échoué (hot intact, retry au prochain tick): {e}"));
     }
     Ok(())
+}
+
+/// `P10.34-t` — UN FICHIER QU'AUCUNE LIGNE NE DÉSIGNE N'EST JAMAIS ÉCRASÉ PAR UNE PUBLICATION. Appelé dans la
+/// transaction de publication, avant le renommage du temporaire. Trois cas, si le nom final porte un fichier :
+///  - une ligne `cold_seal` le désigne : c'est une réécriture du vieillissement sur un fichier qu'il a lui-même
+///    scellé, comportement d'avant (le renommage remplace, la ligne est remplacée avec le condensé neuf). Le
+///    vieillissement ne la produit pas aujourd'hui : il reprend après le dernier fichier scellé (`age_one_day`) ;
+///  - AUCUNE ligne ne le désigne (base chaude restaurée d'une archive plus ancienne, fichier remis depuis la
+///    destination de sauvegarde, fichier renommé avant un arrêt dont la ligne ne s'est pas écrite) : il est renommé
+///    sous le premier nom libre `chemin_mis_de_cote`, dans le même répertoire, et c'est dit au journal `[cold]`. La
+///    synchronisation du répertoire qui suit la publication rend ce renommage durable. Jamais de suppression ;
+///  - la ligne n'a pas pu être lue, ou la mise de côté est refusée : `Err`, la publication est refusée, rien
+///    n'est renommé.
+/// Un répertoire au nom final, ou un nom final qu'on ne peut pas examiner, est laissé au renommage de publication,
+/// qui échoue et le dit (comportement d'avant). Les fichiers mis de côté sont comptés par le plan d'escrow à chaque
+/// cycle de sauvegarde ; le démon ne les retire jamais.
+fn mettre_de_cote_un_fichier_sans_ligne(conn: &Connection, final_path: &Path, env_id: &str, day: i64, seq: i64) -> Result<Option<std::path::PathBuf>, String> {
+    match std::fs::symlink_metadata(final_path) {
+        Ok(md) if !md.is_dir() => {}
+        _ => return Ok(None),
+    }
+    match conn.query_row(SQL_LIGNE_DU_FICHIER, params![env_id, day, seq], |_| Ok(())) {
+        Ok(()) => return Ok(None),
+        Err(rusqlite::Error::QueryReturnedNoRows) => {}
+        Err(e) => {
+            return Err(format!(
+                "nom final du fichier seq {seq} occupé, ligne cold_seal non lue ({}) : publication refusée, rien renommé",
+                nature_de_l_echec_sur_l_index(&e)
+            ))
+        }
+    }
+    let cote = (0..u32::MAX)
+        .map(|n| chemin_mis_de_cote(final_path, n))
+        .find(|p| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+        .ok_or_else(|| format!("nom final du fichier seq {seq} occupé, aucun nom de mise de côté libre : publication refusée, rien renommé"))?;
+    #[cfg(test)]
+    crochet_de_mise_de_cote::appeler(&cote);
+    let nom = cote.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    std::fs::rename(final_path, &cote).map_err(|e| {
+        format!("nom final du fichier seq {seq} occupé par un fichier sans ligne, mise de côté refusée ({:?}) : publication refusée, rien renommé", e.kind())
+    })?;
+    eprintln!(
+        "[cold] {env_id}/{} seq {seq} : le nom final portait un fichier qu'aucune ligne cold_seal ne désigne — MIS DE CÔTÉ sous `{nom}`, jamais écrasé ni supprimé ; jamais lu ni mis à l'abri, à examiner par l'exploitant",
+        ymd_from_day(day)
+    );
+    #[cfg(test)]
+    crate::comptes_de_transaction::noter_pour_les_temoins(conn, format!("mis de côté cold {nom}"));
+    Ok(Some(cote))
+}
+
+/// `P10.34-t` — UNE PUBLICATION DONT LA LIGNE N'EST PAS VALIDÉE EST DÉFAITE SUR LE DISQUE. Appelé après l'annulation,
+/// sous le verrou de l'écrivain, quand l'écriture de la ligne ou le `COMMIT` a échoué. Sans cela, chaque passage qui
+/// échoue laisserait au nom final un fichier sans ligne que le passage suivant mettrait de côté : un fichier mis de
+/// côté de plus par échec, sans borne. Seulement si AUCUNE ligne ne désigne le nom final (relu ici) : le fichier
+/// publié retourne au temporaire (que la reprise réécrit), puis un fichier mis de côté par cette publication revient
+/// au nom final, et le répertoire est synchronisé — le disque est rendu tel que la publication l'a trouvé. Une ligne
+/// qui le désigne, ou une ligne non relue : rien n'est défait (un fichier qu'une ligne désigne n'est jamais retiré).
+/// Rend le complément de la cause, dit dans l'erreur de publication. Un arrêt du démon entre le renommage et la
+/// ligne n'est pas défait : la reprise met de côté ce fichier, un par arrêt.
+#[allow(clippy::too_many_arguments)]
+fn defaire_la_publication(
+    conn: &Connection,
+    dir: &Path,
+    tmp: &Path,
+    final_path: &Path,
+    renomme: bool,
+    mis_de_cote: Option<&Path>,
+    env_id: &str,
+    day: i64,
+    seq: i64,
+) -> String {
+    if !renomme && mis_de_cote.is_none() {
+        return String::new();
+    }
+    match conn.query_row(SQL_LIGNE_DU_FICHIER, params![env_id, day, seq], |_| Ok(())) {
+        Err(rusqlite::Error::QueryReturnedNoRows) => {}
+        Ok(()) => return " — une ligne cold_seal désigne le nom final : rien n'est défait".to_string(),
+        Err(e) => {
+            return format!(" — ligne cold_seal non relue ({}) : publication non défaite", nature_de_l_echec_sur_l_index(&e));
+        }
+    }
+    if renomme {
+        if let Err(e) = std::fs::rename(final_path, tmp) {
+            return format!(" — fichier publié non retiré du nom final ({:?}) : publication non défaite", e.kind());
+        }
+    }
+    let mut dit = String::from(" — publication défaite sur le disque");
+    if let Some(cote) = mis_de_cote {
+        match std::fs::rename(cote, final_path) {
+            Ok(()) => dit.push_str(", le fichier mis de côté revenu au nom final"),
+            Err(e) => dit.push_str(&format!(", le fichier mis de côté n'est pas revenu au nom final ({:?}) : il reste mis de côté", e.kind())),
+        }
+    }
+    if let Err(e) = fsync_dir(dir) {
+        dit.push_str(&format!(" (synchronisation du répertoire : {e})"));
+    }
+    dit
+}
+
+/// `P10.34-t` — LA TRANSACTION D'UN GESTE DU VIEILLISSEMENT, OUVERTE PAR LA FORME COMMUNE ET TENUE JUSQU'À SA FIN.
+/// Validée par `valider_le_geste` ; dans tout autre cas — échec après l'ouverture, `COMMIT` refusé, panique qui déroule la
+/// pile — elle est annulée à sa destruction (`annuler_la_transaction_du_geste`), et seulement elle : un `BEGIN`
+/// refusé ne crée pas de garde, donc n'annule rien.
+struct TransactionDuGeste<'c> {
+    conn: &'c Connection,
+    geste: &'static str,
+    fermee: bool,
+}
+
+impl<'c> TransactionDuGeste<'c> {
+    fn ouvrir_le_geste(conn: &'c Connection, geste: &'static str) -> rusqlite::Result<Self> {
+        crate::handlers::transaction_validee::ouvrir_sa_transaction(conn, "cold", geste)?;
+        Ok(TransactionDuGeste { conn, geste, fermee: false })
+    }
+
+    fn valider_le_geste(mut self) -> rusqlite::Result<()> {
+        self.conn.execute_batch("COMMIT")?;
+        self.fermee = true;
+        Ok(())
+    }
+}
+
+impl Drop for TransactionDuGeste<'_> {
+    fn drop(&mut self) {
+        if !self.fermee {
+            annuler_la_transaction_du_geste(self.conn, self.geste);
+        }
+    }
+}
+
+/// `P10.34-t` — L'ANNULATION, ET SON REFUS DIT. Après un `COMMIT` refusé, le moteur a pu fermer la transaction de
+/// lui-même : un `ROLLBACK` qui échoue alors sur un écrivain revenu en autocommit n'est pas une information. Un
+/// `ROLLBACK` refusé qui laisse la transaction OUVERTE est dit au journal `[cold]` : l'écrivain partagé reste bloqué
+/// tant qu'elle n'est pas fermée.
+fn annuler_la_transaction_du_geste(conn: &Connection, geste: &str) {
+    if let Err(refus) = conn.execute_batch("ROLLBACK") {
+        if !conn.is_autocommit() {
+            eprintln!(
+                "[cold] ERREUR {geste} : ROLLBACK refusé ({refus}), la transaction reste OUVERTE sur l'écrivain partagé — il est bloqué tant qu'elle n'est pas fermée"
+            );
+            #[cfg(test)]
+            crate::comptes_de_transaction::noter_pour_les_temoins(conn, format!("rollback refusé cold {geste}"));
+        }
+    }
+}
+
+/// `P10.34-t` — LE CROCHET DES TÉMOINS de la mise de côté, appelé avec le nom choisi juste avant le renommage : un
+/// témoin y occupe ce nom pour faire refuser la mise de côté. N'existe qu'en test.
+#[cfg(test)]
+pub(crate) mod crochet_de_mise_de_cote {
+    thread_local! {
+        pub(crate) static AVANT_LE_RENOMMAGE: std::cell::RefCell<Option<Box<dyn FnMut(&std::path::Path)>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn appeler(cote: &std::path::Path) {
+        AVANT_LE_RENOMMAGE.with(|h| {
+            if let Some(f) = h.borrow_mut().as_mut() {
+                f(cote);
+            }
+        });
+    }
 }
 
 /// LE CROCHET DES TÉMOINS (`P10.34-t`), appelé dans la publication d'un fichier entre son renommage durable et

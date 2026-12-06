@@ -566,6 +566,8 @@ struct Sel {
     expected: usize,
     ts_min: i64,
     ts_max: i64,
+    /// `P10.34-t` — le condensé que la ligne porte (`None` : scellé avant le condensé).
+    condense: Option<Condense>,
 }
 
 /// Ouvre la base HOT du tenant en RO+clé (pour lire l'index `cold_seal`) — MÊME ouverture que `open_cold_union`.
@@ -605,7 +607,7 @@ fn select_files(conn: &Connection, env: &str, lo: i64, hi: i64, dim_preds: &[Dim
                         }
                     }
                 }
-                out.push(Sel { day, seq: s.seq, expected: s.expected as usize, ts_min: s.ts_min, ts_max: s.ts_max });
+                out.push(Sel { day, seq: s.seq, expected: s.expected as usize, ts_min: s.ts_min, ts_max: s.ts_max, condense: s.condense });
             }
         }
     }
@@ -613,13 +615,13 @@ fn select_files(conn: &Connection, env: &str, lo: i64, hi: i64, dim_preds: &[Dim
     Ok(out)
 }
 
-/// Ouvre+VÉRIFIE (fail-closed, identité liée) UN fichier cold puis renvoie son reader parquet déchiffré.
-/// MÊME chaîne que `decode_one_file` (verify d'abord, puis ré-ouverture pour lecture aléatoire du footer).
+/// Ouvre+VÉRIFIE (fail-closed, identité liée, condensé du sceau `P10.34-t`) UN fichier cold puis renvoie son reader
+/// parquet déchiffré. MÊME chaîne que `decode_one_file` : `verifier_et_ouvrir`, un seul déchiffrement, et le lecteur
+/// rendu porte les octets mêmes qui ont été vérifiés.
 fn open_verified(cold_dir: &std::path::Path, env: &str, s: &Sel, pass: &str) -> Result<impl FileReader, String> {
     let path = file_path(cold_dir, env, s.day, s.seq);
     let ident = FileIdent { env_id: env, day: s.day, seq: s.seq, ts_min: s.ts_min, ts_max: s.ts_max };
-    verify_parquet_rows(&path, s.expected, Some(ident), pass)?;
-    open_cold_reader(&path, pass)
+    verifier_et_ouvrir(&path, s.expected, Some(ident), s.condense.as_ref(), pass).map(|(reader, _)| reader)
 }
 
 /// La totalité des fichiers sélectionnés de tous les env de la fenêtre `[lo,hi]`, prêts à scanner. Fail-closed :

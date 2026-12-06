@@ -24,6 +24,55 @@ use std::path::{Path, PathBuf};
 pub(crate) struct ColdBackupItem {
     pub local: PathBuf,
     pub key: String,
+    /// `P10.34-t` — la ligne `cold_seal` qui désigne ce fichier (environnement, jour, séquence) et le condensé qu'elle
+    /// porte (`None` : scellé avant le condensé). L'escrow local copie en vérifiant ce condensé et le note établi.
+    pub(super) sceau: (String, i64, i64),
+    pub(super) condense: Option<Condense>,
+}
+
+/// `P10.34-t` — CE QUE LE PLAN SAIT DU CONTENU, COMPTÉ ET DIT. Le plan juge une copie à l'abri par sa CLÉ ; depuis le
+/// condensé, la ligne `cold_seal` dit aussi QUEL contenu a été scellé (`condense`) et quel contenu a une copie établie
+/// à la destination (`escrow_condense`, écrit par l'escrow local après une copie vérifiée). Ce qui n'est pas « clé
+/// présente, contenu établi » se dit ici, jamais en silence.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct ContenuDuPlan {
+    /// Fichiers scellés dans la rétention dont la ligne ne porte pas de condensé (scellés avant lui) : lus comme
+    /// avant, liés au sceau par l'identité seule ; leur copie déjà à l'abri n'est ni rejugée ni recopiée.
+    pub(crate) sceaux_sans_condense: usize,
+    /// Clés présentes à la destination pour un fichier dont le condensé n'y est pas établi (jour rescellé avec un
+    /// autre contenu, ou copie faite hors de l'escrow local) : jamais comptées à l'abri. La sous-commande du plan ne
+    /// peut pas les juger (elle ne voit que des clés) et les dit ; l'escrow local les juge (condensé de la copie) et
+    /// recopie celles qui ne portent pas le contenu scellé.
+    pub(crate) copies_non_confirmees: usize,
+    /// Fichiers mis de côté sous la racine froide (`paths::SUFFIXE_MIS_DE_COTE`) : un fichier sans ligne occupait le
+    /// nom d'une publication. Jamais lus, jamais mis à l'abri, jamais retirés par le démon.
+    pub(crate) mis_de_cote: usize,
+}
+
+impl ContenuDuPlan {
+    /// Chaque fait, une phrase par fait, dans un ordre fixe.
+    pub(crate) fn aveux(&self) -> Vec<String> {
+        let mut aveux = Vec::new();
+        if self.sceaux_sans_condense > 0 {
+            aveux.push(format!(
+                "{} jour-file(s) scellé(s) sans condensé : lu(s) comme avant, lié(s) au sceau par l'identité seule (scellé(s) avant le condensé du contenu)",
+                self.sceaux_sans_condense
+            ));
+        }
+        if self.copies_non_confirmees > 0 {
+            aveux.push(format!(
+                "{} copie(s) à l'abri non confirmée(s) pour ce contenu : la destination porte la clé, rien n'établit qu'elle porte le contenu scellé — non comptée(s) à l'abri",
+                self.copies_non_confirmees
+            ));
+        }
+        if self.mis_de_cote > 0 {
+            aveux.push(format!(
+                "{} fichier(s) froid(s) mis de côté (nom en `{SUFFIXE_MIS_DE_COTE}<n>`) : un fichier sans ligne cold_seal occupait le nom d'une publication — jamais lu(s) ni mis à l'abri, jamais retiré(s) par le démon ; à examiner puis retirer par l'exploitant",
+                self.mis_de_cote
+            ));
+        }
+        aveux
+    }
 }
 
 /// CE QUE LE PLAN N'A PAS PU ÉTABLIR, OU A ÉCARTÉ, COMPTÉ. Un plan vide n'est « rien à copier » que si cet état
@@ -124,6 +173,12 @@ pub(crate) struct PlanFroid {
     pub(crate) etat: EtatDuPlan,
     /// Ce que le disque oppose à l'index (`EcartsIndexDisque`).
     pub(crate) ecarts: EcartsIndexDisque,
+    /// `P10.34-t` — ce que le plan sait du contenu (`ContenuDuPlan`).
+    pub(crate) contenu: ContenuDuPlan,
+    /// `P10.34-t` — les fichiers dont la clé est présente à la destination sans que le contenu scellé y soit établi
+    /// (comptés dans `contenu.copies_non_confirmees`) : jamais émis par le plan ; l'escrow local les juge, un exécutant
+    /// externe les établit par le condensé de l'objet (`confirmer_par_les_condenses_distants`).
+    pub(super) a_confirmer: Vec<ColdBackupItem>,
 }
 
 impl PlanFroid {
@@ -133,13 +188,82 @@ impl PlanFroid {
     pub(crate) fn code_de_sortie(&self) -> i32 {
         if self.etat.index_non_lu.is_some() { 1 } else { 0 }
     }
+
+    /// `P10.34-t` — UN EXÉCUTANT EXTERNE ÉTABLIT LE CONTENU PAR LE CONDENSÉ DE L'OBJET. `cold-backup-plan` ne lit pas la
+    /// destination : sans ce relevé, chaque copie présente d'un fichier scellé avec condensé resterait « non
+    /// confirmée » à chaque cycle, un compte qui grandit avec l'archive. Une clé présente dont l'exécutant donne le
+    /// SHA-256 de l'objet (`lire_les_cles_distantes`) égal au condensé du sceau sort de `a_confirmer` et du compte des
+    /// copies non confirmées ; un autre condensé, ou aucun, la laisse non confirmée. Rien n'est écrit (le plan reste
+    /// en lecture seule) : l'exécutant redonne les condensés à chaque cycle. Rend le nombre de copies établies.
+    pub(crate) fn confirmer_par_les_condenses_distants(&mut self, condenses: &std::collections::HashMap<String, Condense>) -> usize {
+        let avant = self.a_confirmer.len();
+        self.a_confirmer.retain(|item| item.condense.is_none() || condenses.get(&item.key) != item.condense.as_ref());
+        let etablies = avant - self.a_confirmer.len();
+        self.contenu.copies_non_confirmees -= etablies;
+        etablies
+    }
+}
+
+/// `P10.34-t` — dit par `cold-backup-plan` après l'aveu des copies non confirmées : le geste qui les établit.
+pub(crate) const MOYEN_D_ETABLIR_UNE_COPIE: &str =
+    "une copie présente s'établit en donnant sur l'entrée, après sa clé et une tabulation, le SHA-256 hexadécimal de l'objet : égal au condensé du sceau, elle compte à l'abri";
+
+/// `P10.34-t` — CE QUE L'EXÉCUTANT EXTERNE DIT DE LA DESTINATION, lu sur l'entrée de `cold-backup-plan`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ClesDistantes {
+    /// Les clés déjà présentes à la destination.
+    pub(crate) cles: std::collections::HashSet<String>,
+    /// Le SHA-256 de l'objet, pour les clés dont l'exécutant le donne.
+    pub(crate) condenses: std::collections::HashMap<String, Condense>,
+    /// Lignes dont le second champ n'est pas un SHA-256 hexadécimal : la clé compte présente, sans condensé, et c'est dit.
+    pub(crate) condenses_illisibles: usize,
+}
+
+/// `P10.34-t` — UNE CLÉ PAR LIGNE, suivie au besoin d'une tabulation et du SHA-256 de l'objet (64 caractères
+/// hexadécimaux, casse indifférente). Une ligne sans tabulation est une clé seule (forme d'avant). Les blancs en bord
+/// de champ sont retirés, les lignes vides ignorées.
+pub(crate) fn lire_les_cles_distantes(lignes: impl IntoIterator<Item = String>) -> ClesDistantes {
+    let mut lu = ClesDistantes::default();
+    for ligne in lignes {
+        let (cle, condense) = match ligne.split_once('\t') {
+            Some((cle, c)) => (cle.trim(), Some(c.trim())),
+            None => (ligne.trim(), None),
+        };
+        if cle.is_empty() {
+            continue;
+        }
+        match condense.map(condense_hexadecimal) {
+            Some(Some(c)) => {
+                lu.condenses.insert(cle.to_string(), c);
+            }
+            Some(None) => lu.condenses_illisibles += 1,
+            None => {}
+        }
+        lu.cles.insert(cle.to_string());
+    }
+    lu
+}
+
+fn condense_hexadecimal(s: &str) -> Option<Condense> {
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut c = [0u8; 32];
+    for (i, o) in c.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(c)
 }
 
 /// PLAN de backup cold INCRÉMENTAL (fonction PURE, testable) : pour CHAQUE fichier scellé de `cold_seal`, dérive la
 /// clé objet stable `cold/<tenant_prefix>/<env_id>/<YYYY-MM-DD>-<NNNN>.parquet` (le segment `<YYYY-MM-DD>-<NNNN>`
 /// EST le basename on-disk de `file_path` : `ymd_from_day(day)` + `seq` zéro-paddé sur 4) et le chemin local
 /// `file_path(cold_dir, env, day, seq)`.
-///  - SKIP si `remote_keys` contient déjà la clé (déjà escrowé -> COPIE INCRÉMENTALE, jamais de re-upload) ;
+///  - SKIP si `remote_keys` contient déjà la clé (déjà escrowé -> COPIE INCRÉMENTALE, jamais de re-upload) — sauf
+///    `P10.34-t` : quand la ligne porte un condensé que la destination n'a pas établi (`escrow_condense`), la clé
+///    présente n'est PAS comptée à l'abri ; le fichier va dans `a_confirmer`, compté et dit
+///    (`ContenuDuPlan::copies_non_confirmees`), jamais émis par ce plan. Une ligne sans condensé (scellée avant lui)
+///    garde le comportement d'avant et est comptée (`ContenuDuPlan::sceaux_sans_condense`) ;
 ///  - fichier local ABSENT -> jamais émis (aucun chemin fantôme) et COMPTÉ (`EcartsIndexDisque::sceaux_sans_fichier`),
 ///    que la clé soit déjà à l'abri ou non : la lecture froide qui couvre ce jour est refusée ici, et le dire est ce
 ///    qui montre une remise en place incomplète ;
@@ -155,7 +279,8 @@ impl PlanFroid {
 /// allumé sur cette base : « rien à copier » y est un fait, établi par le schéma).
 /// Index lu ou table absente : la racine froide est relevée, et chaque fichier de jour qu'aucune ligne lue ne
 /// désigne, relu sous le verrou d'écriture (un fichier en cours de publication n'en est pas un), est compté
-/// (`EcartsIndexDisque::fichiers_sans_sceau`) ; un relevé qui échoue est dit.
+/// (`EcartsIndexDisque::fichiers_sans_sceau`) ; les fichiers mis de côté aussi (`ContenuDuPlan::mis_de_cote`) ; un
+/// relevé qui échoue est dit.
 /// Ordre DÉTERMINISTE `(env_id, day, seq)` (l'ordre SQL n'est pas garanti -> tri explicite). N'émet QUE des
 /// fichiers À COPIER, JAMAIS de suppression (immutabilité = ILM MinIO, hors daemon). AUCUN accès S3/mc/disque
 /// distant ni credential : le sidecar exécute le `mc cp` verbatim. Idempotent (invariant GFS) : rejouer le plan
@@ -169,25 +294,26 @@ pub(crate) fn cold_backup_plan(
     remote_keys: &std::collections::HashSet<String>,
 ) -> PlanFroid {
     let mut etat = EtatDuPlan::default();
-    let lus = match all_sealed_files(conn) {
+    let mut contenu = ContenuDuPlan::default();
+    let (mut seals, illisibles) = match sceaux_et_condenses(conn) {
         Ok(lus) => lus,
         Err(nature) => {
             if table_cold_seal_absente(conn) {
                 // Tier froid jamais allumé sur cette base : aucun fichier scellé, c'est un fait — et tout fichier de
                 // jour présent sous la racine est un fichier sans ligne.
                 let mut ecarts = EcartsIndexDisque::default();
-                releve_des_fichiers_sans_sceau(conn, cold_dir, &std::collections::HashSet::new(), &mut ecarts);
-                return PlanFroid { ecarts, ..PlanFroid::default() };
+                releve_des_fichiers_sans_sceau(conn, cold_dir, &std::collections::HashSet::new(), &mut ecarts, &mut contenu.mis_de_cote);
+                return PlanFroid { ecarts, contenu, ..PlanFroid::default() };
             }
             etat.index_non_lu = Some(nature);
-            return PlanFroid { items: Vec::new(), etat, ecarts: EcartsIndexDisque::default() };
+            return PlanFroid { etat, ..PlanFroid::default() };
         }
     };
-    etat.lignes_illisibles = lus.illisibles;
+    etat.lignes_illisibles = illisibles;
     let mut ecarts = EcartsIndexDisque::default();
-    let designes = fichiers_designes(cold_dir, &lus.seals);
-    releve_des_fichiers_sans_sceau(conn, cold_dir, &designes, &mut ecarts);
-    let mut seals = lus.seals;
+    let places: Vec<(String, i64, i64)> = seals.iter().map(|s| (s.env_id.clone(), s.day, s.seq)).collect();
+    let designes = fichiers_designes(cold_dir, &places);
+    releve_des_fichiers_sans_sceau(conn, cold_dir, &designes, &mut ecarts, &mut contenu.mis_de_cote);
     let bande = match retention_effective_lue(conn, conf, "retention_days") {
         Ok(rd) => Some(Bande::calculer(conn, conf, n, rd)),
         Err(_) => {
@@ -197,15 +323,20 @@ pub(crate) fn cold_backup_plan(
     };
     let expire = |env_id: &str, day: i64| bande.as_ref().is_some_and(|b| day <= b.dernier_jour_expire(env_id, n));
     // Ordre DÉTERMINISTE (env_id, day, seq) — l'ordre de retour SQL n'est pas spécifié.
-    seals.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    seals.sort_by(|a, b| a.env_id.cmp(&b.env_id).then(a.day.cmp(&b.day)).then(a.seq.cmp(&b.seq)));
     let mut out = Vec::new();
-    for (env_id, day, seq) in seals {
+    let mut a_confirmer = Vec::new();
+    for SceauLu { env_id, day, seq, condense, escrow_condense } in seals {
         if !env_id_ok(&env_id) {
             continue; // anti-traversée (parité expire_cold_days) : ne cartographie aucun fichier légitime.
         }
         if expire(&env_id, day) {
             etat.expires_ecartes += 1;
             continue; // au-delà de la rétention de son index : ni planifié ni copié.
+        }
+        // `P10.34-t` — un fichier scellé avant le condensé est compté, que son fichier soit là ou non.
+        if condense.is_none() {
+            contenu.sceaux_sans_condense += 1;
         }
         // Le fichier local d'abord, que la clé soit déjà à l'abri ou non : absent, la lecture froide qui couvre ce
         // jour est refusée ici, et une copie à l'abri ne la rend pas lisible.
@@ -216,12 +347,20 @@ pub(crate) fn cold_backup_plan(
         }
         // Le segment day-seq de la clé == basename on-disk EXACT (`file_path` : `<ymd>-<NNNN>.parquet`, seq %04).
         let key = format!("cold/{tenant_prefix}/{env_id}/{}-{:04}.parquet", ymd_from_day(day), seq);
-        if remote_keys.contains(&key) {
-            continue; // déjà escrowé -> copie INCRÉMENTALE (skip).
+        let deja = remote_keys.contains(&key);
+        let item = ColdBackupItem { local, key, sceau: (env_id, day, seq), condense };
+        if deja {
+            // `P10.34-t` — la clé est là. Sans condensé scellé, rien à juger : déjà escrowé (copie INCRÉMENTALE, skip,
+            // comme avant). Avec un condensé que la destination n'a pas établi : non confirmée, jamais « à l'abri ».
+            if condense.is_some() && escrow_condense != condense {
+                contenu.copies_non_confirmees += 1;
+                a_confirmer.push(item);
+            }
+            continue;
         }
-        out.push(ColdBackupItem { local, key });
+        out.push(item);
     }
-    PlanFroid { items: out, etat, ecarts }
+    PlanFroid { items: out, etat, ecarts, contenu, a_confirmer }
 }
 
 /// Les chemins locaux que des lignes `cold_seal` lues désignent (environnement conforme seulement).
@@ -237,13 +376,18 @@ fn releve_des_fichiers_sans_sceau(
     cold_dir: &Path,
     designes: &std::collections::HashSet<PathBuf>,
     ecarts: &mut EcartsIndexDisque,
+    mis_de_cote: &mut usize,
 ) {
     match fichiers_sans_ligne_lue(cold_dir, designes) {
-        Ok(candidats) if candidats.is_empty() => {}
-        Ok(candidats) => match confirmer_sous_le_verrou_d_ecriture(conn, cold_dir, &candidats) {
-            Ok(n) => ecarts.fichiers_sans_sceau = n,
-            Err(nature) => ecarts.releve_non_fait = Some(nature),
-        },
+        Ok((candidats, cote)) => {
+            *mis_de_cote = cote;
+            if !candidats.is_empty() {
+                match confirmer_sous_le_verrou_d_ecriture(conn, cold_dir, &candidats) {
+                    Ok(n) => ecarts.fichiers_sans_sceau = n,
+                    Err(nature) => ecarts.releve_non_fait = Some(nature),
+                }
+            }
+        }
         Err(e) => ecarts.releve_non_fait = Some(format!("{:?}", e.kind())),
     }
 }
@@ -270,12 +414,14 @@ fn confirmer_sous_le_verrou_d_ecriture(conn: &Connection, cold_dir: &Path, candi
 
 /// Chaque fichier régulier `*.parquet` d'un sous-répertoire d'environnement conforme (`env_id_ok`, le seul que le
 /// démon crée) qu'aucune ligne lue ne désigne. Un temporaire d'écriture (`….parquet.tmp`) n'est pas un fichier de
-/// jour. Racine absente : aucun, c'est un fait. Un répertoire existant qu'on ne peut pas lister, ou une entrée
-/// illisible : `Err`, le relevé n'est pas fait.
-fn fichiers_sans_ligne_lue(cold_dir: &Path, designes: &std::collections::HashSet<PathBuf>) -> std::io::Result<Vec<PathBuf>> {
+/// jour, un fichier mis de côté (`….parquet.mis-de-cote-<n>`, `P10.34-t`) non plus : il est compté à part (second
+/// terme rendu). Racine absente : aucun, c'est un fait. Un répertoire existant qu'on ne peut pas lister, ou une
+/// entrée illisible : `Err`, le relevé n'est pas fait.
+fn fichiers_sans_ligne_lue(cold_dir: &Path, designes: &std::collections::HashSet<PathBuf>) -> std::io::Result<(Vec<PathBuf>, usize)> {
     let mut candidats = Vec::new();
+    let mut mis_de_cote = 0usize;
     if !cold_dir.exists() {
-        return Ok(candidats);
+        return Ok((candidats, mis_de_cote));
     }
     for entree in std::fs::read_dir(cold_dir)? {
         let entree = entree?;
@@ -285,12 +431,17 @@ fn fichiers_sans_ligne_lue(cold_dir: &Path, designes: &std::collections::HashSet
         for f in std::fs::read_dir(entree.path())? {
             let f = f?;
             let p = f.path();
-            if f.file_type()?.is_file() && p.extension().is_some_and(|x| x == "parquet") && !designes.contains(&p) {
+            if !f.file_type()?.is_file() {
+                continue;
+            }
+            if est_un_nom_mis_de_cote(&f.file_name().to_string_lossy()) {
+                mis_de_cote += 1;
+            } else if p.extension().is_some_and(|x| x == "parquet") && !designes.contains(&p) {
                 candidats.push(p);
             }
         }
     }
-    Ok(candidats)
+    Ok((candidats, mis_de_cote))
 }
 
 /// Ce que l'index `cold_seal` dit de l'histoire froide SOUS une frontière chaud/froid, bornée par la rétention.

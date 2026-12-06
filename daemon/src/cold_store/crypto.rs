@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use age::secrecy::SecretString;
 use bytes::Bytes;
+#[cfg(test)]
 use parquet::file::reader::SerializedFileReader;
 
 /// #28 P3.5 — COMPTEUR CUMULÉ DE DÉCHIFFREMENTS COLD (observabilité). `open_cold_reader` est le POINT
@@ -218,24 +219,85 @@ pub(super) fn cold_encryptor(pass: &str) -> Result<age::Encryptor, String> {
 /// KNOWN P2 (Finding C, DIFFÉRÉ) : ce `read_to_end` matérialise le jour ENTIER déchiffré en RAM (borné ~8 Mio en
 /// P1, acceptable). Le lecteur de requête P2 devra déchiffrer en flux BORNÉ (streaming) plutôt que tout charger ;
 /// ne PAS retravailler ce buffering ici (le P2 refactorise ce chemin de toute façon).
+/// (Le corps est `cold_decrypt_to_bytes_condense` ; cette forme sans condensé ne sert plus qu'aux témoins.)
+#[cfg(test)]
 pub(super) fn cold_decrypt_to_bytes(path: &Path, pass: &str) -> Result<Bytes, String> {
+    cold_decrypt_to_bytes_condense(path, pass).map(|(octets, _)| octets)
+}
+
+/// `P10.34-t` — LE CONDENSÉ D'UN JOUR-FILE : SHA-256 des octets du fichier TEL QU'IL EST SUR LE DISQUE (chiffré),
+/// celui que la ligne `cold_seal` porte depuis la publication. Il lie le sceau au CONTENU : la liaison d'identité
+/// (environnement, jour, séquence, compte, fenêtre) ne distingue pas deux versions d'un même fichier.
+pub(super) type Condense = [u8; 32];
+
+/// Un lecteur qui condense chaque octet qu'il LIT du fichier, quel que soit l'usage qu'en fait le déchiffrement.
+struct LecteurQuiCondense<R> {
+    lu: R,
+    condense: sha2::Sha256,
+}
+
+impl<R: std::io::Read> std::io::Read for LecteurQuiCondense<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.lu.read(buf)?;
+        sha2::Digest::update(&mut self.condense, &buf[..n]);
+        Ok(n)
+    }
+}
+
+/// DÉCHIFFRE ET CONDENSE EN UNE SEULE PASSE : les octets lus du fichier pour le déchiffrement sont condensés au vol,
+/// puis le reste du fichier (rien, pour un fichier que ce démon a écrit) est lu jusqu'au bout pour que le condensé
+/// porte sur le fichier ENTIER. Aucune relecture, aucun tampon de plus que celui du déchiffrement.
+pub(super) fn cold_decrypt_to_bytes_condense(path: &Path, pass: &str) -> Result<(Bytes, Condense), String> {
     let f = File::open(path).map_err(|e| format!("ouverture cold {}: {e}", path.display()))?;
-    let r = std::io::BufReader::new(f);
-    let decryptor = age::Decryptor::new_buffered(r).map_err(|e| format!("en-tête age {}: {e}", path.display()))?;
-    let mut id = age::scrypt::Identity::new(SecretString::from(pass.to_owned()));
-    id.set_max_work_factor(COLD_SCRYPT_MAX_LOG_N);
-    let mut reader = decryptor
-        .decrypt(std::iter::once(&id as &dyn age::Identity))
-        .map_err(|e| format!("déchiffrement cold {} (mauvaise clé/corruption ?): {e}", path.display()))?;
-    let mut buf = Vec::new();
-    std::io::Read::read_to_end(&mut reader, &mut buf)
-        .map_err(|e| format!("lecture flux déchiffré {} (tronqué / tag AEAD invalide ?): {e}", path.display()))?;
-    Ok(Bytes::from(buf))
+    let mut lecteur = LecteurQuiCondense { lu: f, condense: <sha2::Sha256 as sha2::Digest>::new() };
+    let buf = {
+        let r = std::io::BufReader::new(&mut lecteur);
+        let decryptor = age::Decryptor::new_buffered(r).map_err(|e| format!("en-tête age {}: {e}", path.display()))?;
+        let mut id = age::scrypt::Identity::new(SecretString::from(pass.to_owned()));
+        id.set_max_work_factor(COLD_SCRYPT_MAX_LOG_N);
+        let mut reader = decryptor
+            .decrypt(std::iter::once(&id as &dyn age::Identity))
+            .map_err(|e| format!("déchiffrement cold {} (mauvaise clé/corruption ?): {e}", path.display()))?;
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut reader, &mut buf)
+            .map_err(|e| format!("lecture flux déchiffré {} (tronqué / tag AEAD invalide ?): {e}", path.display()))?;
+        buf
+    };
+    std::io::copy(&mut lecteur, &mut std::io::sink()).map_err(|e| format!("lecture de la fin de {}: {e}", path.display()))?;
+    Ok((Bytes::from(buf), sha2::Digest::finalize(lecteur.condense).into()))
+}
+
+/// Le condensé d'un fichier, lu EN FLUX (tampon de 64 Kio, jamais le fichier entier en mémoire) : celui d'une copie
+/// à la destination de sauvegarde, que le démon ne déchiffre pas.
+pub(super) fn condense_d_un_fichier(path: &Path) -> std::io::Result<Condense> {
+    let mut lecteur = LecteurQuiCondense { lu: File::open(path)?, condense: <sha2::Sha256 as sha2::Digest>::new() };
+    std::io::copy(&mut lecteur, &mut std::io::sink())?;
+    Ok(sha2::Digest::finalize(lecteur.condense).into())
+}
+
+/// `P10.34-t` — COPIE EN CONDENSANT, EN UNE PASSE : les octets lus de `source` sont condensés au vol et écrits dans
+/// `cible` (créé), qui reçoit les droits de la source (comme `std::fs::copy`). Rend le nombre d'octets copiés et le
+/// condensé de ce qui a été lu, donc de ce qui a été écrit.
+pub(super) fn copier_en_condensant(source: &Path, cible: &Path) -> std::io::Result<(u64, Condense)> {
+    let mut lecteur = LecteurQuiCondense { lu: File::open(source)?, condense: <sha2::Sha256 as sha2::Digest>::new() };
+    let mut sortie = File::create(cible)?;
+    let n = std::io::copy(&mut lecteur, &mut sortie)?;
+    std::fs::set_permissions(cible, std::fs::metadata(source)?.permissions())?;
+    Ok((n, sha2::Digest::finalize(lecteur.condense).into()))
 }
 
 /// Ouvre un `SerializedFileReader` sur les octets Parquet DÉCHIFFRÉS d'un jour-file cold (déchiffre -> `Bytes`
 /// -> reader parquet EN MÉMOIRE). Point d'entrée UNIQUE de TOUTE lecture cold (verify, round-trip, footer).
+/// (`P10.34-t` : la production lit par `identity::verifier_et_ouvrir`, qui passe par le même `dechiffrer_en_comptant`.)
+#[cfg(test)]
 pub(super) fn open_cold_reader(path: &Path, pass: &str) -> Result<SerializedFileReader<Bytes>, String> {
+    let (octets, _) = dechiffrer_en_comptant(path, pass)?;
+    SerializedFileReader::new(octets).map_err(pe)
+}
+
+/// Le déchiffrement condensé, compté : le passage OBLIGÉ de `open_cold_reader` et de la vérification contre le sceau
+/// (`identity::verifier_et_ouvrir`).
+pub(super) fn dechiffrer_en_comptant(path: &Path, pass: &str) -> Result<(Bytes, Condense), String> {
     // #28 P3.5 — INSTRUMENTATION : chaque déchiffrement passe ICI (point d'entrée unique). Un fichier élagué par
     // le seal (min/max/bloom) n'atteint jamais ce point -> le compteur PROUVE l'évitement du déchiffrement.
     COLD_DECRYPT_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -243,6 +305,5 @@ pub(super) fn open_cold_reader(path: &Path, pass: &str) -> Result<SerializedFile
     // compte-là, et non la somme du processus, que lit la preuve d'élagage.
     #[cfg(test)]
     note_dechiffrement(path);
-    let bytes = cold_decrypt_to_bytes(path, pass)?;
-    SerializedFileReader::new(bytes).map_err(pe)
+    cold_decrypt_to_bytes_condense(path, pass)
 }

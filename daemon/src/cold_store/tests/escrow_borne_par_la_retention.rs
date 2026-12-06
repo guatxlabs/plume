@@ -58,6 +58,9 @@ use super::super::escrow_local::{mettre_a_l_abri_avec, GestesDeCopie, GestesDuDi
 const AT2_AVEU_RETENTION: &str = "réglage de rétention `retention_days` illisible : plan COMPLET, aucune borne fabriquée — des jours au-delà de la rétention peuvent y figurer";
 const AT2_AVEU_INDEX_INTERROMPU: &str = "index cold_seal NON LU (code SQLite 9 (OperationInterrupted)) : aucun jour froid planifié — ce n'est pas « rien à copier », retenté au cycle suivant";
 const AT2_AVEU_UN_EXPIRE: &str = "1 fichier(s) froid(s) au-delà de la rétention écarté(s) du plan (ligne cold_seal gardée, fichier non retiré)";
+/// `P10.34-t` — le jour servi est scellé par `at2_seal`, sans condensé (ligne d'avant le condensé) : compté et dit.
+const AT2_AVEU_UN_SANS_CONDENSE: &str =
+    "1 jour-file(s) scellé(s) sans condensé : lu(s) comme avant, lié(s) au sceau par l'identité seule (scellé(s) avant le condensé du contenu)";
 const AT2_AVEU_DEUX_EXPIRES: &str = "2 fichier(s) froid(s) au-delà de la rétention écarté(s) du plan (ligne cold_seal gardée, fichier non retiré)";
 const AT2_AVEU_UNE_ILLISIBLE: &str = "1 ligne(s) cold_seal illisible(s) : leur(s) fichier(s) non planifié(s)";
 
@@ -109,12 +112,12 @@ fn at2_jour_expire_garde_par_le_vieillissement_n_est_pas_copie() {
     assert_eq!(r.copies_faites, vec![(at2_cle("prod", servi), destination.join(at2_cle("prod", servi)))], "{}", r.phrase());
     assert!(!destination.join(at2_cle("prod", expire)).exists(), "le jour expiré n'est pas copié : {}", r.phrase());
     assert_eq!(r.plan, EtatDuPlan { expires_ecartes: 1, ..Default::default() }, "{}", r.phrase());
-    assert_eq!(r.phrase(), format!("0 jour(s) froid(s) déjà à l'abri, 1 à copier, 1 copié(s) (10 octets), {AT2_AVEU_UN_EXPIRE}"));
+    assert_eq!(r.phrase(), format!("0 jour(s) froid(s) déjà à l'abri, 1 à copier, 1 copié(s) (10 octets), {AT2_AVEU_UN_EXPIRE}, {AT2_AVEU_UN_SANS_CONDENSE}"));
     assert!(r.a_quelque_chose_a_dire());
     assert_eq!(r.code_de_sortie(), 0, "un jour écarté n'est pas un échec");
     // Le tour suivant : le jour servi est à l'abri, l'expiré reste écarté et compté, rien n'est copié.
     let r2 = { let c = db.lock(); escrow_local::mettre_a_l_abri_les_jours_froids(&c, &conf, n_now(), &cold, "default", &destination) };
-    assert_eq!(r2.phrase(), format!("1 jour(s) froid(s) déjà à l'abri, 0 à copier, 0 copié(s) (0 octets), {AT2_AVEU_UN_EXPIRE}"));
+    assert_eq!(r2.phrase(), format!("1 jour(s) froid(s) déjà à l'abri, 0 à copier, 0 copié(s) (0 octets), {AT2_AVEU_UN_EXPIRE}, {AT2_AVEU_UN_SANS_CONDENSE}"));
 }
 
 /// (2) LES BORDS : dernier jour expiré (`M-31` à rétention 30) écarté, son lendemain (`M-30`) planifié ; un jour plus

@@ -91,9 +91,10 @@ pub(crate) const BEGIN_REFUSES_PAR_JOURNAL_PLAFOND: usize = 64;
 ///
 /// HORS DE CE COMPTE, ET POURQUOI : les migrations (`migrate_step`, avant que le démon ne serve, avec leur propre refus) ;
 /// l'instantané de lecture de la ventilation (`BEGIN DEFERRED` sur une connexion du pool de LECTURE, pas l'écrivain) ;
-/// la sauvegarde et la restauration en flux (connexions privées) ; la fin de la phase d'écriture du tier froid
-/// (`cold_store::writer`, derrière `cold_tier`, éteint par défaut). La publication d'un fichier froid avec sa ligne
-/// `cold_seal`, elle, passe par `ouvrir_sa_transaction` : son refus est compté ici, sous le journal `cold` (`P10.34-t`).
+/// la sauvegarde et la restauration en flux (connexions privées). Le tier froid (`cold_store::writer`, derrière
+/// `cold_tier`, éteint par défaut) ouvre ses deux transactions — publication d'un fichier avec sa ligne `cold_seal`,
+/// fin de la phase d'écriture d'un jour — par `ouvrir_sa_transaction` : leurs refus sont comptés ici, sous le journal
+/// `cold` (`P10.34-t`).
 pub(crate) fn compter_un_begin_refuse(conn: &Connection, journal: &str, refus: &rusqlite::Error) -> CauseDuBeginRefuse {
     let cause = CauseDuBeginRefuse::du_refus(conn, refus);
     BEGIN_REFUSES[cause.rang()].fetch_add(1, std::sync::atomic::Ordering::Relaxed);

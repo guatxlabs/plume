@@ -110,6 +110,15 @@ au cycle suivant (`P7.20-m`).
    absent(s) du disque » et « fichier(s) froid(s) présent(s) sans ligne cold_seal ». Le second est attendu quand l'archive chaude est plus ancienne que le dernier
    scellement : ces jours sont encore dans la base chaude restaurée et le vieillissement les scelle de
    nouveau. Préférer l'archive chaude la plus récente, qui désigne le plus de jours froids.
+   Quand le vieillissement écrit de nouveau un tel jour, le fichier remis sous le même nom n'est jamais
+   écrasé : le daemon le renomme sur place avec le suffixe `.mis-de-cote-<n>`, le dit au journal
+   `[cold]`, et le plan d'escrow le compte à chaque cycle (« fichier(s) froid(s) mis de côté »). Chaque
+   fichier mis de côté prend le premier `<n>` libre, en partant de 0 et en comblant le trou laissé par
+   un fichier retiré, aucun n'en remplace un autre ; un arrêt du daemon
+   entre une publication et sa ligne en laisse aussi un, un par arrêt. Un fichier mis de côté n'est
+   jamais lu, jamais copié vers la destination, et jamais retiré par le daemon. L'exploitant le garde
+   si une enquête en a besoin (il reste chiffré sous la clé du tenant), sinon le retire une fois le
+   jour scellé de nouveau.
 4. **Le binaire doit porter la feature.** Un `plume-daemon` construit sans `--features cold_tier` ignore
    `/data/cold` et déclare quand même les variables `PLUME_COLD_*` — c'est le défaut `P4.5-a`, resté trois
    jours en production. **Contrôle, et c'est le binaire lui-même qui répond** — à jouer AVANT de déposer
@@ -285,7 +294,18 @@ L'environnement, le jour et la séquence liés à l'intérieur du fichier chiffr
 ligne `cold_seal` qui le désigne : un fichier déplacé depuis un autre jour, une autre séquence ou un
 autre environnement est refusé. Un jour refusé n'est jamais servi comme vide : la lecture de ses
 événements échoue et dit que la lecture froide n'a pas été faite. Un agrégat servi par le pré-agrégé
-froid n'ouvre aucun fichier : un fichier remplacé ne le change pas, et il n'en dit rien. Cette ligne, enfin,
+froid n'ouvre aucun fichier : un fichier remplacé ne le change pas, et il n'en dit rien. La ligne porte
+aussi le condensé SHA-256 du fichier tel que publié (chiffré), écrit dans la même transaction que la
+ligne : chaque lecture froide le compare après la liaison d'identité, et le vieillissement le compare
+avant de retirer quoi que ce soit de la base chaude ; une version antérieure du même fichier, de même
+identité mais d'un autre contenu, est donc refusée. Une ligne scellée avant le condensé (colonne vide)
+est toujours lue : elle lie le fichier à sa ligne par l'identité seule, et le plan d'escrow compte ces
+lignes à chaque cycle (« jour-file(s) scellé(s) sans condensé »). L'escrow local copie chaque fichier en
+vérifiant ce condensé, et une copie restée sous la même clé avec un autre contenu (un jour scellé de
+nouveau) est mise de côté sous la destination, puis recopiée (une recopie qui ne publie rien remet la
+copie d'avant sous sa clé) ; `cold-backup-plan`, qui ne voit que des clés, la dit « copie(s) à l'abri
+non confirmée(s) » et ne l'émet pas, sauf si l'exécutant donne sur l'entrée, après la clé et une
+tabulation, le SHA-256 hexadécimal de l'objet : égal au condensé du sceau, la copie compte à l'abri. Cette ligne, enfin,
 vient de l'archive chaude restaurée et vaut ce que vaut l'archive. Ce que l'exploitant vérifie : la clé du tenant est celle qui ouvre la
 base, la signature de l'archive chaude a été vérifiée (une archive admise par `--allow-unsigned`, ou
 par le levier d'une clé révoquée, ne garantit rien des jours froids qu'elle désigne), et le plan

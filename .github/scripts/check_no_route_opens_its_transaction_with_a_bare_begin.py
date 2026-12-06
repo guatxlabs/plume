@@ -111,8 +111,6 @@ SITES_HORS_ROUTE = {
     # (CLI, conteneur de sauvegarde), refus propagé par `?` jusqu'à la commande.
     ("daemon/src/backup/dump_restauration.rs", "backup_compressed_stream"): ("BEGIN littéral",),
     ("daemon/src/backup/dump_restauration.rs", "restore_stream"): ("BEGIN littéral",),
-    # Le tier froid (feature `cold_tier`) : l'écriture d'un jour-fichier par la boucle de vieillissement, refus propagé.
-    ("daemon/src/cold_store/writer.rs", "write_day_files"): ("BEGIN littéral",),
     # Le plan d'escrow froid (`P10.34-t`) : relecture de l'index sous le verrou d'écriture, sans rien écrire
     # (`ROLLBACK`) ; un refus rend le relevé de la racine froide « non fait », dit par le plan, jamais une réponse.
     ("daemon/src/cold_store/backup.rs", "confirmer_sous_le_verrou_d_ecriture"): ("BEGIN littéral",),

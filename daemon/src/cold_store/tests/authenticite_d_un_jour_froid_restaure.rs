@@ -695,8 +695,8 @@ fn cw3_acquis(compte: &crate::vieillissement_serie::Compte) -> (i64, i64, i64) {
 
 /// (6j) LA LIGNE `cold_seal` REFUSÉE APRÈS LE RENOMMAGE, dans la transaction de publication (un déclencheur temporaire
 /// refuse l'insertion) : l'écrivain rend `Err` avec la cause du moteur, l'écrivain partagé revient en autocommit, rien
-/// n'est compté acquis, le chaud reste entier, le fichier suivant n'est pas tenté ; le plan dit le fichier publié
-/// présent sans ligne. Le passage suivant du vieillissement scelle les deux fichiers, chacun relu et vérifié sous la
+/// n'est compté acquis, le chaud reste entier, le fichier suivant n'est pas tenté ; la publication est défaite sur le
+/// disque (`P10.34-t` : le fichier publié retourne au temporaire), et le plan n'a aucun fichier sans ligne à dire. Le passage suivant du vieillissement scelle les deux fichiers, chacun relu et vérifié sous la
 /// clé froide (identité, compte, fenêtre), et le plan n'a plus rien à dire.
 #[test]
 fn cw3_ligne_refusee_apres_le_renommage_rien_d_acquis_puis_reprise() {
@@ -711,15 +711,16 @@ fn cw3_ligne_refusee_apres_le_renommage_rien_d_acquis_puis_reprise() {
     assert!(db.lock().is_autocommit(), "l'écrivain partagé revient en autocommit");
     assert_eq!(cw3_acquis(&compte), (0, 0, 0), "rien n'est compté acquis");
     let p0 = file_path(&cold, "prod", CW3_J, 0);
-    assert!(p0.exists(), "contrôle : le refus vient après le renommage du fichier seq 0");
+    assert!(refus.contains("publication défaite sur le disque"), "contrôle : le refus vient après le renommage du fichier seq 0 : {refus}");
+    assert!(!p0.exists() && p0.with_extension("parquet.tmp").exists(), "le fichier publié retourne au temporaire");
     assert!(!file_path(&cold, "prod", CW3_J, 1).exists(), "le fichier suivant n'est pas tenté");
     assert!(file_seals(&Connection::open(&dbp).unwrap(), "prod", CW3_J).is_empty(), "aucune ligne cold_seal validée");
     assert_eq!(count_hot_day(&db, "prod", CW3_J), 6, "le chaud reste entier");
     let plan = cold_backup_plan(&Connection::open(&dbp).unwrap(), &conf, n_now(), &cold, "default", &HashSet::new());
     assert_eq!(
         plan.ecarts,
-        super::super::backup::EcartsIndexDisque { fichiers_sans_sceau: 1, sceaux_sans_fichier: 0, releve_non_fait: None },
-        "le fichier publié sans ligne est dit par le plan"
+        super::super::backup::EcartsIndexDisque::default(),
+        "publication défaite : aucun fichier sans ligne"
     );
     db.lock().execute_batch("DROP TRIGGER temp.cw3_refus").unwrap();
     cold_age_run(&db, &dbp, &conf, n_now(), RET_DAYS);

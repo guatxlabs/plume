@@ -358,7 +358,7 @@ fn av5_les_voies_froides_rendent_le_refus_du_moteur() {
     f.db.lock().execute_batch("ALTER TABLE cold_seal RENAME COLUMN expected_rows TO av5_renommee").unwrap();
     let a_la_preparation = {
         let c = f.db.lock();
-        let texte = c.prepare(SQL_SEALS_DU_JOUR).err().map(|e| e.to_string());
+        let texte = c.prepare(SQL_SEALS_DU_JOUR_ET_CONDENSE).err().map(|e| e.to_string());
         texte
     }
     .expect("contrôle : l'énoncé des seals ne se prépare plus");

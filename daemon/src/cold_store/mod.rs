@@ -98,7 +98,7 @@ use vectorized::*;
 // via `crate::cold_store::X`. Re-exporte EXACTEMENT les symboles que les call-sites importent (grep), rien de plus.
 pub(crate) use aging::{cold_age_run, cold_hot_window_days, cold_retention_days, reparse_lower_bound};
 pub(crate) use paths::cold_root;
-pub(crate) use backup::{cold_backup_plan, histoire_froide_sous_la_frontiere, HistoireFroideSousLaFrontiere};
+pub(crate) use backup::{cold_backup_plan, histoire_froide_sous_la_frontiere, lire_les_cles_distantes, HistoireFroideSousLaFrontiere, MOYEN_D_ETABLIR_UNE_COPIE};
 // `P7.20-f` — l'exécutant du plan, consommé par `server::sauvegarde_planifiee` et le dispatch `cold-escrow` de `main`.
 pub(crate) use escrow_local::{mettre_a_l_abri_les_jours_froids, EscrowFroidRendu};
 // `P10.13-a` — la sonde de lecture seule, consommée par le dispatch `cold-aging-plan` de `main`.
@@ -118,6 +118,36 @@ pub(crate) use planner::{decode_gauge, decode_gauge_reset, route_counters_of, ro
 // #28 PHASE B — élagage dimensionnel : le type de prédicat + l'extracteur (parse le GXQL en égalités de dims
 // universelles). `DimEq` est OPAQUE hors cold_store (champs pub(super)) -> query.rs ne fait que le transporter.
 pub(crate) use seal::{extract_cold_dim_preds, DimEq};
+
+// `P10.34-t` — CE QUE LE TÉMOIN DE REPRISE APRÈS SINISTRE LIT DE `cold_store`, en test seulement. Ce témoin écrit une
+// archive de la base chaude : il vit sous `src/tests/` (`condenses_froids_traversent_la_sauvegarde.rs`), là où le
+// garde-fou de posture de sauvegarde attend les témoins, d'où il n'atteint pas les items `pub(super)` de `seal`.
+#[cfg(test)]
+pub(crate) mod acces_du_temoin_de_reprise {
+    /// La table `cold_seal` telle qu'un binaire d'avant le condensé la créait (avec `dim_stats`, sans les condensés).
+    pub(crate) const TABLE_D_AVANT_LE_CONDENSE: &str = "CREATE TABLE cold_seal(env_id TEXT NOT NULL, day INTEGER NOT NULL, seq INTEGER NOT NULL, \
+         expected_rows INTEGER NOT NULL, sealed_ts INTEGER NOT NULL, purged INTEGER NOT NULL DEFAULT 0, \
+         max_id INTEGER NOT NULL, ts_min INTEGER NOT NULL, ts_max INTEGER NOT NULL, lo_ts INTEGER NOT NULL, \
+         lo_id INTEGER NOT NULL, hi_id INTEGER NOT NULL, last_file INTEGER NOT NULL DEFAULT 0, \
+         dim_stats BLOB, PRIMARY KEY(env_id, day, seq))";
+
+    /// Crée la table `cold_seal`, ou l'étend des colonnes qui lui manquent (`seal::ensure_cold_seal_table`).
+    pub(crate) fn creer_ou_etendre_la_table_des_sceaux(conn: &rusqlite::Connection) {
+        super::seal::ensure_cold_seal_table(conn)
+    }
+
+    /// Le condensé de chaque ligne du jour, lu par `seal::seals_du_jour` (la voie des lecteurs) ; `Err` : la nature.
+    pub(crate) fn condenses_du_jour(conn: &rusqlite::Connection, env_id: &str, day: i64) -> Result<Vec<Option<[u8; 32]>>, String> {
+        super::seal::seals_du_jour(conn, env_id, day).map(|v| v.into_iter().map(|s| s.condense).collect()).map_err(|e| e.nature())
+    }
+
+    /// Les deux condensés de chaque ligne, lus par `seal::sceaux_et_condenses` (la voie du plan d'escrow), et le nombre
+    /// de lignes illisibles.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn condenses_du_plan(conn: &rusqlite::Connection) -> Result<(Vec<(Option<[u8; 32]>, Option<[u8; 32]>)>, usize), String> {
+        super::seal::sceaux_et_condenses(conn).map(|(lus, illisibles)| (lus.into_iter().map(|s| (s.condense, s.escrow_condense)).collect(), illisibles))
+    }
+}
 
 /// Lignes par row-group (~256K -> ~32-128 Mio non compressé selon la taille d'event). On chunk le fichier en
 /// row-groups de cette taille : chaque groupe matérialise ses colonnes en RAM puis est flushé -> borne la RAM

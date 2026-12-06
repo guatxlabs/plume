@@ -28,6 +28,10 @@ pub(super) struct FileSeal {
     /// universelles), décodées de la colonne `cold_seal.dim_stats`. `None` = fichier scellé AVANT la Phase B
     /// (colonne NULL) OU blob illisible -> « on ne peut pas élaguer -> on GARDE toujours » (fallback CORRECT).
     pub(super) dim_stats: Option<DimStats>,
+    /// `P10.34-t` — le condensé SHA-256 du fichier TEL QUE PUBLIÉ (chiffré), colonne `cold_seal.condense`. `None` =
+    /// fichier scellé avant le condensé (colonne NULL, ou absente d'une table que l'écrivain n'a pas encore étendue) :
+    /// lu comme avant, lié au sceau par l'identité seulement, et compté par le plan d'escrow.
+    pub(super) condense: Option<Condense>,
 }
 
 pub(super) fn ensure_cold_seal_table(conn: &Connection) {
@@ -52,6 +56,8 @@ pub(super) fn ensure_cold_seal_table(conn: &Connection) {
            hi_id INTEGER NOT NULL, \
            last_file INTEGER NOT NULL DEFAULT 0, \
            dim_stats BLOB, \
+           condense BLOB, \
+           escrow_condense BLOB, \
            PRIMARY KEY(env_id, day, seq))",
     );
     // #28 PHASE B — MIGRATION PARESSEUSE de la colonne `dim_stats` (index d'élagage dimensionnel). Base cold
@@ -63,6 +69,40 @@ pub(super) fn ensure_cold_seal_table(conn: &Connection) {
     if !cold_seal_has_col(conn, "dim_stats") {
         let _ = conn.execute_batch("ALTER TABLE cold_seal ADD COLUMN dim_stats BLOB");
     }
+    // `P10.34-t` — MÊME VOIE PARESSEUSE pour les deux condensés (`condense` : celui du fichier publié, écrit par
+    // l'écrivain dans la transaction de sa ligne ; `escrow_condense` : celui du contenu dont la copie est établie à
+    // la destination de sauvegarde, écrit par l'escrow local). Nullables, sans DEFAULT : les lignes déjà scellées
+    // prennent NULL (« scellé avant le condensé », compté et dit par le plan, jamais recopié pour autant). Un binaire
+    // plus ancien remis en service nomme ses colonnes à l'écriture comme à la lecture : il laisse NULL.
+    if !cold_seal_has_col(conn, "condense") {
+        let _ = conn.execute_batch("ALTER TABLE cold_seal ADD COLUMN condense BLOB");
+    }
+    if !cold_seal_has_col(conn, "escrow_condense") {
+        let _ = conn.execute_batch("ALTER TABLE cold_seal ADD COLUMN escrow_condense BLOB");
+    }
+}
+
+/// `P10.34-t` — un condensé lu dans `cold_seal` : NULL -> `None` ; un BLOB de 32 octets -> le condensé ; toute autre
+/// valeur rend la ligne ILLISIBLE (jamais un « sans condensé », qui ferait lire le fichier sans le comparer).
+fn condense_lu(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<Option<Condense>> {
+    match r.get::<_, Option<Vec<u8>>>(i)? {
+        None => Ok(None),
+        Some(v) => Condense::try_from(v.as_slice()).map(Some).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Blob, format!("condensé de {} octet(s), 32 attendus", v.len()).into())
+        }),
+    }
+}
+
+/// `P10.34-t` — LA TABLE N'A PAS ENCORE LES COLONNES DE CONDENSÉ : elle a été créée par un binaire d'avant, et
+/// l'écrivain de celui-ci ne l'a pas encore étendue (`ensure_cold_seal_table` ne court qu'au vieillissement). La
+/// lecture se fait alors sans elles : chaque ligne est « scellée avant le condensé ».
+fn colonne_de_condense_absente(e: &rusqlite::Error) -> bool {
+    let message = match e {
+        rusqlite::Error::SqliteFailure(_, Some(m)) => m.as_str(),
+        rusqlite::Error::SqlInputError { msg, .. } => msg.as_str(),
+        _ => return false,
+    };
+    message == "no such column: condense" || message == "no such column: escrow_condense"
 }
 
 /// La table `cold_seal` porte-t-elle la colonne `col` ? (PRAGMA table_info -> aucune écriture). Sert à la
@@ -112,9 +152,13 @@ pub(super) const SEALS_DU_JOUR_ILLISIBLES: &str =
 /// `Ok`. Lecture ratée ou ligne illisible -> `Err` (`SealsNonLus`) : aucun fichier n'est tenu pour absent. Une
 /// erreur du MOTEUR en cours de parcours l'emporte sur les lignes illisibles déjà comptées (la suite n'est pas lue).
 pub(super) fn seals_du_jour(conn: &Connection, env_id: &str, day: i64) -> Result<Vec<FileSeal>, SealsNonLus> {
-    let mut st = match conn.prepare(SQL_SEALS_DU_JOUR) {
-        Ok(st) => st,
+    let (mut st, avec_condense) = match conn.prepare(SQL_SEALS_DU_JOUR_ET_CONDENSE) {
+        Ok(st) => (st, true),
         Err(e) if table_de_seal_absente(&e) => return Ok(Vec::new()),
+        Err(e) if colonne_de_condense_absente(&e) => match conn.prepare(SQL_SEALS_DU_JOUR) {
+            Ok(st) => (st, false),
+            Err(e) => return Err(SealsNonLus::Moteur(e)),
+        },
         Err(e) => return Err(SealsNonLus::Moteur(e)),
     };
     let rows = st
@@ -133,6 +177,7 @@ pub(super) fn seals_du_jour(conn: &Connection, env_id: &str, day: i64) -> Result
                 hi_id: r.get(8)?,
                 last_file: r.get::<_, i64>(9)? != 0,
                 dim_stats,
+                condense: if avec_condense { condense_lu(r, 11)? } else { None },
             })
         })
         .map_err(SealsNonLus::Moteur)?;
@@ -252,6 +297,47 @@ pub(super) fn all_sealed_files(conn: &Connection) -> Result<SealsLus, String> {
         }
     }
     Ok(lus)
+}
+
+/// `P10.34-t` — un fichier scellé tel que le plan d'escrow le lit : sa place, le condensé du fichier publié et celui
+/// du contenu dont la copie est établie à la destination (`None` : colonne NULL ou absente).
+pub(super) struct SceauLu {
+    pub(super) env_id: String,
+    pub(super) day: i64,
+    pub(super) seq: i64,
+    pub(super) condense: Option<Condense>,
+    pub(super) escrow_condense: Option<Condense>,
+}
+
+/// `P10.34-t` — CE QUE LE PLAN D'ESCROW LIT DE L'INDEX : les fichiers scellés avec leurs deux condensés, et le nombre
+/// de lignes présentes mais illisibles. Mêmes issues que `all_sealed_files` (lecture ratée -> `Err(nature)`, ligne
+/// illisible comptée) ; une table d'avant les colonnes de condensé se lit sans elles.
+pub(super) fn sceaux_et_condenses(conn: &Connection) -> Result<(Vec<SceauLu>, usize), String> {
+    let (mut st, avec_condense) = match conn.prepare(SQL_TOUS_LES_SEALS_ET_CONDENSES) {
+        Ok(st) => (st, true),
+        Err(e) if colonne_de_condense_absente(&e) => (conn.prepare(SQL_TOUS_LES_SEALS).map_err(|e| nature_de_l_echec_sur_l_index(&e))?, false),
+        Err(e) => return Err(nature_de_l_echec_sur_l_index(&e)),
+    };
+    let rows = st
+        .query_map([], |r| {
+            Ok(SceauLu {
+                env_id: r.get(0)?,
+                day: r.get(1)?,
+                seq: r.get(2)?,
+                condense: if avec_condense { condense_lu(r, 3)? } else { None },
+                escrow_condense: if avec_condense { condense_lu(r, 4)? } else { None },
+            })
+        })
+        .map_err(|e| nature_de_l_echec_sur_l_index(&e))?;
+    let (mut lus, mut illisibles) = (Vec::new(), 0usize);
+    for ligne in rows {
+        match ligne {
+            Ok(s) => lus.push(s),
+            Err(e) if e.sqlite_error().is_some() => return Err(nature_de_l_echec_sur_l_index(&e)),
+            Err(_) => illisibles += 1,
+        }
+    }
+    Ok((lus, illisibles))
 }
 
 /// La NATURE d'un échec sur l'index `cold_seal` (lecture ou suppression), par liste blanche : le code SQLite (étendu, puis son nom) — celui

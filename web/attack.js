@@ -62,7 +62,12 @@ const MOTS_DES_RESUMES_ATTACK = {
   detail_fichiers: { fr: ' Fichier(s) à copier : {liste}.', en: ' File(s) to copy: {liste}.' },
   detail_eteintes: { fr: ' {n} règle(s) éteinte(s) : {regles}.', en: ' {n} disabled rule(s): {regles}.' },
   detail_sources: { fr: ' Source(s) à brancher : {liste}.', en: ' Source(s) to connect: {liste}.' },
-  couverte_par: { fr: '{rc} règle(s) la couvrent · {ac} alerte(s) sur la fenêtre de la matrice.', en: '{rc} rule(s) cover it · {ac} alert(s) over the matrix window.' },
+  couverte_par: { fr: '{rc} règle(s) la couvrent · {minorant}{ac} alerte(s) sur la fenêtre de la matrice.', en: '{rc} rule(s) cover it · {minorant}{ac} alert(s) over the matrix window.' },
+  // `P11.21-j` — les trois bouts composés qui restaient français dans la face anglaise de l'infobulle et de la fiche :
+  // le nom d'une technique inconnue collé à une phrase, les guillemets d'un nom de règle servi, et le reste compté.
+  nom_inconnu: { fr: 'nom inconnu', en: 'unknown name' },
+  regle_nommee: { fr: '« {nom} »', en: '“{nom}”' },
+  et_autres: { fr: ' et {n} autre(s)', en: ' and {n} other(s)' },
   sous_titre_de_tactique: { fr: '{couvertes} / {total} couverte(s){attente}{eteinte}', en: '{couvertes} / {total} covered{attente}{eteinte}' },
   sous_titre_attente: { fr: ' · {n} en attente de source', en: ' · {n} waiting for a source' },
   sous_titre_eteinte: { fr: ' · {n} avec règle éteinte', en: ' · {n} with a disabled rule' },
@@ -148,9 +153,9 @@ function motDesGestes(t) {
 }
 // Les noms des règles éteintes, bornés par le démon, et le reste compté.
 function motDesReglesEteintes(t) {
-  const noms = reglesEteintesNommees(t).map(r => '« ' + r.name.trim() + ' »');
+  const noms = reglesEteintesNommees(t).map(r => motDesResumesAttack('regle_nommee', { nom: r.name.trim() }));
   const reste = reglesEteintes(t) - noms.length;
-  return noms.join(', ') + (reste > 0 ? ' et ' + reste + ' autre(s)' : '');
+  return noms.join(', ') + (reste > 0 ? motDesResumesAttack('et_autres', { n: reste }) : '');
 }
 
 // Teinte d'une cellule couverte : color-mix de --ok, d'autant plus soutenu que la couverture est dense.
@@ -188,7 +193,7 @@ function coveredBg(w, max) {
 // LA MARQUE EST DONC LA PLUS PETITE QUI RESTE VRAIE : un signe « au moins » collé au SEUL nombre qui est
 // un minorant. Elle ne touche ni le compte de règles ni l'état de couverture. Elle ne crie pas — une
 // matrice dont chaque cellule porterait un avertissement ne se lirait plus, donc n'avertirait plus. Le
-// POURQUOI vit dans l'infobulle, bilingue par construction ; la cause du démon, elle, reste écrite UNE
+// POURQUOI vit dans l'infobulle et dans la fiche ouverte au clic, bilingue par construction ; la cause du démon, elle, reste écrite UNE
 // fois en tête de la vue — la redire par cellule en ferait 183 porteurs qui vieilliraient ensemble.
 //
 // ET LA MARQUE EST CONDITIONNELLE : sur une lecture entière, cette cellule est byte-identique à celle
@@ -203,6 +208,13 @@ function motDuSousCompteDAlertes() {
     : "LECTURE INCOMPLÈTE : ce nombre d'alertes est un MINORANT — ce qui a été lu, pas ce qui existe. Le compte de règles et l'état de couverture ne viennent pas de cette lecture et tiennent.";
 }
 
+// LE SEUL DÉCIDEUR DU MINORANT (`P11.21-j`) : la cellule ET la fiche ouverte à son clic le lisent ici, avec le même
+// état de la lecture. Le signe ne paraît QUE là où un nombre d'alertes est affiché, c'est-à-dire sur une technique
+// couverte : les autres états ne rendent que des mots de COUVERTURE, et la couverture reste établie.
+function porteUnMinorantDAlertes(t, comptesDAlertesNonEtablis) {
+  return !!comptesDAlertesNonEtablis && !!(t && t.covered);
+}
+
 // Une cellule = une technique, en TROIS états : couverte -> fond vert (échelle) ; règle activée mais rien
 // pour la nourrir -> classe .attente (trait plein, encre d'avertissement) ; aucune règle -> .uncovered (grisé
 // pointillé). Les deux derniers partagent `covered:false`, et c'est vrai des deux — rien ne tire.
@@ -214,9 +226,7 @@ function techniqueCell(t, max, comptesDAlertesNonEtablis) {
   const covered = !!(t && t.covered);
   const attente = enAttenteDeSource(t);
   const eteinte = avecRegleEteinte(t);
-  // Le signe ne paraît QUE là où un nombre d'alertes est affiché, c'est-à-dire sur une cellule couverte :
-  // les autres états ne rendent que des mots de COUVERTURE, et la couverture reste établie.
-  const minorant = !!comptesDAlertesNonEtablis && covered;
+  const minorant = porteUnMinorantDAlertes(t, comptesDAlertesNonEtablis);
   const cell = document.createElement('button');
   cell.type = 'button';
   // QUATRE classes pour QUATRE états : une cellule en attente de source ou à règle éteinte n'est pas
@@ -252,11 +262,12 @@ function techniqueCell(t, max, comptesDAlertesNonEtablis) {
               ? motDesResumesAttack('sources_avant_activation', { liste: sourcesManquantesDesEteintes(t).join(', ') }) + fichiersACopier
               : motDesResumesAttack('activer_suffit'))
         : motDesResumesAttack('angle_mort');
-  cell.title = tid + ' — ' + (nom || motDesResumesAttack('identifiant_hors_catalogue', { nom: NOM_INCONNU }))
+  cell.title = tid + ' — ' + (nom || motDesResumesAttack('identifiant_hors_catalogue', { nom: motDesResumesAttack('nom_inconnu') }))
     + '\n' + etatEnInfobulle
     + (minorant ? '\n' + motDuSousCompteDAlertes() : '')
     + '\n' + motDesResumesAttack('clic_porte');
-  cell.onclick = () => ouvrirLaPorteDeLaTechnique(t);
+  // La fiche reçoit l'état de la lecture par ce clic : sans lui, elle rendrait le sous-compte comme un compte.
+  cell.onclick = () => ouvrirLaPorteDeLaTechnique(t, comptesDAlertesNonEtablis);
   return cell;
 }
 
@@ -286,10 +297,13 @@ function sortieDePorte(o) {
 
 // Le contenu de la porte, en un élément — construit sans toucher au document, donc jugeable tel quel.
 // `fermer` referme l'enveloppe ; il vaut une fonction vide quand la porte est rendue hors overlay.
-function porteDeLaTechnique(t, fermer = () => {}) {
+// `comptesDAlertesNonEtablis` (`P11.21-j`) : l'état de la lecture, celui que la cellule a reçu et transmis à son clic.
+// Absent ou faux -> la fiche est celle d'avant à l'octet.
+function porteDeLaTechnique(t, fermer = () => {}, comptesDAlertesNonEtablis = false) {
   const tid = (t && t.tid) || '?';
   const nom = techniqueDisplayName(t);
   const couverte = !!(t && t.covered);
+  const minorant = porteUnMinorantDAlertes(t, comptesDAlertesNonEtablis);
   const attente = enAttenteDeSource(t);
   const eteinte = avecRegleEteinte(t);
   const rc = Number(t && t.rule_count) || 0;
@@ -300,7 +314,7 @@ function porteDeLaTechnique(t, fermer = () => {}) {
   const box = document.createElement('div');
   box.className = 'attack-porte';
   const h = document.createElement('h3');
-  h.textContent = tid + ' — ' + (nom || NOM_INCONNU);
+  h.textContent = tid + ' — ' + (nom || motDesResumesAttack('nom_inconnu'));
   const etat = document.createElement('p');
   etat.className = 'modal-msg';
   // LA PHRASE D'ÉTAT EST ENTIÈRE ET STATIQUE (donc au lexique), et le DÉTAIL — des comptes et des noms de
@@ -332,11 +346,15 @@ function porteDeLaTechnique(t, fermer = () => {}) {
       + (gestes.length ? motDesResumesAttack('detail_fichiers', { liste: motDesGestes(t) }) : '');
     etat.append(phrase, document.createTextNode(detail));
   } else {
-    const couverteParSesRegles = motDesResumesAttack('couverte_par', { rc, ac });
+    const couverteParSesRegles = motDesResumesAttack('couverte_par', { rc, ac, minorant: minorant ? '≥' : '' });
     etat.textContent = couverte
       ? couverteParSesRegles
       : "ANGLE MORT : aucune règle activée ne couvre cette technique. Rien ne la détectera tant qu'aucune ne la porte.";
   }
+  // `P11.21-j` — LE POURQUOI DU SIGNE, À CÔTÉ DU NOMBRE QU'IL QUALIFIE : la phrase de l'infobulle de la cellule, la même
+  // fonction, dans la langue de l'écran. Rien sur une lecture entière ni sur une technique non couverte.
+  const pourquoiDuMinorant = minorant ? document.createElement('p') : null;
+  if (pourquoiDuMinorant) { pourquoiDuMinorant.className = 'modal-msg'; pourquoiDuMinorant.textContent = motDuSousCompteDAlertes(); }
   const sorties = document.createElement('div');
   sorties.className = 'attack-porte-sorties';
 
@@ -359,11 +377,17 @@ function porteDeLaTechnique(t, fermer = () => {}) {
     onClick: () => { fermer(); if (PORTES.regles) PORTES.regles(tid); },
   }));
   // 2. LES DÉTECTIONS QU'ELLE A NOURRIES — le pivot qui existait déjà, inchangé.
+  //    `P11.21-j` — UN ZÉRO LU SUR UNE LECTURE INCOMPLÈTE N'EST PAS UNE ABSENCE : la sortie ne se dit inerte, faute
+  //    d'alerte, que lorsque la lecture des alertes est allée au bout. Sinon elle reste praticable et dit pourquoi —
+  //    la file d'alertes, elle, montre ce qu'elle porte. Cela vaut pour toute technique : c'est la lecture des
+  //    ALERTES qui est incomplète, quelle que soit la couverture.
+  const aucuneAlerteEtablie = !ac && !comptesDAlertesNonEtablis;
   sorties.appendChild(sortieDePorte({
     label: 'Voir les détections de cette technique',
     title: ac ? "Pose la facette de cette technique sur la file d'alertes ; de là, chaque alerte ouvre la recherche sur ce que sa règle a compté."
-      : "Aucune alerte ne porte cette technique sur la fenêtre de la matrice.",
-    inerte: !ac,
+      : aucuneAlerteEtablie ? "Aucune alerte ne porte cette technique sur la fenêtre de la matrice."
+      : "Aucune alerte n'a été lue pour cette technique, mais la lecture des alertes n'est pas allée au bout : ce n'est pas une absence. Pose la facette de cette technique sur la file d'alertes, qui montre ce qu'elle porte.",
+    inerte: aucuneAlerteEtablie,
     onClick: () => { fermer(); setAlertMitreFilter(tid); },
   }));
   // 3. LE GESTE QUI LA COUVRIRAIT — formulaire de règle, technique pré-remplie. EN ATTENTE DE SOURCE, ce
@@ -395,7 +419,8 @@ function porteDeLaTechnique(t, fermer = () => {}) {
     }));
   }
   sorties.appendChild(sortieDePorte({ label: 'Fermer', title: 'Refermer sans quitter la matrice.', onClick: () => fermer() }));
-  box.append(h, etat, sorties);
+  if (pourquoiDuMinorant) box.append(h, etat, pourquoiDuMinorant, sorties);
+  else box.append(h, etat, sorties);
   return box;
 }
 
@@ -403,13 +428,13 @@ function porteDeLaTechnique(t, fermer = () => {}) {
 // fermetures que les autres modales offrent déjà — le bouton, le fond, Échap (cf. `help.js`,
 // `sigmaimport.js`). Le harnais juge la fermeture par le BOUTON : son document factice n'appelle aucun
 // écouteur, donc ni le fond ni Échap n'y sont observables.
-function ouvrirLaPorteDeLaTechnique(t) {
+function ouvrirLaPorteDeLaTechnique(t, comptesDAlertesNonEtablis) {
   closeModals();
   const ov = document.createElement('div'); ov.className = 'modal-ov';
   const box = document.createElement('div'); box.className = 'modal';
   const surTouche = e => { if (e.key === 'Escape') fermer(); };
   const fermer = () => { document.removeEventListener('keydown', surTouche); ov.remove(); };
-  box.appendChild(porteDeLaTechnique(t, fermer));
+  box.appendChild(porteDeLaTechnique(t, fermer, comptesDAlertesNonEtablis));
   ov.appendChild(box);
   document.body.appendChild(ov);
   ov.onclick = e => { if (e.target === ov) fermer(); };

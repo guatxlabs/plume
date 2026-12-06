@@ -430,6 +430,8 @@ const I18N_EN = {
   "Voir les détections de cette technique": "See the detections of this technique",
   "Pose la facette de cette technique sur la file d'alertes ; de là, chaque alerte ouvre la recherche sur ce que sa règle a compté.": "Puts this technique's facet on the alert queue; from there, each alert opens the search on what its rule counted.",
   "Aucune alerte ne porte cette technique sur la fenêtre de la matrice.": "No alert carries this technique over the matrix window.",
+  // `P11.21-j` — la même sortie quand le zéro a été lu sur une lecture incomplète des alertes : pas une absence.
+  "Aucune alerte n'a été lue pour cette technique, mais la lecture des alertes n'est pas allée au bout : ce n'est pas une absence. Pose la facette de cette technique sur la file d'alertes, qui montre ce qu'elle porte.": "No alert was read for this technique, but the alert read did not complete: this is not an absence. Puts this technique's facet on the alert queue, which shows what it carries.",
   "Ajouter une règle sur cette technique": "Add a rule on this technique",
   "Créer la règle qui la couvrira": "Create the rule that will cover it",
   "Ouvre le formulaire de règle avec cette technique déjà renseignée.": "Opens the rule form with this technique already filled in.",

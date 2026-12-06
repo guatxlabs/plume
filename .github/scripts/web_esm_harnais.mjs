@@ -35379,8 +35379,11 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   // (a) incomplète
   exiger(FI.T1046 && FI.T1046 === FI.T1018,
     `(195a) SOUS UNE LECTURE INCOMPLÈTE, DEUX TECHNIQUES DE MÊME rule_count ONT DES TEINTES DIFFÉRENTES : la couleur lit encore le compte d'alertes, un MINORANT — T1046 « ${FI.T1046} », T1018 « ${FI.T1018} »`);
-  exiger(pct195(FI.T1082) > pct195(FI.T1046),
-    `(195a) sous une lecture incomplète, la technique au rule_count le plus grand n'est pas plus soutenue : T1082 « ${FI.T1082} », T1046 « ${FI.T1046} »`);
+  // `P11.21-j` (vague CY) — L'ÉCART, PAS SEULEMENT LE SENS. « T1082 plus soutenue que T1046 » restait vrai sur le poids
+  // d'avant (27 % contre 20 % : l'ordre des règles survit au max sur les alertes). Sur l'échelle des règles, T1046 (2 règles)
+  // est aux 2/5 de T1082 (5 règles, le haut) : 33 % sous 58 %, soit 25 points — 7 sur le poids d'avant.
+  exiger(pct195(FI.T1082) - pct195(FI.T1046) === 25,
+    `(195a) sous une lecture incomplète, l'écart de teinte entre T1082 (5 règles) et T1046 (2 règles) n'est pas celui de l'échelle des règles (25 points) : T1082 « ${FI.T1082} », T1046 « ${FI.T1046} »`);
   exiger(FI.T1082 === formule195(1, 1) && pct195(FI.T1005) < pct195(FI.T1082),
     `(195a) SOUS UNE LECTURE INCOMPLÈTE, LE SOUS-COMPTE D'ALERTES LE PLUS HAUT FIXE ENCORE L'ÉCHELLE : T1082 (le plus de règles) « ${FI.T1082} » au lieu du haut de l'échelle « ${formule195(1, 1)} », T1005 (le plus d'alertes) « ${FI.T1005} »`);
   const ecartsI195 = Object.keys(TECH195).filter((k) => TECH195[k].covered && FI[k] !== formule195(TECH195[k].rule_count, 5)).map((k) => `${k} « ${FI[k]} » au lieu de « ${formule195(TECH195[k].rule_count, 5)} »`);
@@ -35397,6 +35400,190 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
     `(195c) une cellule NON COUVERTE reçoit un fond : entière « ${FE.T1083} », incomplète « ${FI.T1083} »`);
   if (echecs.length !== echecsAvant195) console.log(`(195) EN ÉCHEC — ${echecs.length - echecsAvant195} écart(s), dits ci-dessus`);
   else console.log("(195) OK — `P11.21-j` (console) : sous une matrice servie avec des comptes d'alertes non établis, la teinte de chaque cellule couverte, le maximum commun de l'échelle et l'ordre de la colonne ne dérivent que de rule_count (deux techniques de même rule_count ont la même teinte, la plus dense en règles porte le haut de l'échelle, le plus haut sous-compte d'alertes ne la fixe plus) ; sur une lecture entière, les teintes sont celles de max(rule_count, alert_count), à l'octet, et l'ordre celui d'avant ; une cellule non couverte n'a de fond dans aucun des deux cas. Ce qu'il NE tient PAS : la couleur peinte par un navigateur, la légende.");
+}
+
+// ---------------------------------------------------------------------------------------------
+// (196) (197) (198) `P11.21-j` (console, vague CY) — LA FICHE D'UNE TECHNIQUE, OUVERTE AU CLIC DE SA CELLULE, DIT LE
+//       SOUS-COMPTE COMME LA CELLULE ; LA FACE ANGLAISE N'A PLUS DE FRANÇAIS ; UN ZÉRO LU SUR UNE LECTURE INCOMPLÈTE
+//       N'EST PAS UNE ABSENCE.
+//
+// CE QUI ÉTAIT FAUX : la cellule portait « ≥ » devant son compte d'alertes sous une lecture incomplète, mais son clic
+// ouvrait la fiche SANS l'état de la lecture : la fiche rendait « 2 règle(s) la couvrent · 0 alerte(s) … », un
+// sous-compte lu comme un compte, et sa sortie « Voir les détections » se disait inerte faute d'alerte (« Aucune alerte
+// ne porte cette technique »), une absence affirmée sur un zéro qui n'est qu'un minorant. Et trois bouts composés
+// restaient français sous `LANG='en'` : « nom inconnu » collé à la phrase de l'infobulle et au titre de la fiche, les
+// guillemets « » d'un nom de règle éteinte, et « et N autre(s) ».
+//
+// CE QU'ILS JUGENT, sur le RENDU RÉEL de `loadAttackMatrix` (deux réponses du démon aux mêmes techniques, entière et
+// incomplète), dans les DEUX langues (instance anglaise du module sous l'adresse de langue, `soc_lang` posé et retiré ;
+// le lexique appliqué par `i18nWalk` de la même instance, comme l'observateur de l'application), la fiche étant ouverte
+// par le CLIC de la cellule (`click()` du simulacre, jamais un appel direct de la fonction de fiche) :
+//   (196) technique couverte : le compte d'alertes de la fiche porte « ≥ » et la phrase du minorant (celle de
+//         l'infobulle) sous lecture incomplète ; rien de tout cela sous lecture entière, et la fiche y est celle d'avant
+//         (trois nœuds, la phrase d'état mot à mot) ; technique non couverte : aucun signe ni phrase ; un nom servi
+//         balisé reste du texte ;
+//   (197) sous `LANG='en'`, ni l'infobulle d'aucune cellule ni la fiche d'aucune technique ne porte un mot français hors
+//         des textes servis (choisis sans mot français) ; le nom inconnu, les guillemets et le reste compté sont rendus
+//         en anglais ; en français, ces trois bouts sont ceux d'avant, mot à mot ;
+//   (198) la sortie « Voir les détections » d'une technique à zéro alerte LUE : inerte avec la phrase d'absence sous
+//         lecture entière, praticable avec sa raison sous lecture incomplète — couverte ou non.
+// LES PHRASES ATTENDUES SONT ÉCRITES ICI EN DUR, jamais lues dans le module jugé.
+// MUTANTS (posés dans web/attack.js, joués seuls, vus rouges, remis) : l'état non transmis au clic ; le signe posé sous
+// lecture entière ; le décideur sans la condition de couverture (signe sur une technique non couverte) et le décideur
+// qui ne dit jamais rien ; « nom inconnu » rétabli dans l'infobulle, puis dans le titre de la fiche ; les guillemets « »
+// rétablis ; « et N autre(s) » rétabli ; la sortie inerte sur tout zéro, puis jamais inerte.
+// CE QU'ILS NE TIENNENT PAS : la mise en page de la fiche, un navigateur réel, le français des textes SERVIS (noms de
+// technique et de règle, cause du démon), qui ne sont pas à traduire ici.
+// ---------------------------------------------------------------------------------------------
+{
+  const echecsAvant196 = echecs.length;
+  const CAUSE_196 = "CAUSE-OF-TRUNCATION-MADE-UP-BY-THIS-BENCH-196";
+  const XSS196 = "<img src=x onerror=alert(196)>";
+  const tactiques196 = () => [
+    { tactic: "discovery", rule_count: 4, covered: true, techniques: [
+      { tid: "T1046", name: "Network Service Discovery", covered: true, rule_count: 2, alert_count: 0 },
+      { tid: "T1018", name: XSS196, covered: true, rule_count: 2, alert_count: 7 },
+      { tid: "T1083", name: "File and Directory Discovery", covered: false, rule_count: 0, alert_count: 0 },
+      { tid: "T9999", name: null, covered: false, rule_count: 0, alert_count: 0 },
+      { tid: "T1552", name: "Unsecured Credentials", covered: false, rule_count: 0, alert_count: 0, regles_eteintes: 3,
+        regles_eteintes_nommees: [{ name: "Vault audit", sources_manquantes: [] }] },
+      { tid: "T1021", name: "Remote Services", covered: false, rule_count: 0, alert_count: 0, rules_en_attente_de_source: 1,
+        sources_manquantes: ["sshd"], gestes: [{ source: "sshd", fichier: "deploy/sshd.input.example", destination: "/etc/plume/inputs.d/sshd.input" }] },
+    ] }];
+  const cueillir196 = (el, pred, acc = []) => { if (pred(el)) acc.push(el); (el.children || []).forEach((c) => cueillir196(c, pred, acc)); return acc; };
+  const enlever196 = () => document.body.children.filter((c) => c.classList && c.classList.contains("modal-ov")).forEach((c) => c.remove());
+  const rendre196 = async (url, corps) => {
+    const hote = new Element("div"), leg = new Element("div");
+    const qs = document.querySelector, fx = globalThis.fetch;
+    document.querySelector = (s) => (s === "#attack-body" ? hote : s === "#attack-legend" ? leg : qs(s));
+    globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(corps) });
+    try { const m = await import(url); await m.loadAttackMatrix(); }
+    finally { document.querySelector = qs; globalThis.fetch = fx; }
+    return hote;
+  };
+  const cellule196 = (hote, tid) => hote.querySelectorAll(".attack-cell").find((c) => (c.querySelectorAll(".attack-tid")[0] || {}).textContent === tid);
+  // LA FICHE, PAR LE CLIC DE LA CELLULE : le simulacre rappelle `onclick` le long du chemin réel du clic.
+  const ouvrir196 = (hote, tid, walk) => {
+    enlever196();
+    const c = cellule196(hote, tid);
+    if (!c) return null;
+    c.click();
+    const ov = document.body.children.filter((x) => x.classList && x.classList.contains("modal-ov")).pop() || null;
+    if (ov && walk) walk(ov);
+    const porte = ov ? cueillir196(ov, (e) => e.classList && e.classList.contains("attack-porte"))[0] || null : null;
+    const fiche = porte ? {
+      porte, ov,
+      noeuds: porte.children.map((e) => e.tagName).join(","),
+      etat: (porte.children[1] || { textContent: "" }).textContent,
+      titre: (porte.children[0] || { textContent: "" }).textContent,
+      texte: ov.textContent,
+      titres: cueillir196(ov, (e) => !!e.title).map((e) => e.title),
+      detections: cueillir196(ov, (e) => e.tagName === "BUTTON")[1] || null,
+      img: cueillir196(ov, (e) => e.tagName === "IMG").length,
+    } : null;
+    enlever196();
+    return fiche;
+  };
+  const urlFR196 = pathToFileURL(path.join(WEB, "attack.js")).href;
+  localStorage.setItem("soc_lang", "en");
+  const urlEN196 = adresseSousLaLangue("attack.js");
+  const { i18nWalk: walkEN196 } = await import(adresseSousLaLangue("i18n.js"));
+  const modEN196 = await import(urlEN196);
+  localStorage.removeItem("soc_lang");
+  // INSTRUMENT : l'instance anglaise PORTE l'anglais (son lexique traduit, sa phrase du minorant est anglaise).
+  const sonde196 = new Element("div"); sonde196.textContent = "Liens"; walkEN196(sonde196);
+  exiger(sonde196.textContent === "Links" && /^INCOMPLETE READ/.test(modEN196.motDuSousCompteDAlertes()),
+    `(196-instrument) l'instance anglaise de attack.js ou de i18n.js ne porte pas l'anglais (« ${sonde196.textContent} ») : ce témoin REFUSE DE CONCLURE`);
+  const FR_E = await rendre196(urlFR196, { tactics: tactiques196(), totals: {} });
+  const FR_I = await rendre196(urlFR196, { tactics: tactiques196(), totals: {}, error: CAUSE_196 });
+  const EN_E = await rendre196(urlEN196, { tactics: tactiques196(), totals: {} });
+  const EN_I = await rendre196(urlEN196, { tactics: tactiques196(), totals: {}, error: CAUSE_196 });
+  exiger([FR_E, FR_I, EN_E, EN_I].every((h) => h.querySelectorAll(".attack-cell").length === 6) && FR_I.textContent.includes(CAUSE_196) && EN_I.textContent.includes(CAUSE_196),
+    "(196-instrument) le rendu réel ne porte pas ses six cellules dans les quatre cas, ou l'incomplète n'est pas rendue comme telle : ce témoin REFUSE DE CONCLURE");
+
+  // ══ (196) LA FICHE OUVERTE PAR LE CLIC ═══════════════════════════════════════════════════════════════════════════
+  const fFRI = ouvrir196(FR_I, "T1046"), fFRE = ouvrir196(FR_E, "T1046");
+  const fENI = ouvrir196(EN_I, "T1046", walkEN196), fENE = ouvrir196(EN_E, "T1046", walkEN196);
+  exiger(!!(fFRI && fFRE && fENI && fENE), "(196-instrument) le clic d'une cellule n'ouvre aucune fiche : ce témoin REFUSE DE CONCLURE");
+  if (fFRI && fFRE && fENI && fENE) {
+    exiger(fFRI.etat === "2 règle(s) la couvrent · ≥0 alerte(s) sur la fenêtre de la matrice.",
+      `(196a) SOUS UNE LECTURE INCOMPLÈTE, LA FICHE OUVERTE AU CLIC REND LE SOUS-COMPTE COMME UN COMPTE : « ${fFRI.etat} » au lieu de « 2 règle(s) la couvrent · ≥0 alerte(s) sur la fenêtre de la matrice. »`);
+    exiger(fFRI.noeuds === "H3,P,P,DIV" && fFRI.texte.includes("LECTURE INCOMPLÈTE : ce nombre d'alertes est un MINORANT — ce qui a été lu, pas ce qui existe."),
+      `(196a) sous une lecture incomplète, la fiche ne dit pas POURQUOI le compte porte « ≥ » (nœuds ${fFRI.noeuds}) : « ${fFRI.texte} »`);
+    exiger(fENI.etat === "2 rule(s) cover it · ≥0 alert(s) over the matrix window." && fENI.texte.includes("INCOMPLETE READ: this alert count is a LOWER BOUND — what was read, not what exists."),
+      `(196a) LANG='en' : la fiche sous lecture incomplète ne porte pas le signe et sa raison en anglais : « ${fENI.etat} » / « ${fENI.texte} »`);
+    exiger(fFRE.etat === "2 règle(s) la couvrent · 0 alerte(s) sur la fenêtre de la matrice." && fFRE.noeuds === "H3,P,DIV" && !/≥|LECTURE INCOMPLÈTE/.test(fFRE.texte),
+      `(196b) SUR UNE LECTURE ENTIÈRE, LA FICHE N'EST PLUS CELLE D'AVANT : nœuds ${fFRE.noeuds}, état « ${fFRE.etat} », texte « ${fFRE.texte} »`);
+    exiger(fENE.etat === "2 rule(s) cover it · 0 alert(s) over the matrix window." && fENE.noeuds === "H3,P,DIV" && !/≥|INCOMPLETE READ/.test(fENE.texte),
+      `(196b) LANG='en', lecture entière : la fiche porte un signe ou une phrase de minorant : « ${fENE.etat} » / « ${fENE.texte} »`);
+  }
+  // non couverte, sous lecture incomplète : aucun signe, aucune phrase — la couverture reste établie.
+  for (const [tid, h, walk, lang] of [["T1083", FR_I, null, "fr"], ["T1083", EN_I, walkEN196, "en"], ["T1552", FR_I, null, "fr"], ["T1021", EN_I, walkEN196, "en"]]) {
+    const f = ouvrir196(h, tid, walk);
+    exiger(!!f && f.noeuds === "H3,P,DIV" && !/≥|LECTURE INCOMPLÈTE|INCOMPLETE READ/.test(f.texte),
+      `(196c) SOUS UNE LECTURE INCOMPLÈTE, LA FICHE D'UNE TECHNIQUE NON COUVERTE (${tid}, ${lang}) PORTE UN SIGNE OU UNE PHRASE DE MINORANT — elle accuserait la couverture : nœuds ${f && f.noeuds}, « ${f && f.texte} »`);
+  }
+  // le nom servi balisé reste du texte, dans la fiche comme dans l'infobulle.
+  const fXSS = ouvrir196(FR_I, "T1018");
+  exiger(!!fXSS && fXSS.titre === "T1018 — " + XSS196 && fXSS.img === 0 && cellule196(FR_I, "T1018").title.startsWith("T1018 — " + XSS196 + "\n"),
+    `(196d) un nom de technique servi balisé n'est pas rendu comme du texte : titre « ${fXSS && fXSS.titre} », ${fXSS && fXSS.img} élément(s) IMG`);
+  if (echecs.length !== echecsAvant196) console.log(`(196) EN ÉCHEC — ${echecs.length - echecsAvant196} écart(s), dits ci-dessus`);
+  else console.log("(196) OK — `P11.21-j` (console) : la fiche d'une technique couverte, ouverte par le CLIC de sa cellule sur le rendu réel de la matrice, porte « ≥ » devant son compte d'alertes et la phrase du minorant sous une lecture incomplète, dans les deux langues ; sous une lecture entière elle est celle d'avant (trois nœuds, la phrase d'état mot à mot) ; une technique non couverte n'a ni signe ni phrase ; un nom servi balisé reste du texte. Ce qu'il NE tient PAS : la mise en page, un navigateur réel.");
+
+  // ══ (197) LA FACE ANGLAISE ═══════════════════════════════════════════════════════════════════════════════════════
+  const echecsAvant197 = echecs.length;
+  const FRANCAIS197 = /[àâçéèêëîïôûùœÀÂÇÉÈÊËÎÏÔÛÙ«»]|\b(?:et|nom|inconnu|autres?|r[eè]gles?|alertes?|les|la|le|une?|des|sur|pas|aucune?|cette|ses)\b/;
+  const SERVIS197 = ["Network Service Discovery", XSS196, "File and Directory Discovery", "Unsecured Credentials", "Remote Services", "Vault audit", "sshd", "deploy/sshd.input.example", "/etc/plume/inputs.d/sshd.input", CAUSE_196];
+  const sansServis197 = (s) => SERVIS197.reduce((acc, x) => acc.split(x).join(" "), String(s));
+  const ecarts197 = [];
+  for (const [nom, h] of [["entière", EN_E], ["incomplète", EN_I]]) {
+    for (const c of h.querySelectorAll(".attack-cell")) {
+      const tid = (c.querySelectorAll(".attack-tid")[0] || {}).textContent;
+      const m = FRANCAIS197.exec(sansServis197(c.title));
+      if (m) ecarts197.push(`infobulle ${tid} (${nom}) : « ${m[0]} » dans « ${c.title} »`);
+      const f = ouvrir196(h, tid, walkEN196);
+      if (!f) { ecarts197.push(`fiche ${tid} (${nom}) : le clic n'ouvre rien`); continue; }
+      const mf = FRANCAIS197.exec(sansServis197(f.texte + "\n" + f.titres.join("\n")));
+      if (mf) ecarts197.push(`fiche ${tid} (${nom}) : « ${mf[0]} » dans « ${f.texte} » / ${JSON.stringify(f.titres)}`);
+    }
+  }
+  exiger(ecarts197.length === 0, `(197a) LANG='en' : UN MOT FRANÇAIS RESTE DANS L'INFOBULLE OU DANS LA FICHE, hors des textes servis — ${ecarts197.join(" ; ")}`);
+  const tInconnuEN = cellule196(EN_E, "T9999").title, tInconnuFR = cellule196(FR_E, "T9999").title;
+  exiger(tInconnuEN.startsWith("T9999 — unknown name: identifier outside the ATT&CK catalogue known to the console (technique retired, custom or mistyped)\n"),
+    `(197b) LANG='en' : l'infobulle d'une technique hors catalogue ne nomme pas « unknown name » : « ${tInconnuEN} »`);
+  exiger(tInconnuFR === "T9999 — nom inconnu : identifiant hors du catalogue ATT&CK connu de la console (technique retirée, personnalisée ou mal saisie)\nANGLE MORT — aucune règle ne couvre cette technique. Importez un ruleset Sigma pour la couvrir (bouton « Importer un ruleset Sigma »).\nClic : ses règles, ses alertes, et le geste qui la couvrirait",
+    `(197b) l'infobulle française d'une technique hors catalogue n'est plus celle d'avant : « ${tInconnuFR} »`);
+  const fInconnuEN = ouvrir196(EN_E, "T9999", walkEN196), fInconnuFR = ouvrir196(FR_E, "T9999");
+  exiger(!!fInconnuEN && fInconnuEN.titre === "T9999 — unknown name" && !!fInconnuFR && fInconnuFR.titre === "T9999 — nom inconnu",
+    `(197c) le titre de la fiche d'une technique hors catalogue n'est pas « T9999 — unknown name » en anglais et « T9999 — nom inconnu » en français : « ${fInconnuEN && fInconnuEN.titre} » / « ${fInconnuFR && fInconnuFR.titre} »`);
+  const tEteinteEN = cellule196(EN_E, "T1552").title, tEteinteFR = cellule196(FR_E, "T1552").title;
+  exiger(tEteinteEN.includes("disabled: “Vault audit” and 2 other(s). Enabling it from the rules panel is enough\n"),
+    `(197d) LANG='en' : l'infobulle d'une règle éteinte ne nomme pas la règle entre guillemets anglais avec le reste compté en anglais : « ${tEteinteEN} »`);
+  exiger(tEteinteFR === "T1552 — Unsecured Credentials\nRÈGLE ÉTEINTE — 3 règle(s) existent sur cette technique, désactivées : « Vault audit » et 2 autre(s). L'activer depuis le panneau des règles suffit\nClic : ses règles, ses alertes, et le geste qui la couvrirait",
+    `(197d) l'infobulle française d'une règle éteinte n'est plus celle d'avant : « ${tEteinteFR} »`);
+  const fEteinteEN = ouvrir196(EN_E, "T1552", walkEN196), fEteinteFR = ouvrir196(FR_E, "T1552");
+  exiger(!!fEteinteEN && fEteinteEN.etat.endsWith(" 3 disabled rule(s): “Vault audit” and 2 other(s).") && !!fEteinteFR && fEteinteFR.etat.endsWith(" 3 règle(s) éteinte(s) : « Vault audit » et 2 autre(s)."),
+    `(197e) la fiche d'une règle éteinte ne nomme pas la règle et le reste dans la langue de l'écran : « ${fEteinteEN && fEteinteEN.etat} » / « ${fEteinteFR && fEteinteFR.etat} »`);
+  if (echecs.length !== echecsAvant197) console.log(`(197) EN ÉCHEC — ${echecs.length - echecsAvant197} écart(s), dits ci-dessus`);
+  else console.log("(197) OK — `P11.21-j` (console) : sous LANG='en', ni l'infobulle d'aucune cellule ni la fiche d'aucune technique (couverte, non couverte, hors catalogue, règle éteinte, en attente de source ; lecture entière et incomplète) ne porte un mot français hors des textes servis ; le nom inconnu, les guillemets d'un nom de règle et le reste compté sont rendus en anglais, et en français tels qu'avant, mot à mot. Ce qu'il NE tient PAS : le français des textes servis.");
+
+  // ══ (198) LA SORTIE VERS LES DÉTECTIONS SUR UN ZÉRO LU ═══════════════════════════════════════════════════════════
+  const echecsAvant198 = echecs.length;
+  const ABSENCE198 = "Aucune alerte ne porte cette technique sur la fenêtre de la matrice.";
+  const NON_LUE198 = "Aucune alerte n'a été lue pour cette technique, mais la lecture des alertes n'est pas allée au bout : ce n'est pas une absence. Pose la facette de cette technique sur la file d'alertes, qui montre ce qu'elle porte.";
+  for (const tid of ["T1046", "T1083"]) {
+    const e = ouvrir196(FR_E, tid), i = ouvrir196(FR_I, tid);
+    const be = e && e.detections, bi = i && i.detections;
+    exiger(!!be && be.textContent === "Voir les détections de cette technique" && be.disabled === true && be.title === ABSENCE198,
+      `(198a) sur une lecture ENTIÈRE, la sortie vers les détections d'une technique sans alerte (${tid}) n'est plus inerte avec la phrase d'absence : disabled=${be && be.disabled}, « ${be && be.title} »`);
+    exiger(!!bi && bi.textContent === "Voir les détections de cette technique" && bi.disabled !== true && bi.title === NON_LUE198,
+      `(198b) SOUS UNE LECTURE INCOMPLÈTE, LA SORTIE VERS LES DÉTECTIONS DE ${tid} AFFIRME UNE ABSENCE SUR UN ZÉRO QUI N'EST QU'UN MINORANT : disabled=${bi && bi.disabled}, « ${bi && bi.title} »`);
+  }
+  const iEN198 = ouvrir196(EN_I, "T1046", walkEN196);
+  exiger(!!iEN198 && !!iEN198.detections && iEN198.detections.title === "No alert was read for this technique, but the alert read did not complete: this is not an absence. Puts this technique's facet on the alert queue, which shows what it carries.",
+    `(198c) LANG='en' : la raison de la sortie praticable sous lecture incomplète n'est pas rendue en anglais : « ${iEN198 && iEN198.detections && iEN198.detections.title} »`);
+  if (echecs.length !== echecsAvant198) console.log(`(198) EN ÉCHEC — ${echecs.length - echecsAvant198} écart(s), dits ci-dessus`);
+  else console.log("(198) OK — `P11.21-j` (console) : la sortie « Voir les détections » d'une technique à zéro alerte lue est inerte avec la phrase d'absence sous une lecture entière, et praticable avec sa raison sous une lecture incomplète, couverte ou non, dans les deux langues. Ce qu'il NE tient PAS : ce que la file d'alertes montre ensuite.");
 }
 
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;

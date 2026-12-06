@@ -208,10 +208,17 @@ cliquet. Sans ces jambes, elle refuse de conclure (code 2), elle ne rend pas ver
 
 Usage :  python3 .github/scripts/check_i18n_lexicon_covers_displayed_strings.py
              [--mesure] [--trous MODULE] [--hors-regard MODULE] [--exces] [--noeuds] [--relever]
+             [--relever-planchers [--admettre-la-baisse]] [--mesure-des-planchers]
 Sortie :  0 = aucun module au-dessus de ses plafonds et aucune orpheline de trop ;
           1 = régression (trous, hors-regard, ou ORPHELINE PROUVÉE au-dessus du cliquet) ;
-          2 = instrument invalide, module mesuré hors du cliquet, découpeur désynchronisé, ou compte
-          d'INDÉCIDABLES au-dessus du sien — la garde refuse alors de conclure au lieu d'accuser.
+          2 = instrument invalide, module mesuré hors du cliquet, découpeur désynchronisé, compte
+          d'INDÉCIDABLES au-dessus du sien, relevé des planchers absent ou illisible, ou plancher dont la
+          perte tolérée dépasse son PLAFOND DE RETARD — la garde refuse alors de conclure au lieu d'accuser.
+          `--relever` écrit le relevé des libellés hors-regard depuis l'ARBRE DE TRAVAIL ;
+          `--relever-planchers` écrit celui des trois planchers depuis l'ARCHIVE DE LA TÊTE, avec son
+          commit et sa date, et refuse si une grandeur baisse (`--admettre-la-baisse` passe, et le dit) ;
+          `--mesure-des-planchers` imprime les trois grandeurs de l'arbre, sans verdict ni plancher (c'est
+          ce que le geste demande à l'archive).
           `--mesure` imprime le tableau par module sans verdict (c'est ce qui sert à relever le compte
           d'un module neuf) ; `--trous MODULE` liste les chaînes du module sans entrée au lexique ;
           `--hors-regard MODULE` liste ce que la garde ne regarde pas dans ce module, en marquant celles
@@ -223,13 +230,18 @@ Sortie :  0 = aucun module au-dessus de ses plafonds et aucune orpheline de trop
 from __future__ import annotations
 
 import collections
+import concurrent.futures
+import datetime
+import fractions
 import html.parser
 import html
 import json
 import os
 import re
 import sys
+import shutil
 import subprocess
+import tarfile
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -266,11 +278,22 @@ LEXIQUE = os.path.join(WEB, "i18n.js")
 # LE GESTE N'EST PAS D'AMENDER LA PHRASE POUR QU'ELLE DISE 10 %. Ce serait ratifier une dérive que personne
 # n'a décidée, et il faudrait la ré-amender à chaque fois que l'arbre grossit : la recette deviendrait « ce
 # que le retard vaut aujourd'hui », c'est-à-dire rien. C'est la VALEUR qui suit la recette, et c'est le CODE
-# qui l'applique. Seul le RELEVÉ reste écrit à la main — avec sa date ET le commit d'où il sort. L'écart
+# qui l'applique. Le RELEVÉ non plus n'est plus écrit à la main : le geste `--relever-planchers` le mesure
+# sur l'archive de la tête et l'écrit avec sa date ET le commit d'où il sort (voir plus bas). L'écart
 # entre la recette et la constante n'est plus une question de discipline : il est devenu IMPOSSIBLE à écrire.
-# CE QUE CETTE DÉRIVATION NE FERME PAS, ET IL FAUT LE DIRE : le RELEVÉ, lui, peut encore prendre du retard
-# quand l'arbre grossit. C'est la ligne « MARGE DES PLANCHERS » du verdict qui le publie à chaque exécution,
-# et elle ne rougit pas — délibérément (voir sa propre note). Ce lot ferme l'arithmétique, pas l'oubli.
+# LE RETARD DU RELEVÉ A UN PLAFOND (`P11.8-k`, doctrine renversée à moitié). La dérivation fermait
+# l'arithmétique, pas l'oubli : le RELEVÉ prend du retard quand l'arbre grossit, et la règle écrite ici
+# disait que la ligne « MARGE DES PLANCHERS » le publiait sans jamais rougir — « un plancher qui rougirait
+# parce que l'arbre a grossi serait une rançon ». POURQUOI ELLE EST RENVERSÉE : la garde l'a mesuré
+# elle-même, sur sa propre ligne de marge. Un relevé laissé plusieurs mois en place tolérait une perte
+# PLUSIEURS FOIS supérieure à celle que la recette annonce, sur les trois grandeurs à la fois ; la phrase
+# « perdre plus d'un vingtième fait refuser de conclure » était devenue fausse, publiée comme telle à chaque
+# exécution, et personne n'avait à la lire. Un aveu que rien n'oblige à suivre ne garde rien.
+# LA MOITIÉ GARDÉE : un relevé en retard reste publié SANS rougir tant que la perte tolérée ne dépasse pas
+# `PLAFOND_DE_RETARD` — pas de rançon à chaque chaîne ajoutée. LA MOITIÉ NEUVE : au-delà, la garde REFUSE DE
+# CONCLURE (code 2, jamais 1 : l'arbre n'a pas fauté, c'est l'instrument qui ne garde plus ce qu'il dit) et
+# nomme le geste, `--relever-planchers`. Les trois relevés vivent dans `lexique_planchers_releve.json`,
+# écrit par ce geste seul, avec le commit d'où ils sortent et leur date ; voir `relever_les_planchers`.
 # LA DOCTRINE, TRANCHÉE ICI PARCE QUE CE FICHIER EN PORTAIT DEUX MOITIÉS QU'ON POUVAIT LIRE COMME
 # CONTRAIRES : à côté de `MIN_CORPUS` il était écrit que le plancher SUIT le relevé, à côté de
 # `MIN_POPULATION` qu'il NE BOUGE PAS. Les deux disent la même règle dès que la DIRECTION est nommée, et
@@ -283,6 +306,15 @@ LEXIQUE = os.path.join(WEB, "i18n.js")
 # quatrième s'en exempte avec sa raison écrite ; il n'y en a pas d'autre.
 
 
+# LA RECETTE ET SON PLAFOND, ÉCRITS UNE FOIS. La tolérance que la recette annonce est un vingtième ; le retard
+# qu'un relevé peut prendre est borné au DOUBLE de cette tolérance — une DÉCISION (`P11.8-k`), pas une mesure,
+# épinglée en clair par un témoin de `valider_instrument`. Tout nombre que la garde publie sur ce sujet sort
+# de ces deux constantes.
+TOLERANCE_DE_LA_RECETTE = fractions.Fraction(1, 20)
+MULTIPLE_DE_LA_TOLERANCE_ADMIS_EN_RETARD = 2
+PLAFOND_DE_RETARD = MULTIPLE_DE_LA_TOLERANCE_ADMIS_EN_RETARD * TOLERANCE_DE_LA_RECETTE
+
+
 def plancher_depuis_releve(releve: int) -> int:
     """Le relevé moins un vingtième, en ENTIER EXACT (`* 19 // 20`), jamais un flottant.
 
@@ -291,8 +323,10 @@ def plancher_depuis_releve(releve: int) -> int:
     cette recette se faisait accuser — `1588 * 19 // 20` vaut 1 508, et 1 588 - 1 508 fait 5,04 %, au-dessus
     de 5,00 par la seule troncature entière. Un témoin qui accuse un geste juste est un témoin qui ment.
     La ligne « MARGE DES PLANCHERS » du verdict appelle donc cette MÊME fonction : la valeur gardée et la
-    valeur publiée ne peuvent plus diverger, puisqu'elles sortent du même calcul."""
-    return (releve * 19) // 20
+    valeur publiée ne peuvent plus diverger, puisqu'elles sortent du même calcul. Le vingtième est
+    `TOLERANCE_DE_LA_RECETTE` : la recette et son plafond lisent la même constante."""
+    t = TOLERANCE_DE_LA_RECETTE
+    return (releve * (t.denominator - t.numerator)) // t.denominator
 
 
 # Plancher de population sur l'arbre réel : en dessous, c'est l'extraction qui est cassée.
@@ -339,8 +373,268 @@ def plancher_depuis_releve(releve: int) -> int:
 # MESURÉ, PAS SUPPOSÉ : la valeur aurait alors été dérivée d'un arbre portant du travail NON COMMITÉ, ce
 # qui aurait fait d'elle un rouge faux. Elle est aujourd'hui attribuable à un commit qu'on peut citer.
 # Le plancher n'est plus écrit : il est DÉRIVÉ du relevé par la recette de ce fichier.
-RELEVE_POPULATION = 2060      # 2026-08-31, HEAD `6f0a5ad`, arbre propre (avant : 1 943 le 2026-08-26)
-MIN_POPULATION = plancher_depuis_releve(RELEVE_POPULATION)   # 1 957 — marge mesurée : 103 chaînes affichées
+# LE RELEVÉ N'EST PLUS UNE CONSTANTE DE CE FICHIER (`P11.8-k`) : les trois relevés vivent dans
+# `lexique_planchers_releve.json`, lu au démarrage, écrit par `--relever-planchers` seul. La forme a été
+# choisie pour trois propriétés que des constantes réécrites ne tenaient pas : le geste est MÉCANIQUE (un
+# `json.dump`, pas une substitution de texte dans un source), un relevé ne PEUT PAS s'écrire sans son
+# commit et sa date (l'écriture passe par le même validateur que la lecture), et un relevé absent ou
+# illisible fait REFUSER DE CONCLURE — il n'existe aucune valeur par défaut sur laquelle retomber. Le relevé
+# du 2026-08-31 (2 060 sur `6f0a5ad`) est le DERNIER que ce fichier a porté en constante, après ceux que
+# l'historique ci-dessus nomme ; l'histoire des suivants est celle du fichier de relevé dans git.
+RELEVE_DES_PLANCHERS_FICHIER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lexique_planchers_releve.json")
+# Les trois grandeurs gardées, dans l'ordre où la garde les publie : (clé du relevé, nom publié). C'est la
+# SEULE liste : le plancher, la marge, le plafond et la baisse refusée par le geste la parcourent tous.
+GRANDEURS_DES_PLANCHERS = (("corpus", "corpus (octets)"),
+                           ("population", "population regardée"),
+                           ("cles_vivantes", "clés vivantes"))
+RE_COMMIT_DU_RELEVE = re.compile(r"^[0-9a-f]{40}$")
+RE_DATE_DU_RELEVE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def valider_releve_des_planchers(brut: object) -> str | None:
+    """`None` si `brut` est un relevé complet, sinon la RAISON du refus. Lecture ET écriture passent ici :
+    un relevé sans commit, sans date, ou dont une grandeur n'est pas un entier positif ne s'écrit pas plus
+    qu'il ne se lit."""
+    if not isinstance(brut, dict):
+        return "le relevé n'est pas un objet JSON"
+    attendues = {"commit", "date"} | {cle for cle, _ in GRANDEURS_DES_PLANCHERS}
+    manquantes = sorted(attendues - set(brut))
+    if manquantes:
+        return f"champ(s) absent(s) : {', '.join(manquantes)}"
+    en_trop = sorted(set(brut) - attendues)
+    if en_trop:
+        return f"champ(s) inconnu(s) : {', '.join(en_trop)}"
+    if not isinstance(brut["commit"], str) or not RE_COMMIT_DU_RELEVE.match(brut["commit"]):
+        return f"commit {brut['commit']!r} : quarante chiffres hexadécimaux attendus (le commit d'où sort le relevé)"
+    date = brut["date"]
+    try:
+        if not isinstance(date, str) or not RE_DATE_DU_RELEVE.match(date):
+            raise ValueError(date)
+        datetime.date.fromisoformat(date)
+    except ValueError:
+        return f"date {date!r} : une date AAAA-MM-JJ attendue (le jour du relevé)"
+    for cle, _ in GRANDEURS_DES_PLANCHERS:
+        v = brut[cle]
+        if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
+            return f"{cle} {v!r} : un entier strictement positif attendu"
+    return None
+
+
+def lire_releve_des_planchers(chemin: str) -> tuple[dict | None, str]:
+    """(relevé, "") ou (None, raison). Aucun repli : un relevé absent ou illisible n'a pas de valeur par défaut."""
+    try:
+        with open(chemin, encoding="utf-8") as fh:
+            brut = json.load(fh)
+    except FileNotFoundError:
+        return None, f"`{os.path.basename(chemin)}` absent"
+    except (OSError, ValueError) as e:
+        return None, f"`{os.path.basename(chemin)}` illisible ({type(e).__name__})"
+    raison = valider_releve_des_planchers(brut)
+    if raison is not None:
+        return None, f"`{os.path.basename(chemin)}` refusé : {raison}"
+    return brut, ""
+
+
+def ecrire_releve_des_planchers(chemin: str, releve: dict) -> None:
+    raison = valider_releve_des_planchers(releve)
+    if raison is not None:
+        raise ValueError(f"relevé des planchers non écrit : {raison}")
+    with open(chemin, "w", encoding="utf-8") as fh:
+        json.dump({k: releve[k] for k in ("commit", "date", *(c for c, _ in GRANDEURS_DES_PLANCHERS))},
+                  fh, ensure_ascii=False, indent=1)
+        fh.write("\n")
+
+
+def planchers_en_vigueur(releve: dict, mesures: dict) -> list[tuple[str, str, int, int]]:
+    """(clé, nom, plancher dérivé du relevé, mesure du jour) pour CHACUNE des trois grandeurs."""
+    return [(cle, nom, plancher_depuis_releve(releve[cle]), mesures[cle]) for cle, nom in GRANDEURS_DES_PLANCHERS]
+
+
+def perte_toleree(plancher: int, mesure: int) -> fractions.Fraction:
+    """La part de la mesure du jour qu'on peut perdre sans franchir le plancher, en fraction EXACTE."""
+    return fractions.Fraction(mesure - plancher, mesure) if mesure > 0 else fractions.Fraction(0)
+
+
+def pourcent(f: fractions.Fraction) -> str:
+    return f"{float(100 * f):.2f} %"
+
+
+def lignes_de_marge(planchers: list[tuple[str, str, int, int]]) -> list[str]:
+    """Ce que la ligne « MARGE DES PLANCHERS » publie, plancher par plancher."""
+    lignes = []
+    for _cle, nom, plancher, mesure in planchers:
+        derive = plancher_depuis_releve(mesure)
+        retard = f" — EN RETARD de {derive - plancher} sur la mesure du jour" if plancher < derive else ""
+        lignes.append(f"    {nom} : plancher {plancher}, mesure du jour {mesure}, dérivé du jour {derive} — "
+                      f"{pourcent(perte_toleree(plancher, mesure))} de perte tolérée{retard}")
+    return lignes
+
+
+def retards_au_dela_du_plafond(planchers: list[tuple[str, str, int, int]]) -> list[str]:
+    """Un message par plancher dont la perte tolérée DÉPASSE `PLAFOND_DE_RETARD` : nom, plancher, mesure et geste."""
+    errs = []
+    for _cle, nom, plancher, mesure in planchers:
+        perte = perte_toleree(plancher, mesure)
+        if perte > PLAFOND_DE_RETARD:
+            errs.append(f"plancher « {nom} » : plancher {plancher} pour une mesure du jour de {mesure}, soit "
+                        f"{pourcent(perte)} de perte tolérée — au-delà du plafond de retard ({pourcent(PLAFOND_DE_RETARD)}, "
+                        f"{MULTIPLE_DE_LA_TOLERANCE_ADMIS_EN_RETARD} fois la tolérance de la recette, "
+                        f"{pourcent(TOLERANCE_DE_LA_RECETTE)}). Le relevé ne garde plus ce que la recette annonce : "
+                        f"rejouez `--relever-planchers` sur une tête commitée.")
+    return errs
+
+
+def extraire_la_tete(depot: str, destination: str) -> str:
+    """Écrit dans `destination` l'ARCHIVE de la tête de `depot` (`git archive HEAD`), et rend son commit.
+
+    JAMAIS L'ARBRE DE TRAVAIL : mesuré le 2026-08-31, le corpus a bougé de plusieurs milliers d'octets en
+    quatre minutes sous un ajout concurrent NON COMMITÉ. Un relevé pris sur l'arbre de travail grossirait de
+    ce qu'aucun commit ne porte — et le relevé cite un commit : il doit pouvoir se refaire depuis lui."""
+    racine = subprocess.run(["git", "-C", depot, "rev-parse", "--show-toplevel"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    if os.path.realpath(racine) != os.path.realpath(depot):
+        raise OSError(f"`{depot}` n'est pas la racine d'un dépôt (racine trouvée : `{racine}`)")
+    tete = subprocess.run(["git", "-C", depot, "rev-parse", "--verify", "HEAD^{commit}"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    # L'archive est écrite ENTIÈRE avant d'être lue : un `git archive` qui échoue (objet manquant, dépôt abîmé)
+    # rend son code avant qu'un octet soit extrait, et le geste refuse au lieu de mesurer une archive tronquée.
+    archive = os.path.join(destination, ".archive-de-la-tete.tar")
+    subprocess.run(["git", "-C", depot, "archive", "--format=tar", "-o", archive, tete],
+                   capture_output=True, check=True)
+    # LE FILTRE `data` EST EXIGÉ, PAS SOUHAITÉ : un lien symbolique COMMITÉ qui vise hors de l'arbre (chemin
+    # absolu, `../..`) ferait lire au relevé un fichier qu'aucun commit ne porte. Le filtre le refuse
+    # (`tarfile.FilterError`, une `TarError`) et le geste refuse avec lui ; un Python qui n'a pas ce filtre
+    # refuse aussi, au lieu d'extraire sans lui.
+    if not hasattr(tarfile, "data_filter"):
+        raise OSError("ce Python n'a pas le filtre d'extraction `data` (tarfile) : l'archive n'est pas extraite sans lui")
+    with tarfile.open(archive) as tar:
+        tar.extractall(destination, filter="data")
+    os.remove(archive)
+    return tete
+
+
+def installer_l_instrument(racine: str) -> None:
+    """Copie l'instrument EN VIGUEUR (les `.py` du répertoire de ce fichier) dans `racine/.github/scripts/` —
+    exclu du corpus, donc sans effet sur la mesure. C'est l'instrument de l'arbre de travail qui mesure
+    l'archive, pas celui que l'archive porte."""
+    scripts = os.path.dirname(os.path.realpath(__file__))
+    cible = os.path.join(racine, ".github", "scripts")
+    os.makedirs(cible, exist_ok=True)
+    for nom in sorted(os.listdir(scripts)):
+        if nom.endswith(".py"):
+            shutil.copy2(os.path.join(scripts, nom), os.path.join(cible, nom))
+
+
+def etat_de_l_instrument(depot: str, miroir: str, instrument: str) -> int | None:
+    """0 si les `.py` de `instrument` (ce que `installer_l_instrument` pose) sont ceux que l'archive de la tête
+    porte au même endroit, 1 s'ils en diffèrent (fichier modifié, ajouté ou retiré), `None` si `instrument` n'est
+    pas dans `depot`. Comparé sur les `.py` SEULS et sur l'ARCHIVE extraite : le relevé JSON voisin n'est pas
+    l'instrument, et un `.py` neuf non suivi, que `git diff` ne verrait pas, est copié comme les autres."""
+    rel = os.path.relpath(os.path.realpath(instrument), os.path.realpath(depot))
+    if rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+        return None
+    courants = sorted(n for n in os.listdir(instrument) if n.endswith(".py"))
+    archive = os.path.join(miroir, rel)
+    archives = sorted(n for n in os.listdir(archive) if n.endswith(".py")) if os.path.isdir(archive) else []
+    if courants != archives:
+        return 1
+    for nom in courants:
+        with open(os.path.join(instrument, nom), "rb") as a, open(os.path.join(archive, nom), "rb") as b:
+            if a.read() != b.read():
+                return 1
+    return 0
+
+
+LIGNES_DE_L_INSTRUMENT = {
+    0: "instrument : identique à la tête",
+    1: "instrument : MODIFIÉ par rapport à la tête — l'archive de la tête est mesurée par l'instrument de l'arbre "
+       "de travail ; le commit cité date l'arbre mesuré, pas l'instrument",
+    None: "instrument : non comparé à la tête (instrument hors du dépôt mesuré)",
+}
+
+
+def mesurer_un_arbre(racine: str, env_du_parent: dict | None = None) -> tuple[dict | None, str]:
+    """Les trois grandeurs de l'arbre `racine`, mesurées par la garde posée dans son `.github/scripts/`, dans un
+    processus à part : la garde dérive sa racine de `__file__`, et l'arbre mesuré doit être celui-là.
+    `env_du_parent` (par défaut `os.environ`) est l'environnement dont l'enfant hérite. La variable des témoins
+    en est RETIRÉE : la mesure ne lit aucun relevé, et sous elle `main` rendrait 3 au lieu de 0 — le geste joué
+    sous la variable (chemin d'un témoin) refuserait alors une mesure juste. Le témoin de la mesure du geste
+    passe un environnement qui la porte, pour éprouver ce retrait."""
+    garde = os.path.join(racine, ".github", "scripts", os.path.basename(__file__))
+    base = os.environ if env_du_parent is None else env_du_parent
+    env = {k: v for k, v in base.items() if k != ENV_TEMOIN_RELEVE_DES_PLANCHERS}
+    enfant = subprocess.run([sys.executable, garde, "--mesure-des-planchers"], capture_output=True, text=True,
+                            timeout=900, env=env)
+    lignes = [l for l in enfant.stdout.splitlines() if l.startswith(PREFIXE_DE_LA_MESURE_DES_PLANCHERS)]
+    if enfant.returncode != 0 or len(lignes) != 1:
+        return None, (f"la mesure de l'arbre a rendu rc={enfant.returncode} et {len(lignes)} ligne(s) de mesure ; "
+                      f"fin de sortie : {(enfant.stdout + enfant.stderr)[-600:]!r}")
+    try:
+        mesures = json.loads(lignes[0][len(PREFIXE_DE_LA_MESURE_DES_PLANCHERS):])
+    except ValueError:
+        return None, f"ligne de mesure illisible : {lignes[0]!r}"
+    return mesures, ""
+
+
+PREFIXE_DE_LA_MESURE_DES_PLANCHERS = "MESURE DES PLANCHERS "
+
+
+def relever_les_planchers(depot: str, fichier: str, admettre_la_baisse: bool, aujourd_hui: str,
+                          mesurer=mesurer_un_arbre, instrument: str | None = None) -> tuple[int, list[str]]:
+    """LE GESTE `--relever-planchers`. Rend (code, lignes à imprimer) ; écrit `fichier` seulement si le code est 0.
+
+    Mesure l'ARCHIVE de la tête (`extraire_la_tete`), jamais l'arbre de travail, et écrit le relevé avec ce
+    commit et la date du jour. UN RELEVÉ NE DESCEND PAS PAR CE GESTE : si une mesure est plus basse que le relevé
+    en vigueur, ou s'il n'y a pas de relevé en vigueur lisible pour le prouver, le geste refuse (code 2) — la
+    règle « le plancher ne descend jamais pour suivre une mesure plus basse » tient. `--admettre-la-baisse` est
+    l'exception explicite, et son emploi s'imprime à chaque fois. `instrument` (par défaut le répertoire de ce
+    fichier) est ce que la ligne « instrument : » compare à l'archive ; les témoins y passent un répertoire du
+    dépôt d'essai pour éprouver ses trois bras."""
+    sortie: list[str] = []
+    instrument = instrument or os.path.dirname(os.path.realpath(__file__))
+    # Le relevé en vigueur se lit AVANT la mesure : ce qui peut refuser sans rien mesurer refuse d'abord.
+    en_vigueur, raison_lue = lire_releve_des_planchers(fichier)
+    if en_vigueur is None and not admettre_la_baisse:
+        return 2, [f"::error::aucun relevé en vigueur lisible ({raison_lue}) : rien ne prouve que la mesure de la "
+                   f"tête ne le fait pas DESCENDRE. Aucun relevé écrit ; `--admettre-la-baisse` l'écrit quand même, "
+                   f"et le dit."]
+    with tempfile.TemporaryDirectory(prefix="lexique-planchers-") as miroir:
+        try:
+            tete = extraire_la_tete(depot, miroir)
+        except (OSError, subprocess.CalledProcessError, tarfile.TarError) as e:
+            return 2, [f"::error::la tête de `{depot}` ne s'archive pas ({e}) : aucun relevé écrit."]
+        # Comparé AVANT la pose : la pose écrase justement, dans le miroir, ce que l'archive portait.
+        etat_instrument = etat_de_l_instrument(depot, miroir, instrument)
+        installer_l_instrument(miroir)
+        mesures, raison = mesurer(miroir)
+    if mesures is None:
+        return 2, [f"::error::{raison} — aucun relevé écrit."]
+    candidat = {"commit": tete, "date": aujourd_hui, **{c: mesures.get(c) for c, _ in GRANDEURS_DES_PLANCHERS}}
+    raison = valider_releve_des_planchers(candidat)
+    if raison is not None:
+        return 2, [f"::error::la mesure de l'archive ne forme pas un relevé ({raison}) — aucun relevé écrit."]
+    baisses = [] if en_vigueur is None else [
+        f"{nom} : relevé en vigueur {en_vigueur[cle]}, mesure de la tête {candidat[cle]}"
+        for cle, nom in GRANDEURS_DES_PLANCHERS if candidat[cle] < en_vigueur[cle]]
+    if not admettre_la_baisse:
+        if baisses:
+            return 2, [f"::error::la mesure de la tête est PLUS BASSE que le relevé en vigueur — {' ; '.join(baisses)}. "
+                       f"Un plancher ne descend jamais pour suivre une mesure plus basse : aucun relevé écrit. Si la "
+                       f"baisse est voulue (texte retiré à dessein), `--admettre-la-baisse` la fait passer, et le dit."]
+    else:
+        sortie.append(f"BAISSE ADMISE PAR `--admettre-la-baisse` — "
+                      f"{' ; '.join(baisses) if baisses else 'aucune grandeur ne baisse'}"
+                      f"{'' if en_vigueur is not None else f' ; aucun relevé en vigueur lisible ({raison_lue})'}.")
+    # L'INSTRUMENT EST CELUI DE L'ARBRE DE TRAVAIL, L'ARBRE MESURÉ CELUI DE LA TÊTE. Quand le premier diffère de la
+    # tête, le relevé cite la tête pour ce qui est MESURÉ, pas pour ce qui mesure : c'est dit, pas tu.
+    sortie.append(LIGNES_DE_L_INSTRUMENT[etat_instrument])
+    ecrire_releve_des_planchers(fichier, candidat)
+    sortie.append(f"relevé des planchers écrit : commit {tete}, date {aujourd_hui}, "
+                  + ", ".join(f"{nom} {candidat[cle]}" for cle, nom in GRANDEURS_DES_PLANCHERS)
+                  + f" -> {os.path.basename(fichier)}")
+    return 0, sortie
+
+
 # Une clé dont on SAIT qu'elle est affichée par `web/index.html` (bouton d'exécution de la barre).
 CLE_TEMOIN = "Exécuter"
 # Plancher de clés du lexique : relevé le 2026-08-22, 223 clés avant complément, 1 594 après ; 1 719 au
@@ -618,7 +912,10 @@ PLAFOND_HORS_REGARD_HISTORIQUE = {
 # répertoires n'existe dans l'arbre aujourd'hui (le seul présent est sous un nom déjà exclu),
 # donc l'ajout est INERTE sur la mesure — et c'est exactement pourquoi il fallait le faire
 # MAINTENANT : le jour où l'un d'eux apparaît, il entrerait dans le corpus et gonflerait les trois
-# relevés qui fondent les planchers, SANS QU'AUCUN NE ROUGISSE — un plancher ne garde que la BAISSE.
+# relevés qui fondent les planchers, SANS QU'AUCUN NE ROUGISSE — un plancher ne garde que la BAISSE, et le
+# plafond de retard (`P11.8-k`) ne voit une hausse que lorsque la PERTE TOLÉRÉE par le plancher dépasse le double
+# de la tolérance de la recette, c'est-à-dire dès qu'une mesure monte d'un peu plus d'un vingtième au-dessus de
+# son relevé : il refuse alors de conclure, il n'accuse pas.
 NOMS_HORS_CORPUS = (
     ".git", "target", "node_modules", ".github",
     "vendor", "__pycache__", ".venv", "venv", "site-packages",
@@ -630,7 +927,7 @@ RE_CORPS_DE_MOT = re.compile(r"[0-9A-Za-zÀ-ÖØ-öø-ÿ]")
 
 # PLANCHERS DE LA SONDE D'EXCÈS. Une sonde d'orphelines validée sur un corpus VIDE accuse TOUTES les clés et
 # se croit juste — c'est la faute que ce dépôt a déjà commise (garde à corpus `git ls-files` validée sur un
-# fichier non suivi). Les deux planchers suivent la MÊME recette que `MIN_POPULATION`, et depuis le
+# fichier non suivi). Les deux planchers suivent la MÊME recette que celui de la population, et depuis le
 # 2026-08-31 ils la suivent PAR LE CODE et non plus à la main : une sonde qui perdrait plus de 5 % de son
 # corpus, ou de ses clés vivantes, refuse de conclure au lieu d'accuser.
 # LES DEUX ÉTAIENT EN RETARD, ET LE PREMIER LE DISAIT DÉJÀ SANS SE L'APPLIQUER : la note ci-dessous nommait
@@ -643,26 +940,24 @@ RE_CORPS_DE_MOT = re.compile(r"[0-9A-Za-zÀ-ÖØ-öø-ÿ]")
 # pointeur `.git` d'un arbre lié est un FICHIER, il entrait dans le corpus, et il déplaçait la mesure de la
 # longueur de son propre chemin. `NOMS_HORS_CORPUS` porte désormais sur le NOM, fichier comme répertoire, et
 # les trois modes de sortie du MÊME commit rendent le MÊME nombre — la note de cette constante porte les trois
-# mesures. Le relevé ci-dessous se prend toujours dans un CLONE ORDINAIRE, non plus parce que l'autre mode
-# mentait, mais parce que c'est le mode qu'un tiers peut refaire sans rien savoir de mon poste.
-RELEVE_CORPUS = 35335969     # 2026-08-31, HEAD `6f0a5ad`, clone ordinaire (banc : le corpus dérivé que
-                             # cette garde construit elle-même — sources suivies, pas une installation ;
-                             # `stat1.db`, ignoré et non décodable en UTF-8, n'y entre pas).
-                             # Historique : 31 992 507 puis 34 530 079 le 2026-08-29, à l'ajout de la copie
-                             # aux ENTITÉS RÉSOLUES — le plancher SUIT le relevé, sinon la propriété qu'il
-                             # affirme (« perdre plus de 5 % du corpus fait refuser de conclure ») devient
-                             # fausse en silence ; laissé à l'ancienne valeur, il aurait toléré 12 % de perte.
+# mesures. Le relevé se prend dans l'ARCHIVE DE LA TÊTE (`extraire_la_tete`, `P11.8-k`) : même nombre qu'un
+# clone ordinaire, et c'est le mode qu'un tiers refait depuis le commit que le relevé cite.
+# Le corpus est un BANC : le texte dérivé que cette garde construit elle-même depuis les sources suivies,
+# jamais une installation. Historique du relevé du corpus : 31 992 507 puis 34 530 079 le 2026-08-29, à
+# l'ajout de la copie aux ENTITÉS RÉSOLUES, puis 35 335 969 le 2026-08-31 sur `6f0a5ad` — le plancher SUIT
+# le relevé, sinon la propriété qu'il affirme (« perdre plus de 5 % du corpus fait refuser de conclure »)
+# devient fausse en silence ; laissé à l'ancienne valeur, il aurait toléré 12 % de perte.
 # ET LE RELEVÉ SE PREND SUR UN ARBRE PROPRE, CE QUI N'EST PAS UNE PRÉCAUTION MAIS UNE MESURE : le
 # 2026-08-31, entre deux exécutions espacées de quatre minutes, le corpus est passé de 35 335 969 à
 # 35 340 986 — un AUTRE lot venait d'écrire `daemon/src/tests/un_ancrage_qui_ment.rs`, encore NON SUIVI, et
 # de modifier `daemon/src/tests/mod.rs`. Ancrer là aurait posé une constante sur 5 017 octets que personne
 # ne peut retrouver depuis un commit. Le sens de l'erreur est le seul point rassurant, et il vaut d'être
 # écrit : un ajout concurrent ne peut que GROSSIR la mesure, donc un plancher pris sur l'arbre PROPRE reste
-# franchi en intégration — l'inverse (ancrer sur un arbre sale) ne l'est pas.
-MIN_CORPUS = plancher_depuis_releve(RELEVE_CORPUS)          # 33 569 170 — marge : 1 766 799 octets
-RELEVE_CLES_VIVANTES = 1588  # 2026-08-31, HEAD `6f0a5ad` : 1 588 clés vues comme chaîne affichée dans un
-                             # puits reconnu (1 586 au 2026-08-29).
-MIN_CLES_VIVANTES = plancher_depuis_releve(RELEVE_CLES_VIVANTES)   # 1 508 — marge : 80 clés
+# franchi en intégration — l'inverse (ancrer sur un arbre sale) ne l'est pas. C'est pourquoi le geste
+# `--relever-planchers` mesure l'archive de la tête et JAMAIS l'arbre de travail, et que son témoin le
+# prouve sur un dépôt d'essai portant un fichier non commité.
+# Les clés vivantes (clés vues comme chaîne affichée dans un puits reconnu) : 1 586 au 2026-08-29, 1 588 au
+# 2026-08-31 sur `6f0a5ad`. Les relevés en vigueur des trois grandeurs : `lexique_planchers_releve.json`.
 
 # CLIQUET DES ORPHELINES PROUVÉES — À ZÉRO depuis le 2026-08-29 : les DIX-HUIT que le lot précédent avait
 # laissées (il ne touchait qu'à la clé de `P11.20-e`, `web/` étant alors en écriture concurrente) sont
@@ -2160,7 +2455,7 @@ TEMOIN_JAMAIS_ECRIT = "Zzyxqv témoin négatif de la sonde d'excès, écrit null
 
 
 def valider_sonde_d_exces(vivantes: set[str], corpus: str, litteraux: set[str],
-                          hors_regard: set[str]) -> list[str]:
+                          hors_regard: set[str], min_corpus: int, min_cles_vivantes: int) -> list[str]:
     """QUATRE TÉMOINS, JOUÉS SUR L'ARBRE RÉEL ET PAR LE CHEMIN DU VERDICT. Une sonde d'orphelines qui ne
     trouve plus son corpus accuse TOUTES les clés et se croit juste ; une sonde validée sur un corpus VIDE
     passe au vert en ne mesurant rien. Les deux planchers ferment ces deux morts, et les témoins ferment les
@@ -2169,12 +2464,14 @@ def valider_sonde_d_exces(vivantes: set[str], corpus: str, litteraux: set[str],
     qui garde le sens de l'erreur), CORPUS (un texte que la garde publie comme hors-regard est indécidable,
     donc la lecture du corpus fonctionne sur du texte RÉEL, pas seulement sur des chaînes inventées)."""
     errs: list[str] = []
-    if len(corpus) < MIN_CORPUS:
-        errs.append(f"corpus de {len(corpus)} octets, plancher {MIN_CORPUS} : la lecture du dépôt est cassée. "
-                    f"Une sonde d'orphelines sur un corpus amputé ACCUSE des clés vivantes.")
-    if len(vivantes) < MIN_CLES_VIVANTES:
-        errs.append(f"{len(vivantes)} clés vues comme chaîne affichée, plancher {MIN_CLES_VIVANTES} : "
-                    f"l'appariement lexique/population est cassé, et tout le reste serait accusé.")
+    if len(corpus) < min_corpus:
+        errs.append(f"corpus de {len(corpus)} octets, plancher {min_corpus} : la lecture du dépôt est cassée. "
+                    f"Une sonde d'orphelines sur un corpus amputé ACCUSE des clés vivantes. "
+                    "Si la baisse est voulue, `--relever-planchers --admettre-la-baisse` relève le plancher.")
+    if len(vivantes) < min_cles_vivantes:
+        errs.append(f"{len(vivantes)} clés vues comme chaîne affichée, plancher {min_cles_vivantes} : "
+                    f"l'appariement lexique/population est cassé, et tout le reste serait accusé. "
+                    "Si la baisse est voulue, `--relever-planchers --admettre-la-baisse` relève le plancher.")
     # TÉMOIN DU MODE DE SORTIE (`P11.8-l`, 2026-08-31). Un pointeur `gitdir:` en tête d'un morceau du corpus
     # signe un artefact de PLOMBERIE git lu comme du texte servi : le `.git` FICHIER que pose un arbre de
     # travail lié ou un sous-module. Il ne fait pas ROUGIR le lexique, il fait REFUSER DE CONCLURE — la
@@ -2607,8 +2904,509 @@ REGRESSIONS_ATTENDUES_DU_TEMOIN_JOUE = (
 )
 
 
-def valider_instrument() -> list[str]:
+# `P11.8-k` — LE PLAFOND DE RETARD DES PLANCHERS ET LE GESTE QUI LES RELÈVE, JUGÉS DANS LES DEUX SENS. Sous
+# `ENV_TEMOIN_RELEVE_DES_PLANCHERS` (chemin d'un relevé FABRIQUÉ), `main` lit CE relevé À LA PLACE du vrai : il
+# pose les trois planchers et le plafond de retard le juge, par le même chemin que le vrai. Deux conséquences,
+# toutes deux tenues : les témoins joués par `main` éprouvent le chemin qui juge l'arbre, pas un chemin à côté ;
+# et la garde ne rend JAMAIS vert sous la variable (`main` rend 3), puisqu'elle y saute les témoins enfants.
+ENV_TEMOIN_RELEVE_DES_PLANCHERS = "LEXIQUE_TEMOIN_RELEVE_DES_PLANCHERS"
+COMMIT_TEMOIN = "0123456789abcdef0123456789abcdef01234567"
+
+
+def chemin_du_releve_des_planchers() -> str:
+    """LE relevé que `main` lit, pour le verdict comme pour le geste : celui du témoin s'il est posé, sinon le vrai."""
+    return os.environ.get(ENV_TEMOIN_RELEVE_DES_PLANCHERS) or RELEVE_DES_PLANCHERS_FICHIER
+
+
+# UN TÉMOIN ENFANT NE LIT JAMAIS LE VRAI RELEVÉ. S'il le lisait, `valider_instrument` dépendrait de lui, et le
+# geste qui doit le RÉPARER (`--relever-planchers --admettre-la-baisse`, relevé absent ou trop haut) serait
+# refusé par l'instrument avant d'avoir pu tourner — exactement quand la garde le recommande. Chaque enfant est
+# donc lancé sous un crochet d'audit (`sys.addaudithook`) qui signale toute OUVERTURE du vrai relevé, et chaque
+# témoin enfant exige qu'il n'y en ait eu aucune.
+MARQUEUR_D_OUVERTURE_DU_VRAI_RELEVE = "OUVERTURE DU VRAI RELEVÉ DES PLANCHERS PAR UN TÉMOIN ENFANT"
+ENVELOPPE_DES_ENFANTS = (
+    "import os, runpy, sys\n"
+    "vrai = os.path.realpath(sys.argv[1])\n"
+    "base = os.path.basename(vrai)\n"
+    "def guet(evenement, args):\n"
+    "    if evenement == 'open' and isinstance(args[0], (str, bytes)):\n"
+    "        p = os.fsdecode(args[0])\n"
+    "        if os.path.basename(p) == base and os.path.realpath(p) == vrai:\n"
+    f"            sys.stderr.write({MARQUEUR_D_OUVERTURE_DU_VRAI_RELEVE!r} + '\\n')\n"
+    "sys.addaudithook(guet)\n"
+    "sys.argv = sys.argv[2:]\n"
+    "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+# Les enfants tournent EN PARALLÈLE, quatre au plus : joués l'un après l'autre, ils doublaient la durée de la
+# garde (chaque enfant qui va jusqu'au verdict relit l'arbre entier).
+ENFANTS_EN_PARALLELE = 4
+_EXECUTEUR_DES_ENFANTS: list[concurrent.futures.ThreadPoolExecutor] = []
+
+
+def lancer(tache, *args) -> concurrent.futures.Future:
+    if not _EXECUTEUR_DES_ENFANTS:
+        _EXECUTEUR_DES_ENFANTS.append(concurrent.futures.ThreadPoolExecutor(max_workers=ENFANTS_EN_PARALLELE))
+    return _EXECUTEUR_DES_ENFANTS[0].submit(tache, *args)
+
+
+def sous_un_temoin() -> bool:
+    """Vrai dans un enfant lancé par un témoin (une des trois variables posée) : il ne relance aucun témoin."""
+    return (os.environ.get(ENV_TEMOIN_FABRIQUE_ABSENTE) == "1" or os.environ.get(ENV_TEMOIN_FACES_ET_CONSEQUENCES) == "1"
+            or bool(os.environ.get(ENV_TEMOIN_RELEVE_DES_PLANCHERS)))
+
+
+# LA MESURE DE L'ARBRE PAR LE PARENT TOURNE PENDANT LES TÉMOINS ENFANTS, ET UNE SEULE FOIS. Les témoins joués par
+# `main` attendent leurs enfants (des processus) ; le parent, lui, attendait sans rien faire, puis mesurait l'arbre
+# APRÈS eux — la plus longue étape de la garde, mise bout à bout avec les deux vagues d'enfants. Elle part donc
+# dès le début, dans un fil à part, et le verdict lit ce qu'elle a rendu au moment où il en a besoin. Ce n'est ni
+# un cache ni une autre mesure : les mêmes fonctions, sur le même arbre, dont le résultat (ou l'exception) est
+# relu par le verdict EN UNE FOIS, là où il lisait le registre d'aide. UN ORDRE A DONC CHANGÉ, ET IL EST DIT : la
+# mesure des modules était appelée APRÈS les refus du registre non dérivable et du relevé hors-regard absent ;
+# son résultat est maintenant lu AVANT eux, si bien qu'une exception de cette mesure sortirait avant ces deux
+# refus. Les refus de l'instrument, des fabriques et du relevé des planchers sortent toujours avant elle. Elle
+# ne part pas dans un enfant de témoin (la plupart refusent avant de mesurer), ni pour `--mesure-des-planchers`
+# (il ne joue pas les enfants), ni pour le geste (il mesure l'archive, pas l'arbre) ; elle part en revanche
+# pour les modes de lecture qui ne lisent pas tout ce qu'elle rend, sans temps ajouté puisqu'elle tourne en fond.
+_EXECUTEUR_DE_LA_MESURE: list[concurrent.futures.ThreadPoolExecutor] = []
+
+
+def _registre_et_modules() -> tuple[dict[str, list[str]], tuple[str, str] | None, tuple | None]:
+    aveux: dict[str, list[str]] = {}
+    registre = registre_d_aide(aveux)
+    return aveux, registre, (mesurer(registre) if registre is not None else None)
+
+
+def mesurer_en_fond() -> tuple[concurrent.futures.Future, concurrent.futures.Future]:
+    """(registre et modules, corpus du dépôt), calculés l'un après l'autre dans un fil à part."""
+    _EXECUTEUR_DE_LA_MESURE.append(concurrent.futures.ThreadPoolExecutor(max_workers=1))
+    return (_EXECUTEUR_DE_LA_MESURE[-1].submit(_registre_et_modules),
+            _EXECUTEUR_DE_LA_MESURE[-1].submit(corpus_du_depot))
+
+
+def jouer_la_garde(options: list[str], releve: dict | None, env_en_plus: dict | None = None
+                   ) -> tuple[int, str, bool, bool]:
+    """Relance la garde entière, sous l'enveloppe d'audit, avec `releve` comme relevé des planchers : un `dict` est
+    écrit tel quel (même incomplet), `None` désigne un chemin ABSENT. Rend (code, sortie, vrai relevé ouvert,
+    fichier du relevé présent à la fin)."""
+    with tempfile.TemporaryDirectory(prefix="lexique-enfant-") as d:
+        chemin = os.path.join(d, "releve.json")
+        if releve is not None:
+            with open(chemin, "w", encoding="utf-8") as fh:
+                json.dump(releve, fh)
+        try:
+            enfant = subprocess.run([sys.executable, "-c", ENVELOPPE_DES_ENFANTS, RELEVE_DES_PLANCHERS_FICHIER,
+                                     os.path.abspath(__file__), *options], capture_output=True, text=True, timeout=900,
+                                    env={**os.environ, ENV_TEMOIN_RELEVE_DES_PLANCHERS: chemin, **(env_en_plus or {})})
+        except (OSError, subprocess.SubprocessError) as e:  # rc None : aucun témoin ne l'attend
+            return None, f"{type(e).__name__} : {e}", False, os.path.exists(chemin)
+        return (enfant.returncode, enfant.stdout, MARQUEUR_D_OUVERTURE_DU_VRAI_RELEVE in enfant.stderr,
+                os.path.exists(chemin))
+
+
+def releve_pour_un_plancher(plancher: int) -> int:
+    """Le plus petit relevé dont la recette donne `plancher` ou plus (inverse de `plancher_depuis_releve`)."""
+    t = TOLERANCE_DE_LA_RECETTE
+    return -(-plancher * t.denominator // (t.denominator - t.numerator))
+
+
+def _depot_d_essai(racine: str) -> str:
+    """Un dépôt git minimal : `a.txt` et un instrument d'essai (`outil/mesure.py`, `outil/releve.json`) commités,
+    puis `a.txt` MODIFIÉ et `b.txt` AJOUTÉ sans commit. Un geste qui lirait l'arbre de travail y verrait deux
+    fichiers et quatre lignes à la racine ; l'archive de la tête en porte un et deux."""
+    depot = os.path.join(racine, "depot")
+    os.makedirs(os.path.join(depot, "outil"))
+    subprocess.run(["git", "init", "-q", depot], check=True, env=_ENV_GIT_D_ESSAI, capture_output=True)
+    for chemin, texte in (("a.txt", "un\ndeux\n"), ("outil/mesure.py", "MESURE = 1\n"), ("outil/releve.json", "{}\n")):
+        with open(os.path.join(depot, chemin), "w", encoding="utf-8") as fh:
+            fh.write(texte)
+    _commit_d_essai(depot, "a.txt", "outil")
+    with open(os.path.join(depot, "a.txt"), "a", encoding="utf-8") as fh:
+        fh.write("trois quatre\n")
+    with open(os.path.join(depot, "b.txt"), "w", encoding="utf-8") as fh:
+        fh.write("cinq\n")
+    return depot
+
+
+_ENV_GIT_D_ESSAI = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_AUTHOR_NAME": "temoin", "GIT_AUTHOR_EMAIL": "noreply@guatx.com",
+                    "GIT_COMMITTER_NAME": "temoin", "GIT_COMMITTER_EMAIL": "noreply@guatx.com"}
+
+
+def _commit_d_essai(depot: str, *chemins: str) -> None:
+    subprocess.run(["git", "-C", depot, "add", *chemins], check=True, env=_ENV_GIT_D_ESSAI, capture_output=True)
+    subprocess.run(["git", "-C", depot, "commit", "-q", "--no-verify", "-m", "temoin"], check=True,
+                   env=_ENV_GIT_D_ESSAI, capture_output=True)
+
+
+def _mesure_d_essai(racine: str) -> tuple[dict | None, str]:
+    """Mesure fabriquée d'un arbre PLAT : octets, fichiers, lignes — hors `.git` et hors répertoires. Elle refuse
+    si l'instrument en vigueur n'a pas été posé dans l'arbre (le geste mesurerait avec celui de l'archive)."""
+    with open(os.path.realpath(__file__), "rb") as fh:
+        attendu = fh.read()
+    pose = os.path.join(racine, ".github", "scripts", os.path.basename(__file__))
+    try:
+        with open(pose, "rb") as fh:
+            if fh.read() != attendu:
+                return None, "instrument posé différent de l'instrument en vigueur"
+    except OSError:
+        return None, "instrument en vigueur non posé dans l'arbre mesuré"
+    fichiers = [f for f in sorted(os.listdir(racine)) if f != ".git" and os.path.isfile(os.path.join(racine, f))]
+    textes = []
+    for f in fichiers:
+        with open(os.path.join(racine, f), encoding="utf-8") as fh:
+            textes.append(fh.read())
+    return {"corpus": sum(len(t) for t in textes), "population": len(fichiers),
+            "cles_vivantes": sum(t.count("\n") for t in textes)}, ""
+
+
+def temoins_des_planchers_joues_par_main() -> list[str]:
+    """Les témoins qui relancent la garde ENTIÈRE avec un relevé fabriqué, par le chemin du verdict. Phase 1 :
+    les refus avant toute mesure, le plafond de retard, et la mesure du geste (`--mesure-des-planchers`). Phase 2,
+    sur cette mesure : chacun des trois planchers FRANCHI d'une unité, puis un relevé dans la tolérance."""
+    errs: list[str] = []
+    # LE GESTE QUE CHAQUE REFUS NOMME EST ATTENDU PAR SON TEXTE, ÉCRIT ICI ET NON RELU DANS LE MESSAGE : un refus
+    # qui ne dirait plus quoi faire laisserait le lecteur devant un rouge sans issue. Chaque attente d'un REFUS
+    # porte sur UNE ligne `::error::` : le motif et le geste dans la même. UNE EXCEPTION : la conclusion du
+    # plancher en retard s'imprime hors de toute ligne `::error::`, et son attente la cherche dans la sortie entière.
+    geste_de_la_baisse = "`--relever-planchers --admettre-la-baisse`"
+    complet = {"commit": COMMIT_TEMOIN, "date": "2026-01-02", **{c: 1000 for c, _ in GRANDEURS_DES_PLANCHERS}}
+    en_retard = {**complet, **{c: 20 for c, _ in GRANDEURS_DES_PLANCHERS}}
+    sans = {manque: lancer(jouer_la_garde, [], {k: v for k, v in complet.items() if k != manque})
+            for manque in ("commit", "date")}
+    gestes = {tuple(options): (attendus, lancer(jouer_la_garde, options, None))
+              for options, attendus in ((["--admettre-la-baisse"], ("ne vaut qu'avec `--relever-planchers`",)),
+                                        (["--relever-planchers"], ("aucun relevé en vigueur lisible",
+                                                                   "`--admettre-la-baisse` l'écrit quand même")))}
+    retard = lancer(jouer_la_garde, [], en_retard)
+    # La mesure est demandée SOUS la variable des témoins, comme le geste la demande quand il est lui-même joué
+    # sous elle : `mesurer_un_arbre` doit la retirer à l'enfant, sans quoi la mesure rend 3 et manque.
+    mesure = lancer(mesurer_un_arbre, RACINE,
+                    {**os.environ, ENV_TEMOIN_RELEVE_DES_PLANCHERS: os.path.join(RACINE, "releve-de-temoin-absent.json")})
+    try:
+        du_geste, raison = mesure.result()
+    except Exception as e:  # une mesure qui dépasse son délai est une mesure absente, pas une régression
+        du_geste, raison = None, f"{type(e).__name__} : {e}"
+    phase_2 = {}
+    if du_geste is None or set(du_geste) != {c for c, _ in GRANDEURS_DES_PLANCHERS}:
+        errs.append(f"témoin de la MESURE DU GESTE : `--mesure-des-planchers` ne rend pas les trois grandeurs "
+                    f"({du_geste}, {raison}) — ni le geste ni les planchers franchis ne sont éprouvés.")
+    else:
+        # Chaque plancher posé à la mesure du jour PLUS UN : franchi d'une unité, et rien d'autre ne bouge.
+        franchi = {c: releve_pour_un_plancher(du_geste[c] + 1) for c, _ in GRANDEURS_DES_PLANCHERS}
+        phase_2 = {
+            "population": lancer(jouer_la_garde, [], {**complet, **du_geste, "population": franchi["population"]}),
+            "corpus et clés": lancer(jouer_la_garde, [], {**complet, **du_geste, "corpus": franchi["corpus"],
+                                                           "cles_vivantes": franchi["cles_vivantes"]}),
+            "tolérance": lancer(jouer_la_garde, [], {**complet, **du_geste}),
+        }
+    def une_ligne_porte(sortie: str, *morceaux: str) -> bool:
+        return any(l.startswith("::error::") and all(m in l for m in morceaux) for l in sortie.splitlines())
+    ouverts = []
+    for manque, f in sans.items():
+        rc, sortie, ouvert, _ = f.result()
+        ouverts += [f"relevé sans {manque}"] if ouvert else []
+        if rc != 2 or not une_ligne_porte(sortie, f"champ(s) absent(s) : {manque}", geste_de_la_baisse):
+            errs.append(f"témoin du RELEVÉ sans {manque} JOUÉ PAR `main` : rc={rc} (attendu 2), ou le refus ne nomme "
+                        f"pas le champ ET le geste {geste_de_la_baisse} — fin de sortie : {sortie[-300:]!r}")
+    for options, (attendus, f) in gestes.items():
+        rc, sortie, ouvert, ecrit = f.result()
+        ouverts += [" ".join(options)] if ouvert else []
+        if rc != 2 or not une_ligne_porte(sortie, *attendus) or ecrit:
+            errs.append(f"témoin du GESTE JOUÉ PAR `main` ({' '.join(options)}) : rc={rc} (attendu 2), refus qui dit "
+                        f"{attendus} absent, ou relevé écrit {ecrit} — fin de sortie : {sortie[-300:]!r}")
+    # LE PLANCHER EN RETARD : un relevé à 20 (plancher 19) sous l'arbre réel fait refuser de conclure — code 2, pas
+    # 1, pas 0 — en nommant chacun des trois planchers, ses nombres et le geste ; la marge est publiée avant.
+    rc, sortie, ouvert, _ = retard.result()
+    ouverts += ["plancher en retard"] if ouvert else []
+    erreurs = [l for l in sortie.splitlines() if l.startswith("::error::plancher « ")]
+    absents = [nom for _c, nom in GRANDEURS_DES_PLANCHERS
+               if not any(f"« {nom} » : plancher 19 pour une mesure du jour de " in l
+                          and "`--relever-planchers`" in l for l in erreurs)]
+    marges = [nom for _c, nom in GRANDEURS_DES_PLANCHERS
+              if not re.search(r"^    " + re.escape(f"{nom} : plancher 19, mesure du jour ") + r"[0-9]+, "
+                               r"dérivé du jour [0-9]+ — [0-9.]+ % de perte tolérée", sortie, re.M)]
+    if marges or f"relevé du 2026-01-02 sur `{COMMIT_TEMOIN[:12]}`" not in sortie:
+        errs.append(f"témoin de la MARGE PUBLIÉE PAR `main` : marge absente pour {marges}, ou relevé cité autre que "
+                    f"celui du témoin — la ligne « MARGE DES PLANCHERS » ne publie plus ce que chaque plancher tolère.")
+    conclusion = "`--relever-planchers` le ré-établit depuis l'archive de la tête."
+    if rc != 2 or absents or conclusion not in sortie:
+        errs.append(f"témoin du PLANCHER EN RETARD JOUÉ PAR `main` : rc={rc} (attendu 2), plancher(s) non nommé(s) "
+                    f"{absents}, conclusion qui nomme le geste présente {conclusion in sortie} — le refus au-delà du "
+                    f"plafond ne part plus de `main`, ou ne dit plus quoi faire. Fin de sortie : {sortie[-300:]!r}")
+    # LA MESURE DU GESTE EST CELLE DU VERDICT : `--mesure-des-planchers` (le chemin par lequel le geste mesure une
+    # archive) rend, sur le même arbre, les trois nombres que le verdict vient de publier.
+    du_verdict = {}
+    for cle, nom in GRANDEURS_DES_PLANCHERS:
+        m = re.search(re.escape(f"« {nom} » : plancher 19 pour une mesure du jour de ") + r"([0-9]+),", sortie)
+        du_verdict[cle] = int(m.group(1)) if m else None
+    if du_geste != du_verdict:
+        errs.append(f"témoin de la MESURE DU GESTE : `--mesure-des-planchers` rend {du_geste} ({raison}), le verdict "
+                    f"{du_verdict} sur le même arbre — le geste relèverait autre chose que ce que la garde juge.")
+    if phase_2:
+        # CHAQUE PLANCHER EST POSÉ PAR LE RELEVÉ, SOUS SON NOM : franchi d'une unité, il refuse (code 2) en citant
+        # la mesure ET le plancher que la recette tire de SA grandeur du relevé, et il NOMME LE GESTE qui relève
+        # une baisse voulue — sur la MÊME ligne que son refus.
+        attendus = {"population": [f"{du_geste['population']} chaînes affichées découvertes, plancher "
+                                   f"{du_geste['population'] + 1} :"],
+                    "corpus et clés": [f"corpus de {du_geste['corpus']} octets, plancher {du_geste['corpus'] + 1} :",
+                                       f"{du_geste['cles_vivantes']} clés vues comme chaîne affichée, plancher "
+                                       f"{du_geste['cles_vivantes'] + 1} :"]}
+        for nom_cas, lignes in attendus.items():
+            rc, sortie, ouvert, _ = phase_2[nom_cas].result()
+            ouverts += [f"plancher franchi ({nom_cas})"] if ouvert else []
+            manquent = [l for l in lignes
+                        if not any(s.startswith(f"::error::{l}") and geste_de_la_baisse in s for s in sortie.splitlines())]
+            if rc != 2 or manquent:
+                errs.append(f"témoin du PLANCHER FRANCHI ({nom_cas}) JOUÉ PAR `main` : rc={rc} (attendu 2), refus "
+                            f"absent(s), ou sans le geste {geste_de_la_baisse}, {manquent} — un plancher posé à la "
+                            f"mesure plus un ne refuse plus, ne vient plus de SA grandeur du relevé, ou ne dit plus "
+                            f"quoi faire d'une baisse voulue. Fin de sortie : {sortie[-300:]!r}")
+        # DANS LA TOLÉRANCE : aucun plancher franchi, aucun retard, la marge publiée — et JAMAIS 0 sous la variable.
+        rc, sortie, ouvert, _ = phase_2["tolérance"].result()
+        ouverts += ["relevé dans la tolérance"] if ouvert else []
+        refus = [l for l in sortie.splitlines() if l.startswith("::error::plancher « ")
+                 or "découvertes, plancher" in l or "octets, plancher" in l or "affichée, plancher" in l]
+        # Et rien qui se LISE comme un vert : la ligne de verdict « Aucun module au-dessus… » ne sort pas sous la
+        # variable, ni avant le refus de `main` ni après.
+        if (rc == 0 or refus or "MARGE DES PLANCHERS — " not in sortie or "Aucun module au-dessus" in sortie
+                or (rc == 3 and f"`{ENV_TEMOIN_RELEVE_DES_PLANCHERS}` est posée" not in sortie)):
+            errs.append(f"témoin du RELEVÉ DANS LA TOLÉRANCE JOUÉ PAR `main` : rc={rc} (jamais 0 sous la variable), "
+                        f"refus {refus}, ligne de verdict imprimée {'Aucun module au-dessus' in sortie} — un relevé "
+                        f"égal à la mesure du jour ne franchit rien, et la garde ne rend ni ne DIT vert sous un relevé "
+                        f"de témoin. Fin de sortie : {sortie[-300:]!r}")
+    if ouverts:
+        errs.append(f"témoin du VRAI RELEVÉ : ouvert par les témoins enfants {ouverts} — l'instrument dépendrait du "
+                    f"relevé que le geste doit réparer, et le refuserait avant de le laisser tourner.")
+    return errs
+
+
+def valider_les_planchers(jouer_les_enfants: bool) -> list[str]:
+    errs: list[str] = []
+    # LE PLAFOND EST UNE DÉCISION, ÉPINGLÉE EN CLAIR : un dixième, double du vingtième de la recette.
+    if PLAFOND_DE_RETARD != fractions.Fraction(1, 10) or TOLERANCE_DE_LA_RECETTE != fractions.Fraction(1, 20):
+        errs.append(f"témoin du PLAFOND DE RETARD : plafond {PLAFOND_DE_RETARD}, tolérance {TOLERANCE_DE_LA_RECETTE} — "
+                    f"la décision de `P11.8-k` est un dixième pour un vingtième ; la changer est un geste écrit, "
+                    f"pas une retouche de constante.")
+    if len(GRANDEURS_DES_PLANCHERS) != 3:
+        errs.append(f"témoin du PLAFOND DE RETARD : {len(GRANDEURS_DES_PLANCHERS)} grandeur(s) au lieu de trois.")
+    for p in (1, 19, 1000, 4100, 66906193):
+        r = releve_pour_un_plancher(p)
+        if plancher_depuis_releve(r) < p or plancher_depuis_releve(r - 1) >= p:
+            errs.append(f"témoin de l'INVERSE DE LA RECETTE : relevé {r} pour le plancher {p} — les planchers "
+                        f"franchis d'une unité ne le seraient plus exactement.")
+    # JUSTE SOUS LE PLAFOND, JUSTE AU-DESSUS, POUR CHACUN DES TROIS. Mesure 1 000 partout ; le relevé 948 donne le
+    # plancher 900 (perte tolérée EXACTEMENT au plafond : vert), 947 le plancher 899 (au-dessus : refus). Les deux
+    # autres grandeurs restent à leur relevé, perte d'un vingtième.
+    mesures = {cle: 1000 for cle, _ in GRANDEURS_DES_PLANCHERS}
+    for cle, nom in GRANDEURS_DES_PLANCHERS:
+        for releve_k, attendu_refus in ((948, False), (947, True)):
+            releve = {"commit": COMMIT_TEMOIN, "date": "2026-01-02", **mesures, cle: releve_k}
+            planchers = planchers_en_vigueur(releve, mesures)
+            retards = retards_au_dela_du_plafond(planchers)
+            ligne = [l for l in lignes_de_marge(planchers) if l.startswith(f"    {nom} :")]
+            if not attendu_refus:
+                if retards or ligne != [f"    {nom} : plancher 900, mesure du jour 1000, dérivé du jour 950 — "
+                                        f"10.00 % de perte tolérée — EN RETARD de 50 sur la mesure du jour"]:
+                    errs.append(f"témoin JUSTE SOUS LE PLAFOND ({nom}) : refus {retards}, marge publiée {ligne} — "
+                                f"une perte tolérée égale au plafond doit rester verte, et sa marge publiée.")
+            else:
+                if len(retards) != 1 or not all(x in retards[0] for x in (
+                        f"« {nom} »", "plancher 899", "mesure du jour de 1000", "`--relever-planchers`")):
+                    errs.append(f"témoin JUSTE AU-DESSUS DU PLAFOND ({nom}) : {retards} — attendu UN refus qui nomme le "
+                                f"plancher, ses deux nombres et le geste.")
+    # UN RELEVÉ SANS COMMIT OU SANS DATE NE SE LIT PAS ET NE S'ÉCRIT PAS ; UN CHAMP INCONNU NON PLUS.
+    complet = {"commit": COMMIT_TEMOIN, "date": "2026-01-02", **mesures}
+    if valider_releve_des_planchers(complet) is not None:
+        errs.append(f"témoin du RELEVÉ : un relevé complet est refusé ({valider_releve_des_planchers(complet)}).")
+    with tempfile.TemporaryDirectory(prefix="lexique-releve-") as d:
+        for manque in ("commit", "date"):
+            ampute = {k: v for k, v in complet.items() if k != manque}
+            chemin = os.path.join(d, f"sans-{manque}.json")
+            with open(chemin, "w", encoding="utf-8") as fh:
+                json.dump(ampute, fh)
+            lu, raison = lire_releve_des_planchers(chemin)
+            if lu is not None or manque not in raison:
+                errs.append(f"témoin du RELEVÉ sans {manque} : lu {lu}, raison {raison!r} — il doit être refusé, et dit.")
+        # L'ÉCRITURE PASSE PAR LE MÊME VALIDATEUR : chaque relevé incomplet ou mal formé lève `ValueError` et ne
+        # laisse aucun fichier — et rien d'autre qu'un refus nommé n'est accepté comme refus.
+        for nom_variante, variante, motif in (
+                ("sans commit", {k: v for k, v in complet.items() if k != "commit"}, "champ(s) absent(s) : commit"),
+                ("sans date", {k: v for k, v in complet.items() if k != "date"}, "champ(s) absent(s) : date"),
+                ("commit court", {**complet, "commit": "6f0a5ad"}, "quarante chiffres hexadécimaux"),
+                ("date fausse", {**complet, "date": "2026-13-40"}, "une date AAAA-MM-JJ"),
+                ("champ inconnu", {**complet, "auteur": "x"}, "champ(s) inconnu(s) : auteur")):
+            ecrit = os.path.join(d, "ecrit.json")
+            try:
+                ecrire_releve_des_planchers(ecrit, variante)
+                issue = "écrit"
+            except ValueError as e:
+                issue = "refusé" if "relevé des planchers non écrit : " in str(e) and motif in str(e) else \
+                    f"refusé sans la raison attendue « {motif} » ({e})"
+            except Exception as e:  # une autre exception n'est pas le refus du validateur
+                issue = f"{type(e).__name__} hors du validateur"
+            if issue != "refusé" or os.path.exists(ecrit):
+                errs.append(f"témoin de l'ÉCRITURE du relevé ({nom_variante}) : {issue}, fichier présent "
+                            f"{os.path.exists(ecrit)} — le geste pourrait poser un relevé qu'aucun commit ou aucune "
+                            f"date n'attribue.")
+            if os.path.exists(ecrit):
+                os.remove(ecrit)
+        for chemin, contenu, motif in (("absent.json", None, "absent"), ("illisible.json", "{ pas du json", "illisible"),
+                                       ("date-fausse.json", json.dumps({**complet, "date": "2026-13-40"}), "date"),
+                                       ("commit-court.json", json.dumps({**complet, "commit": "6f0a5ad"}), "commit"),
+                                       ("negatif.json", json.dumps({**complet, "population": 0}), "population"),
+                                       # `true` est un `int` pour Python (il vaudrait 1) : un booléen n'est
+                                       # pas une grandeur, il est refusé et nommé tel qu'écrit.
+                                       ("booleen.json", json.dumps({**complet, "cles_vivantes": True}),
+                                        "cles_vivantes True : un entier strictement positif attendu"),
+                                       ("champ-inconnu.json", json.dumps({**complet, "auteur": "x"}),
+                                        "champ(s) inconnu(s) : auteur")):
+            if contenu is not None:
+                with open(os.path.join(d, chemin), "w", encoding="utf-8") as fh:
+                    fh.write(contenu)
+            lu, raison = lire_releve_des_planchers(os.path.join(d, chemin))
+            if lu is not None or motif not in raison:
+                errs.append(f"témoin du RELEVÉ « {chemin} » : lu {lu}, raison {raison!r} — attendu un refus qui dit "
+                            f"« {motif} ».")
+    if jouer_les_enfants:
+        errs += temoins_des_planchers_joues_par_main()
+    # LE GESTE, SUR UN DÉPÔT D'ESSAI : il mesure l'ARCHIVE de la tête (pas le fichier non commité), écrit le commit
+    # et la date, refuse une baisse sur CHACUNE des trois grandeurs, refuse sans relevé en vigueur, et
+    # `--admettre-la-baisse` passe en le disant.
+    with tempfile.TemporaryDirectory(prefix="lexique-geste-") as d:
+        try:
+            depot = _depot_d_essai(d)
+            tete = subprocess.run(["git", "-C", depot, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError) as e:
+            return errs + [f"témoin du GESTE : le dépôt d'essai ne se construit pas ({e}) — le geste n'est pas éprouvé."]
+        de_la_tete = {"corpus": 8, "population": 1, "cles_vivantes": 2}
+        fichier = os.path.join(d, "releve.json")
+        outil = os.path.join(depot, "outil")
+        bas = {"commit": COMMIT_TEMOIN, "date": "2026-01-01", "corpus": 1, "population": 1, "cles_vivantes": 1}
+        ecrire_releve_des_planchers(fichier, bas)
+        code, sortie = relever_les_planchers(depot, fichier, False, "2026-01-02", mesurer=_mesure_d_essai,
+                                             instrument=outil)
+        lu, _ = lire_releve_des_planchers(fichier)
+        if code != 0 or lu != {"commit": tete, "date": "2026-01-02", **de_la_tete}:
+            errs.append(f"témoin du GESTE (nominal) : rc={code}, relevé écrit {lu} au lieu de "
+                        f"{ {'commit': tete, 'date': '2026-01-02', **de_la_tete} } — le geste a lu autre chose que "
+                        f"l'archive de la tête (un fichier non commité y serait compté), ou n'écrit pas son commit et "
+                        f"sa date. Sortie : {sortie}")
+        # Les trois bras sont attendus par leur TEXTE écrit ici, pas relus dans `LIGNES_DE_L_INSTRUMENT` : une
+        # table permutée y serait sa propre attente.
+        debut_de_ligne = {0: "instrument : identique à la tête", 1: "instrument : MODIFIÉ par rapport à la tête",
+                          None: "instrument : non comparé à la tête"}
+        if [l for l in sortie if l.startswith("instrument : ")] != [LIGNES_DE_L_INSTRUMENT[0]] \
+                or not LIGNES_DE_L_INSTRUMENT[0].startswith(debut_de_ligne[0]):
+            errs.append(f"témoin du GESTE (ligne instrument, instrument inchangé) : attendu « "
+                        f"{debut_de_ligne[0]} ». Sortie : {sortie}")
+        # LA LIGNE « instrument : », SES TROIS BRAS. L'instrument d'essai est `outil/` : ses `.py` comparés à ceux de
+        # l'archive. Son relevé JSON modifié ne le rend PAS « MODIFIÉ » ; un `.py` modifié, ou neuf et non suivi, si ;
+        # un instrument hors du dépôt (celui de ce fichier, par défaut) n'est pas comparé.
+        for nom_bras, (chemin_mod, texte_mod), defaire, attendu in (
+                ("seul son relevé JSON modifié", ("outil/releve.json", '{"autre": 1}\n'), None, 0),
+                ("un `.py` modifié", ("outil/mesure.py", "MESURE = 2\n"), "MESURE = 1\n", 1),
+                ("un `.py` neuf et non suivi", ("outil/neuf.py", "NEUF = 1\n"), "", 1),
+                ("instrument hors du dépôt", ("outil/releve.json", "{}\n"), None, None)):
+            with open(os.path.join(depot, chemin_mod), "w", encoding="utf-8") as fh:
+                fh.write(texte_mod)
+            ecrire_releve_des_planchers(fichier, bas)
+            try:
+                code, sortie = relever_les_planchers(depot, fichier, False, "2026-01-02", mesurer=_mesure_d_essai,
+                                                     instrument=None if attendu is None else outil)
+            except Exception as e:  # une comparaison qui lève n'est pas une ligne
+                code, sortie = None, [f"{type(e).__name__} hors du geste : {e}"]
+            lignes = [l for l in sortie if l.startswith("instrument : ")]
+            if code != 0 or len(lignes) != 1 or not lignes[0].startswith(debut_de_ligne[attendu]):
+                errs.append(f"témoin du GESTE (ligne instrument, {nom_bras}) : rc={code}, lignes {lignes}, attendu la "
+                            f"seule « {debut_de_ligne[attendu]}… ». Sortie : {sortie}")
+            if defaire == "":
+                os.remove(os.path.join(depot, chemin_mod))
+            elif defaire is not None:
+                with open(os.path.join(depot, chemin_mod), "w", encoding="utf-8") as fh:
+                    fh.write(defaire)
+        if len(set(LIGNES_DE_L_INSTRUMENT.values())) != 3:
+            errs.append("témoin du GESTE : les trois lignes « instrument : » ne sont pas distinctes.")
+        for cle, nom in GRANDEURS_DES_PLANCHERS:
+            haut = {**bas, **de_la_tete, cle: de_la_tete[cle] + 1}
+            ecrire_releve_des_planchers(fichier, haut)
+            code, sortie = relever_les_planchers(depot, fichier, False, "2026-01-02", mesurer=_mesure_d_essai)
+            lu, _ = lire_releve_des_planchers(fichier)
+            texte = " ".join(sortie)
+            if (code != 2 or lu != haut
+                    or f"{nom} : relevé en vigueur {haut[cle]}, mesure de la tête {de_la_tete[cle]}" not in texte
+                    or "`--admettre-la-baisse` la fait passer, et le dit" not in texte):
+                errs.append(f"témoin du GESTE (baisse de « {nom} ») : rc={code}, relevé {lu} — une mesure plus basse "
+                            f"que le relevé en vigueur doit faire refuser le geste, sans rien écrire, en nommant la "
+                            f"grandeur, ses deux nombres et l'option qui admet une baisse voulue. Sortie : {sortie}")
+            code, sortie = relever_les_planchers(depot, fichier, True, "2026-01-02", mesurer=_mesure_d_essai)
+            lu, _ = lire_releve_des_planchers(fichier)
+            if (code != 0 or lu != {"commit": tete, "date": "2026-01-02", **de_la_tete}
+                    or not any(l.startswith("BAISSE ADMISE PAR `--admettre-la-baisse`") and nom in l for l in sortie)):
+                errs.append(f"témoin du GESTE (baisse ADMISE de « {nom} ») : rc={code}, relevé {lu} — l'option doit "
+                            f"écrire le relevé ET imprimer qu'elle a servi. Sortie : {sortie}")
+        # LES REFUS DU GESTE APRÈS LA LECTURE DU RELEVÉ, UN PAR BRAS, ET AUCUN N'ÉCRIT : tête qui ne s'archive pas,
+        # mesure qui échoue, mesure qui ne forme pas un relevé.
+        ecrire_releve_des_planchers(fichier, bas)
+        pas_un_depot = os.path.join(d, "pas-un-depot")
+        os.makedirs(pas_un_depot)
+        sous_le_depot = os.path.join(depot, "sous")
+        os.makedirs(sous_le_depot)
+        # Un dépôt dont la tête existe mais dont un objet manque : `git archive` échoue après `rev-parse`.
+        abime = os.path.join(d, "abime")
+        shutil.copytree(depot, abime)
+        objet = subprocess.run(["git", "-C", abime, "rev-parse", "HEAD:a.txt"], capture_output=True, text=True,
+                               check=True).stdout.strip()
+        os.remove(os.path.join(abime, ".git", "objects", objet[:2], objet[2:]))
+        # Un dépôt qui COMMITE un lien symbolique vers un chemin absolu hors de l'arbre : le filtre `data` refuse
+        # de l'extraire (`tarfile.FilterError`), et le geste refuse au lieu de mesurer ce que le lien vise.
+        lien = os.path.join(d, "lien")
+        shutil.copytree(depot, lien, symlinks=True)
+        os.symlink(os.path.realpath(__file__), os.path.join(lien, "hors-de-l-arbre"))
+        _commit_d_essai(lien, "hors-de-l-arbre")
+        for nom_bras, depot_bras, mesurer_bras, attendu in (
+                ("tête qui ne s'archive pas", pas_un_depot, _mesure_d_essai, "ne s'archive pas"),
+                ("sous-répertoire d'un dépôt", sous_le_depot, _mesure_d_essai, "n'est pas la racine d'un dépôt"),
+                ("objet manquant à l'archive", abime, _mesure_d_essai, "returned non-zero exit status"),
+                ("lien symbolique hors de l'arbre", lien, _mesure_d_essai, "ne s'archive pas"),
+                ("mesure qui échoue", depot, lambda r: (None, "raison du témoin de mesure"), "raison du témoin de mesure"),
+                ("mesure qui ne forme pas un relevé", depot,
+                 lambda r: ({**de_la_tete, "population": 0}, ""), "ne forme pas un relevé")):
+            try:
+                code, sortie = relever_les_planchers(depot_bras, fichier, True, "2026-01-02", mesurer=mesurer_bras)
+            except Exception as e:  # un refus qui sort en exception n'est pas un refus du geste
+                code, sortie = None, [f"{type(e).__name__} hors du geste : {e}"]
+            lu, _ = lire_releve_des_planchers(fichier)
+            if code != 2 or lu != bas or not any(attendu in l for l in sortie):
+                errs.append(f"témoin du GESTE ({nom_bras}) : rc={code}, relevé {lu} — attendu un refus (code 2) qui "
+                            f"dit « {attendu} » et n'écrit rien. Sortie : {sortie}")
+        os.remove(fichier)
+        code, sortie = relever_les_planchers(depot, fichier, False, "2026-01-02", mesurer=_mesure_d_essai)
+        if code != 2 or os.path.exists(fichier) or "`--admettre-la-baisse` l'écrit quand même" not in " ".join(sortie):
+            errs.append(f"témoin du GESTE (aucun relevé en vigueur) : rc={code}, fichier écrit {os.path.exists(fichier)} — "
+                        f"sans relevé lisible, rien ne prouve que la mesure ne descend pas, et le refus nomme l'option "
+                        f"qui écrit le premier relevé. Sortie : {sortie}")
+        code, sortie = relever_les_planchers(depot, fichier, True, "2026-01-02", mesurer=_mesure_d_essai)
+        lu, _ = lire_releve_des_planchers(fichier)
+        if (code != 0 or lu != {"commit": tete, "date": "2026-01-02", **de_la_tete}
+                or not any(l.startswith("BAISSE ADMISE") and "aucun relevé en vigueur lisible" in l for l in sortie)):
+            errs.append(f"témoin du GESTE (aucun relevé en vigueur, baisse ADMISE) : rc={code}, relevé {lu} — l'option "
+                        f"écrit le premier relevé ET dit qu'il n'y en avait pas. Sortie : {sortie}")
+    return errs
+
+
+def valider_instrument(jouer_les_enfants: bool = True) -> list[str]:
+    """`jouer_les_enfants=False` saute les témoins qui relancent la garde ENTIÈRE dans un processus enfant : c'est
+    le cas de la mesure d'une archive (`--mesure-des-planchers`), demandée par un parent qui vient de les jouer
+    sur le même instrument, et de chaque enfant lui-même (sinon chacun relancerait les autres)."""
     errs = []
+    jouer_les_enfants = jouer_les_enfants and not sous_un_temoin()
+    # Le témoin des faces et conséquences est le plus long des enfants : lancé le premier, il tourne pendant les
+    # témoins des planchers. Un relevé EN RETARD lui est donné (`P11.8-k`) : il attend rc=1, et le refus au plafond
+    # de retard, qu'il doit enjamber, rendrait 2 — c'est ce qui prouve qu'il l'enjambe.
+    faces = lancer(jouer_la_garde, [], {"commit": COMMIT_TEMOIN, "date": "2026-01-02",
+                                        **{c: 20 for c, _ in GRANDEURS_DES_PLANCHERS}},
+                   {ENV_TEMOIN_FACES_ET_CONSEQUENCES: "1"}) if jouer_les_enfants else None
+    errs += valider_les_planchers(jouer_les_enfants)
     # `P11.8-i` — L'ÉNUMÉRATION DES NŒUDS SE VALIDE DANS LES DEUX SENS, SUR DES ENTRÉES FABRIQUÉES.
     coupe = noeuds_a_cheval(CORPUS_NOEUD_A_CHEVAL[0], set())
     entier = noeuds_a_cheval(CORPUS_NOEUD_A_CHEVAL[1], set())
@@ -2766,7 +3564,7 @@ def valider_instrument() -> list[str]:
         errs.append(f"témoin : {len(j_perdu)} aveu(x) de désynchronisation au lieu de 1 sur `if (x) /\"/.test(y);` — "
                     f"le détecteur de perte de synchronisation est mort, ou la règle du `/` a changé sans son témoin. "
                     f"Un lecteur qui ne sait plus dire qu'il a sauté une région rend un compte faux EN SILENCE.")
-    if os.environ.get(ENV_TEMOIN_FABRIQUE_ABSENTE) != "1" and os.environ.get(ENV_TEMOIN_FACES_ET_CONSEQUENCES) != "1":
+    if jouer_les_enfants:
         enfant = subprocess.run([sys.executable, os.path.abspath(__file__)], capture_output=True, text=True,
                                 env={**os.environ, ENV_TEMOIN_FABRIQUE_ABSENTE: "1"}, timeout=120)
         if enfant.returncode != 2 or "fabrique-absente-du-temoin.js" not in enfant.stdout:
@@ -2801,15 +3599,14 @@ def valider_instrument() -> list[str]:
         errs.append(f"témoin de CONSÉQUENCE HORS FACES sous le lexique {{{CLE_TEMOIN_DU_LEXIQUE!r}}} : {sorted(chf_lex)} au "
                     f"lieu de {sorted(att_lex)} — l'exclusion d'un littéral déjà clé du lexique est coupée (la garde "
                     f"accuserait une phrase traduite) ou ne taille plus le littéral.")
-    if os.environ.get(ENV_TEMOIN_FACES_ET_CONSEQUENCES) != "1" and os.environ.get(ENV_TEMOIN_FABRIQUE_ABSENTE) != "1":
-        enfant = subprocess.run([sys.executable, os.path.abspath(__file__)], capture_output=True, text=True,
-                                env={**os.environ, ENV_TEMOIN_FACES_ET_CONSEQUENCES: "1"}, timeout=120)
-        absentes = [r for r in REGRESSIONS_ATTENDUES_DU_TEMOIN_JOUE if r not in enfant.stdout]
-        if enfant.returncode != 1 or absentes:
-            errs.append(f"témoin des FACES ET CONSÉQUENCES JOUÉ PAR `main` : le module fabriqué rend rc="
-                        f"{enfant.returncode} (attendu 1), régression(s) absente(s) {absentes} — l'appel de "
+    if faces is not None:
+        rc, sortie, ouvert, _ = faces.result()
+        absentes = [r for r in REGRESSIONS_ATTENDUES_DU_TEMOIN_JOUE if r not in sortie]
+        if rc != 1 or absentes or ouvert:
+            errs.append(f"témoin des FACES ET CONSÉQUENCES JOUÉ PAR `main` : le module fabriqué rend rc={rc} (attendu "
+                        f"1), régression(s) absente(s) {absentes}, vrai relevé ouvert {ouvert} — l'appel de "
                         f"`faces_orphelines`/`consequences_hors_faces` dans `mesurer`, ou leur boucle dans `main`, "
-                        f"est coupé : les deux règles ne jugent plus l'arbre. Fin de sortie : {enfant.stdout[-300:]!r}")
+                        f"est coupé : les deux règles ne jugent plus l'arbre. Fin de sortie : {sortie[-300:]!r}")
     lex = cles_du_lexique('const I18N_EN = {\n  "Clé un": "Key one", "Clé deux": "Key two",\n  // c\n  "Clé trois": "Key three",\n  "Clé\\u00a0quatre": "Key four",\n};')
     if lex != {"Clé un", "Clé deux", "Clé trois", "Clé\xa0quatre"}:
         errs.append(f"témoin : lecture du lexique fausse : {sorted(lex)}")
@@ -2900,6 +3697,19 @@ def mesurer(registre: tuple[str, str] | None) -> tuple[dict[str, dict], set[str]
 
 
 def main(argv: list[str]) -> int:
+    """Le verdict de `juger`, sauf un : sous `ENV_TEMOIN_RELEVE_DES_PLANCHERS`, la garde ne rend JAMAIS 0. La
+    variable fait sauter les témoins qui relancent la garde et remplace le vrai relevé : posée hors d'un témoin,
+    elle rendrait vert un arbre que l'instrument n'a pas jugé entier. Aucun témoin n'attend 0 sous elle, et
+    `juger` n'y imprime pas sa ligne de verdict : rien de ce qui précède ce refus ne se lit comme un vert."""
+    code = juger(argv)
+    if code == 0 and os.environ.get(ENV_TEMOIN_RELEVE_DES_PLANCHERS):
+        print(f"::error::`{ENV_TEMOIN_RELEVE_DES_PLANCHERS}` est posée : le relevé lu est un relevé de témoin et les "
+              f"témoins qui relancent la garde sont sautés. La garde ne rend pas vert sous cette variable (code 3).")
+        return 3
+    return code
+
+
+def juger(argv: list[str]) -> int:
     mesure = "--mesure" in argv
     liste_exces = "--exces" in argv
     trous_de = None
@@ -2910,8 +3720,16 @@ def main(argv: list[str]) -> int:
         hors_de = argv[argv.index("--hors-regard") + 1]
     relever = "--relever" in argv
     liste_noeuds = "--noeuds" in argv
+    # `--relever` écrit le relevé des libellés HORS-REGARD depuis l'arbre de travail ; `--relever-planchers` écrit
+    # celui des TROIS PLANCHERS depuis l'archive de la tête. Deux gestes, deux sources, deux noms : un seul nom
+    # pour les deux aurait fait relever les planchers sur un arbre portant du travail non commité.
+    relever_planchers = "--relever-planchers" in argv
+    admettre_la_baisse = "--admettre-la-baisse" in argv
+    mesure_des_planchers = "--mesure-des-planchers" in argv
 
-    errs = valider_instrument()
+    en_fond = None if (sous_un_temoin() or mesure_des_planchers or relever_planchers or admettre_la_baisse) \
+        else mesurer_en_fond()
+    errs = valider_instrument(jouer_les_enfants=not mesure_des_planchers)
     if errs:
         for e in errs:
             print(f"::error::{e}")
@@ -2924,8 +3742,38 @@ def main(argv: list[str]) -> int:
         print("::error::témoin : la porte des fabriques a laissé passer une fabrique déclarée absente.")
         return 3
 
-    aveux_du_registre: dict[str, list[str]] = {}
-    registre = registre_d_aide(aveux_du_registre)
+    if admettre_la_baisse and not relever_planchers:
+        print("::error::`--admettre-la-baisse` ne vaut qu'avec `--relever-planchers` : la garde refuse de conclure "
+              "plutôt que d'ignorer une option qui dit vouloir faire descendre un plancher.")
+        return 2
+    if relever_planchers:
+        # Sous `ENV_TEMOIN_RELEVE_DES_PLANCHERS`, le geste lit et écrit le relevé à ce chemin-là (témoin joué par
+        # `valider_instrument` : relevé absent, refus avant toute mesure, code rendu par `main`).
+        code, lignes = relever_les_planchers(RACINE, chemin_du_releve_des_planchers(), admettre_la_baisse,
+                                             datetime.date.today().isoformat())
+        for ligne in lignes:
+            print(ligne)
+        return code
+    # LE RELEVÉ DES PLANCHERS EST LU AU DÉMARRAGE, ET SANS LUI LA GARDE NE CONCLUT PAS (`P11.8-k`). UN SEUL
+    # relevé est lu, et c'est lui qui pose les trois planchers ET que le plafond de retard juge : sous
+    # `ENV_TEMOIN_RELEVE_DES_PLANCHERS`, le relevé fabriqué REMPLACE le vrai, si bien que les témoins joués par
+    # `valider_instrument` passent par ce chemin-ci, celui qui juge l'arbre, et pas par un chemin à côté.
+    releve_pl: dict = {}
+    if not mesure_des_planchers:
+        lu_pl, raison_pl = lire_releve_des_planchers(chemin_du_releve_des_planchers())
+        if lu_pl is None:
+            print(f"::error::le relevé des trois planchers est inutilisable — {raison_pl}. La garde refuse de "
+                  f"conclure : il n'existe aucun plancher par défaut. `--relever-planchers --admettre-la-baisse` "
+                  f"l'écrit depuis l'archive de la tête, avec son commit et sa date (`P11.8-k`).")
+            return 2
+        releve_pl = lu_pl
+
+    if en_fond is not None:
+        aveux_du_registre, registre, mesure_des_modules = en_fond[0].result()
+    else:
+        aveux_du_registre = {}
+        registre = registre_d_aide(aveux_du_registre)
+        mesure_des_modules = None
     if aveux_du_registre and refuser_sur_aveu("lexique", aveux_du_registre):
         return 2
     if registre is None:
@@ -2943,7 +3791,7 @@ def main(argv: list[str]) -> int:
     plafonds_hr = {**{m: len(v) for m, v in releve_hr.items()}, registre[0]: 0}
     if os.environ.get(ENV_TEMOIN_FACES_ET_CONSEQUENCES) == "1":  # le module fabriqué est jugé au plafond zéro
         plafonds[MODULE_TEMOIN_FACES_ET_CONSEQUENCES] = plafonds_hr[MODULE_TEMOIN_FACES_ET_CONSEQUENCES] = 0
-    resultats, cles, desynchronisations = mesurer(registre)
+    resultats, cles, desynchronisations = mesurer(registre) if mesure_des_modules is None else mesure_des_modules
     if desynchronisations:
         for m, aveux in sorted(desynchronisations.items()):
             for a in aveux:
@@ -2961,8 +3809,11 @@ def main(argv: list[str]) -> int:
     if len(cles) < MIN_CLES:
         print(f"::error::{len(cles)} clés lues dans le lexique, plancher {MIN_CLES} : la lecture de `web/i18n.js` est cassée.")
         return 2
-    if population < MIN_POPULATION:
-        print(f"::error::{population} chaînes affichées découvertes, plancher {MIN_POPULATION} : l'extraction ne reconnaît plus l'arbre.")
+    min_population = 0 if mesure_des_planchers else plancher_depuis_releve(releve_pl["population"])
+    if population < min_population:
+        print(f"::error::{population} chaînes affichées découvertes, plancher {min_population} : l'extraction ne reconnaît plus "
+              f"l'arbre — ou la baisse est voulue (texte retiré à dessein), et `--relever-planchers --admettre-la-baisse` "
+              f"relève le plancher depuis l'archive de la tête, en le disant.")
         return 2
     index = resultats.get("index.html")
     if not index or CLE_TEMOIN not in cles or CLE_TEMOIN not in index["couvertes_liste"]:
@@ -3006,12 +3857,19 @@ def main(argv: list[str]) -> int:
                 print(f"NON ANALYSABLE     {m}  {x}")
         return 0
 
-    # L'EXCÈS : la moitié que cette garde ne mesurait pas. Calculé ICI, après les sorties courtes
-    # (`--trous`, `--hors-regard`), parce qu'il lit tout le dépôt et qu'aucune de ces deux-là n'en a besoin.
-    corpus, litteraux = corpus_du_depot()
+    # L'EXCÈS : la moitié que cette garde ne mesurait pas. Son corpus est relu ICI, après les sorties courtes
+    # (`--trous`, `--hors-regard`) qui n'en ont pas besoin ; quand la mesure du parent tourne en fond pendant les
+    # témoins (`mesurer_en_fond`), il y a été lu dès le départ et n'est pas relu.
+    corpus, litteraux = corpus_du_depot() if en_fond is None else en_fond[1].result()
     vivantes = {c for r in resultats.values() for c in r["couvertes_liste"] if c in cles}
     hors_regard_global = {h for r in resultats.values() for h in r["hors_regard"]}
-    errs_exces = valider_sonde_d_exces(vivantes, corpus, litteraux, hors_regard_global)
+    # En `--mesure-des-planchers`, aucun plancher ne s'applique : c'est la mesure qui en fondera un, et le geste
+    # qui la demande compare lui-même au relevé en vigueur. Les témoins de la sonde, eux, jouent quand même.
+    mesures = {"corpus": len(corpus), "population": population, "cles_vivantes": len(vivantes)}
+    planchers = [] if mesure_des_planchers else planchers_en_vigueur(releve_pl, mesures)
+    min_de = {cle: plancher for cle, _nom, plancher, _m in planchers}
+    errs_exces = valider_sonde_d_exces(vivantes, corpus, litteraux, hors_regard_global,
+                                       min_de.get("corpus", 0), min_de.get("cles_vivantes", 0))
     if errs_exces:
         for e in errs_exces:
             print(f"::error::{e}")
@@ -3019,6 +3877,9 @@ def main(argv: list[str]) -> int:
               "d'orphelines qui a perdu son corpus n'est pas silencieuse, elle est CALOMNIEUSE — elle accuse "
               "tout ce qu'elle ne retrouve plus.")
         return 2
+    if mesure_des_planchers:
+        print(PREFIXE_DE_LA_MESURE_DES_PLANCHERS + json.dumps(mesures, sort_keys=True))
+        return 0
     exces = excedent_du_lexique(cles, vivantes, corpus, litteraux)
     orphelines = exces["orpheline"]
     indecidables = exces["indecidable"]
@@ -3100,37 +3961,33 @@ def main(argv: list[str]) -> int:
               "est RÉFUTÉE et retirée : voir la ligne suivante, un cliquet au ras ne dit pas cela.")
     # LA MARGE DES PLANCHERS EST PUBLIÉE POUR LA MÊME RAISON QUE LE JEU DES PLAFONDS (`P8.27-g`, 2026-08-30).
     # Trois planchers de ce fichier sont dérivés d'un relevé « moins un vingtième », et ils affirment donc une
-    # PROPRIÉTÉ : perdre plus de 5 % du corpus, de la population regardée ou des clés vivantes fait REFUSER de
-    # conclure. L'arbre grossit, le plancher ne bouge pas, et cette propriété devient fausse EN SILENCE. Le
-    # fichier nomme déjà ce défaut à côté de `MIN_CORPUS` (« un cliquet qui se desserre tout seul ») sans que
-    # rien ne le MESURE — c'est exactement ce qui est arrivé au jeu des plafonds quand il était écrit à la main.
+    # PROPRIÉTÉ : perdre plus que `TOLERANCE_DE_LA_RECETTE` du corpus, de la population regardée ou des clés
+    # vivantes fait REFUSER de conclure. L'arbre grossit, le relevé ne bouge pas, et cette propriété se desserre.
     # La perte que chaque plancher tolère AUJOURD'HUI est donc dérivée à chaque exécution, comme le jeu.
-    # ELLE NE FAIT PAS ROUGIR, ET C'EST DÉLIBÉRÉ : un plancher qui rougirait parce que l'arbre a grossi serait
-    # une rançon payable le jour où le travail avance, pas une garde. Elle se LIT, et un plancher qu'on a
-    # oublié de resserrer s'y voit — c'est le seul service qu'un aveu dérivé rend et qu'un commentaire ne rend
-    # pas. Le relever reste un GESTE, à faire sur un arbre dont on sait de quels lots il est fait.
-    planchers = (("corpus (octets)", MIN_CORPUS, len(corpus)),
-                 ("population regardée", MIN_POPULATION, population),
-                 ("clés vivantes", MIN_CLES_VIVANTES, len(vivantes)))
+    # CETTE LIGNE NE ROUGISSAIT JAMAIS, « DÉLIBÉRÉMENT », ET CETTE RÈGLE EST RENVERSÉE À MOITIÉ (`P11.8-k`).
+    # Ce qui en reste : sous `PLAFOND_DE_RETARD`, le retard se LIT et ne rougit pas — un plancher qui rougirait
+    # à chaque chaîne ajoutée serait une rançon payable le jour où le travail avance. Ce qui tombe : au-delà, la
+    # garde refuse de conclure (plus bas, après `--mesure`). POURQUOI : c'est cette ligne elle-même qui l'a
+    # montré — un relevé laissé plusieurs mois y affichait une perte tolérée plusieurs fois supérieure à la
+    # tolérance de la recette, sur les trois grandeurs, et un aveu que rien n'oblige à suivre n'a été suivi par
+    # personne. Le geste qui la ramène dans la tolérance est `--relever-planchers`.
     # LE SEUIL EST LE PLANCHER QUE LA RECETTE DU FICHIER DONNERAIT AUJOURD'HUI, PAS UN POURCENTAGE COMPARÉ À
     # 5,00. Écrit en pourcentage, ce témoin CRIAIT AU LOUP sur un plancher posé exactement selon la recette :
     # `1588 * 19 // 20` vaut 1508, et 1588 - 1508 fait 5,04 % — au-dessus de 5,00 par la seule troncature.
     # Mesuré en jouant le témoin sur une copie dont les trois planchers étaient posés au dérivé du jour :
     # deux redevenaient muets, le troisième restait accusé. Le seuil est donc le DÉRIVÉ lui-même, en entier
-    # exact, et l'écart est publié en UNITÉS, pas en points de pourcentage.
-    # 2026-08-31 (`P11.8-k`) : ce témoin RECOPIAIT la recette au lieu de l'appeler. Il ne pouvait donc pas
-    # accuser le défaut qui comptait — deux écritures d'une même règle dérivent l'une de l'autre sans bruit —
-    # et il aurait pu à l'inverse innocenter un plancher faux si la copie s'était trompée pareil. Il appelle
-    # désormais `plancher_depuis_releve`, la MÊME fonction qui pose les trois planchers : la valeur gardée et
-    # la valeur publiée sortent du même calcul, et ne peuvent plus diverger.
-    print("MARGE DES PLANCHERS — ce que chacun tolère aujourd'hui, contre le plancher que la recette de ce "
-          "fichier (relevé du jour moins un vingtième) donnerait maintenant :")
-    for nom, plancher, releve in planchers:
-        derive = plancher_depuis_releve(releve)
-        perte = 100.0 * (releve - plancher) / releve if releve else 0.0
-        retard = f" — EN RETARD de {derive - plancher} sur son relevé" if plancher < derive else ""
-        print(f"    {nom} : plancher {plancher}, relevé du jour {releve}, dérivé du jour {derive} — "
-              f"{perte:.2f} % de perte tolérée{retard}")
+    # exact, et l'écart est publié en UNITÉS, pas en points de pourcentage. Le plafond de retard, lui, se juge en
+    # fraction EXACTE (`perte_toleree`), jamais en flottant arrondi.
+    # 2026-08-31 (`P11.8-k`) : ce témoin RECOPIAIT la recette au lieu de l'appeler. Il appelle désormais
+    # `plancher_depuis_releve`, la MÊME fonction qui pose les trois planchers : la valeur gardée et la valeur
+    # publiée sortent du même calcul, et ne peuvent plus diverger.
+    releve_cite = f"relevé du {releve_pl['date']} sur `{releve_pl['commit'][:12]}`"
+    print(f"MARGE DES PLANCHERS — ce que chacun tolère aujourd'hui ({releve_cite}), contre le plancher que la "
+          f"recette de ce fichier (mesure du jour moins {TOLERANCE_DE_LA_RECETTE}) donnerait maintenant ; au-delà "
+          f"de {pourcent(PLAFOND_DE_RETARD)} de perte tolérée ({MULTIPLE_DE_LA_TOLERANCE_ADMIS_EN_RETARD} fois la "
+          f"tolérance de la recette), la garde refuse de conclure :")
+    for ligne in lignes_de_marge(planchers):
+        print(ligne)
     # CE QUE LE CLIQUET NE VOIT PAS, MÊME AU RAS (`P8.27-g`). La colonne gardée est un COMPTE NET, pas un
     # ENSEMBLE : elle refuse une HAUSSE. Descendre un plafond au relevé — le remède que la clé proposait —
     # ferme la hausse nette et RIEN D'AUTRE. Le publier est le minimum qu'une garde doive à qui la lit :
@@ -3201,6 +4058,18 @@ def main(argv: list[str]) -> int:
     if mesure:
         return 0
 
+    # LE RETARD DU RELEVÉ AU-DELÀ DU PLAFOND FAIT REFUSER DE CONCLURE (`P11.8-k`) — code 2 et jamais 1 : l'arbre
+    # n'a pas fauté, c'est l'instrument qui ne garde plus ce qu'il annonce. Le témoin des faces et conséquences
+    # (`ENV_TEMOIN_FACES_ET_CONSEQUENCES`) passe outre : il juge le branchement de deux règles par rc=1 sur un
+    # module fabriqué, son verdict n'est jamais vert, et un relevé en retard ne doit pas le faire passer pour
+    # un instrument cassé — c'est ce refus-ci, nommé, qui doit sortir.
+    retards = retards_au_dela_du_plafond(planchers)
+    if retards and os.environ.get(ENV_TEMOIN_FACES_ET_CONSEQUENCES) != "1":
+        for e in retards:
+            print(f"::error::{e}")
+        print("\nLa garde refuse de conclure : un plancher qui tolère plus que son plafond de retard ne garde plus "
+              "la propriété que ce fichier écrit. `--relever-planchers` le ré-établit depuis l'archive de la tête.")
+        return 2
     # UN MODULE MESURÉ SANS PLAFOND N'EST PAS JUGÉ. Il paraissait au tableau et le verdict le comptait vert
     # sans qu'aucun cliquet ne le tienne ; la garde refuse désormais de conclure. `--mesure` reste utilisable
     # pour relever le compte à inscrire.
@@ -3321,6 +4190,10 @@ def main(argv: list[str]) -> int:
             print(f"::error::{e}")
         print(f"\n{len(regressions)} dépassement(s) de plafond (trous du lexique, hors-regard, ou orphelines).")
         return 1
+    # SOUS UN RELEVÉ DE TÉMOIN, PAS DE LIGNE DE VERDICT : `main` rendra 3 et dira pourquoi. Imprimée avant ce
+    # refus, la ligne « Aucun module au-dessus… » se lirait comme un vert que l'instrument n'a pas rendu.
+    if os.environ.get(ENV_TEMOIN_RELEVE_DES_PLANCHERS):
+        return 0
     print(f"Aucun module au-dessus de son plafond de trous ni de hors-regard "
           f"({len(plafonds)} plafonds de trous et {len(plafonds_hr)} plafonds de hors-regard tenus) ; "
           f"{len(orphelines)} orpheline(s) prouvée(s) pour un plafond de {PLAFOND_ORPHELINES}, "

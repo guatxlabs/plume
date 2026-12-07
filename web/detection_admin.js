@@ -96,10 +96,23 @@ async function renderCoverage() {
       : "Couverture ATT&CK PARTIELLEMENT LUE — le démon a servi des techniques ET en nomme la cause : « " + causeServie
         + " » Ce qui est affiché ci-dessous est cette lecture partielle, et rien de plus.") + '</div>'
     : '';
+  // `P11.21-j` — LE COMPTE D'UNE TECHNIQUE EST UN MINORANT SOUS UNE LECTURE PARTIELLE, ET IL LE DIT LÀ OÙ IL SE LIT.
+  // `d.count` n'est pas une ligne SQL : le démon somme, par technique, les comptes de PLUSIEURS lignes agrégées par
+  // tag (`explode_detection_rows`, `daemon/src/handlers/alerts.rs`), un tag Sigma portant plusieurs techniques. Un
+  // parcours coupé saute des lignes de tag (`parcourir`, `daemon/src/query_exec.rs`) : une technique servie peut donc
+  // avoir perdu une part de sa somme, et sa « 1re détection » n'être que la plus ancienne LUE. Le décideur est celui
+  // de l'aveu ci-dessus, `incomplet`, et aucun autre : le signe « au moins » se colle au nombre, la raison va dans le
+  // survol du même nœud, bilingue par construction. Sur une lecture entière, la ligne est celle d'avant à l'octet.
+  const signeDuCompte = incomplet ? '≥' : '';
+  const raisonDuCompte = incomplet
+    ? esc(LANG === 'en'
+      ? 'INCOMPLETE READ: this detection count is a LOWER BOUND, and this first detection is the earliest one READ, not necessarily the first.'
+      : "LECTURE INCOMPLÈTE : ce nombre de détections est un MINORANT, et cette 1re détection est la plus ancienne LUE, pas forcément la première.") + ' — '
+    : '';
   b.innerHTML = aveuPartiel + detections.map(d => {
     const nm = nomDeTechnique(d.mitre);
     return `<div class="kv"><span><span class="mitrechip mitrepivot" data-m="${esc(d.mitre)}" title="Voir les alertes ${esc(d.mitre)}">${esc(d.mitre)}</span> <span class="muted${nm.nom ? '' : ' attack-tname-inconnu'}">— ${esc(nm.nom || nm.motif)}</span></span>` +
-    `<b title="1re détection ${fmtTs(d.first_ts)}">${d.count} détection(s) <span class="muted">· depuis ${fmtTs(d.first_ts)}</span></b></div>`;
+    `<b title="${raisonDuCompte}1re détection ${fmtTs(d.first_ts)}">${signeDuCompte}${d.count} détection(s) <span class="muted">· depuis ${fmtTs(d.first_ts)}</span></b></div>`;
   }).join('');
   b.querySelectorAll('.mitrepivot').forEach(el => el.onclick = () => setAlertMitreFilter(el.dataset.m));
 }

@@ -298,8 +298,10 @@ function sortieDePorte(o) {
 // Le contenu de la porte, en un élément — construit sans toucher au document, donc jugeable tel quel.
 // `fermer` referme l'enveloppe ; il vaut une fonction vide quand la porte est rendue hors overlay.
 // `comptesDAlertesNonEtablis` (`P11.21-j`) : l'état de la lecture, celui que la cellule a reçu et transmis à son clic.
-// Absent ou faux -> la fiche est celle d'avant à l'octet.
-function porteDeLaTechnique(t, fermer = () => {}, comptesDAlertesNonEtablis = false) {
+// SANS VALEUR PAR DÉFAUT : son seul appelant (`ouvrirLaPorteDeLaTechnique`) le passe toujours, et le harnais aussi.
+// Faux -> la fiche est celle d'avant à l'octet. Absent, il vaut `undefined`, que le décideur du minorant et la
+// sortie vers les détections lisent comme faux : la même fiche, à l'octet (témoin 200 du harnais).
+function porteDeLaTechnique(t, fermer = () => {}, comptesDAlertesNonEtablis) {
   const tid = (t && t.tid) || '?';
   const nom = techniqueDisplayName(t);
   const couverte = !!(t && t.covered);

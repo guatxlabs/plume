@@ -2886,7 +2886,7 @@ exiger(lireMesure({ x_verdict: "inconnu", x_cause: "aucune" }, "x").verdict === 
 
     // (b) technique couverte.
     const couverte = { tid: "T1110", name: "Brute Force", covered: true, rule_count: 3, alert_count: 12 };
-    const porte = porteDeLaTechnique(couverte);
+    const porte = porteDeLaTechnique(couverte, () => {}, false);
     exiger(/T1110/.test(porte.textContent) && /Brute Force/.test(porte.textContent), `(24b) la porte ne nomme pas la technique : « ${porte.textContent} »`);
     exiger(/3 règle\(s\) la couvrent/.test(porte.textContent), `(24b) la porte ne dit pas combien de règles couvrent la technique : « ${porte.textContent} »`);
     for (const [quoi, motif] of [["les règles", /règles qui la couvrent/], ["les détections", /détections de cette technique/], ["la création", /règle sur cette technique|règle qui la couvrira/]]) {
@@ -2897,7 +2897,7 @@ exiger(lireMesure({ x_verdict: "inconnu", x_cause: "aucune" }, "x").verdict === 
 
     // (c) angle mort.
     const aveugle = { tid: "T1552", name: "Unsecured Credentials", covered: false, rule_count: 0, alert_count: 0 };
-    const porteAveugle = porteDeLaTechnique(aveugle);
+    const porteAveugle = porteDeLaTechnique(aveugle, () => {}, false);
     exiger(/ANGLE MORT/.test(porteAveugle.textContent), `(24c) un angle mort ne se dit pas dans sa porte : « ${porteAveugle.textContent} »`);
     const versRegles = parLibelle(porteAveugle, /règles qui la couvrent/);
     exiger(versRegles && versRegles.disabled === true, "(24c) la sortie « voir les règles » d'un angle mort n'est pas inerte : elle ouvrirait une liste vide");
@@ -2920,7 +2920,7 @@ exiger(lireMesure({ x_verdict: "inconnu", x_cause: "aucune" }, "x").verdict === 
 
     // (e) un lecteur : la création est rendue, inerte, et le motif nomme le rôle.
     S.AUTH = { user: "bob", role: "viewer" };
-    const porteLecteur = porteDeLaTechnique(aveugle);
+    const porteLecteur = porteDeLaTechnique(aveugle, () => {}, false);
     const creationLecteur = parLibelle(porteLecteur, /Créer la règle qui la couvrira/);
     exiger(!!creationLecteur, "(24e) un lecteur ne voit AUCUNE sortie de création : le droit manquant devient indevinable");
     exiger(creationLecteur && creationLecteur.disabled === true, "(24e) un lecteur obtient une sortie de création praticable : la garde d'interface ne lit pas le rôle");
@@ -2941,7 +2941,7 @@ exiger(lireMesure({ x_verdict: "inconnu", x_cause: "aucune" }, "x").verdict === 
     S.AUTH = { user: "root", role: "admin" };
     const enAttente = { tid: "T1552", name: "Unsecured Credentials", covered: false, rule_count: 0, alert_count: 0,
       rules_en_attente_de_source: 1, sources_manquantes: ["vault-audit"] };
-    const porteAttente = porteDeLaTechnique(enAttente);
+    const porteAttente = porteDeLaTechnique(enAttente, () => {}, false);
     const texteAttente = porteAttente.textContent;
     exiger(!/ANGLE MORT/.test(texteAttente),
       `(24f) une technique dont la règle EXISTE et est ACTIVÉE est rendue comme un angle mort : « ${texteAttente} »`);
@@ -2994,7 +2994,7 @@ exiger(lireMesure({ x_verdict: "inconnu", x_cause: "aucune" }, "x").verdict === 
       rules_en_attente_de_source: 0, sources_manquantes: [], regles_eteintes: 1,
       regles_eteintes_nommees: [{ id: 7, name: "Vault: lecture de secret par une identité inattendue", sources_manquantes: [sourceLivree] }],
       gestes: [{ source: sourceLivree, fichier: fichierLivre, destination: destinationLivree }] };
-    const porteEteinte = porteDeLaTechnique(eteinteABrancher);
+    const porteEteinte = porteDeLaTechnique(eteinteABrancher, () => {}, false);
     const texteEteinte = porteEteinte.textContent;
     exiger(!/ANGLE MORT/.test(texteEteinte), `(24g) une technique dont la règle EXISTE, éteinte, est rendue comme un angle mort : « ${texteEteinte} »`);
     exiger(!/ACTIVÉES/.test(texteEteinte) && /ÉTEINTE/.test(texteEteinte),
@@ -3020,7 +3020,7 @@ exiger(lireMesure({ x_verdict: "inconnu", x_cause: "aucune" }, "x").verdict === 
     const eteinteAActiver = { tid: "T1204", name: "User Execution", covered: false, rule_count: 0, alert_count: 0,
       rules_en_attente_de_source: 0, sources_manquantes: [], regles_eteintes: 1,
       regles_eteintes_nommees: [{ id: 9, name: "YARA : match (malware/IOC détecté)", sources_manquantes: [] }], gestes: [] };
-    const texteActiver = porteDeLaTechnique(eteinteAActiver).textContent;
+    const texteActiver = porteDeLaTechnique(eteinteAActiver, () => {}, false).textContent;
     exiger(/L'activer depuis le panneau des règles suffit/.test(texteActiver) && !/Brancher le producteur/.test(texteActiver),
       `(24g) une règle éteinte par intention se voit prescrire un branchement, ou pas l'activation : « ${texteActiver} »`);
     exiger(/YARA : match/.test(texteActiver) && !/Fichier\(s\) à copier/.test(texteActiver),
@@ -3028,7 +3028,7 @@ exiger(lireMesure({ x_verdict: "inconnu", x_cause: "aucune" }, "x").verdict === 
 
     // Le troisième état porte AUSSI le geste (trou (2) sur une base déployée : règle activée, source manquante).
     const attenteAvecGeste = { ...enAttente, gestes: [{ source: sourceLivree, fichier: fichierLivre, destination: destinationLivree }] };
-    const texteAttenteGeste = porteDeLaTechnique(attenteAvecGeste).textContent;
+    const texteAttenteGeste = porteDeLaTechnique(attenteAvecGeste, () => {}, false).textContent;
     exiger(texteAttenteGeste.includes(fichierLivre) && texteAttenteGeste.includes(destinationLivree),
       `(24g) sur une règle activée qui attend sa source, le fichier à copier n'est pas nommé : « ${texteAttenteGeste} »`);
 
@@ -35584,6 +35584,131 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
     `(198c) LANG='en' : la raison de la sortie praticable sous lecture incomplète n'est pas rendue en anglais : « ${iEN198 && iEN198.detections && iEN198.detections.title} »`);
   if (echecs.length !== echecsAvant198) console.log(`(198) EN ÉCHEC — ${echecs.length - echecsAvant198} écart(s), dits ci-dessus`);
   else console.log("(198) OK — `P11.21-j` (console) : la sortie « Voir les détections » d'une technique à zéro alerte lue est inerte avec la phrase d'absence sous une lecture entière, et praticable avec sa raison sous une lecture incomplète, couverte ou non, dans les deux langues. Ce qu'il NE tient PAS : ce que la file d'alertes montre ensuite.");
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// (199) (200) (201) `P11.21-j` (console, vague CY) — LE COMPTE DE DÉTECTIONS D'UNE TECHNIQUE DIT SON MINORANT LÀ OÙ IL
+//       SE LIT ; L'ÉTAT DE LA LECTURE N'A PLUS DE VALEUR PAR DÉFAUT DANS LA FICHE.
+//
+// CE QUI ÉTAIT FAUX : sous une couverture par détections PARTIELLEMENT lue (`renderCoverage`, `web/detection_admin.js`),
+// chaque ligne rendait « N détection(s) » sans signe, alors que `d.count` est une SOMME par technique de plusieurs
+// lignes agrégées par tag (`explode_detection_rows`, `daemon/src/handlers/alerts.rs`) et qu'un parcours coupé saute des
+// lignes de tag (`parcourir`, `daemon/src/query_exec.rs`) : le nombre servi peut être un sous-compte, et la « 1re
+// détection » la plus ancienne LUE. Seul l'aveu de tête le disait. Et `porteDeLaTechnique` portait
+// `comptesDAlertesNonEtablis = false`, une valeur par défaut qu'aucun témoin ne tenait (la passer à vrai restait vert).
+//
+// CE QU'ILS JUGENT, sur le RENDU RÉEL de `renderCoverage` (réponse du démon simulée, instance française et instance
+// anglaise sous l'adresse de langue) et de `porteDeLaTechnique` :
+//   (199) lecture incomplète : chaque compte porte « ≥ » collé au nombre et la raison en tête du survol du MÊME nœud,
+//         dans la langue de l'instance ; lecture entière : la balise du compte est celle d'avant, à l'octet, dans les
+//         deux instances, sans signe ni raison ;
+//   (200) la fiche d'une technique, troisième argument ABSENT, est celle de l'argument faux (même empreinte), et
+//         différente de celle de l'argument vrai (instrument) ;
+//   (201) le signe ET la raison suivent l'aveu de tête et lui seul, dans les deux sens : une cause faite de blancs
+//         (pas de cause, donc pas d'aveu) ne pose ni signe ni raison ; chaque ligne d'une lecture partielle porte les
+//         deux, y compris une lecture partielle qui ne sert qu'UNE technique. Le refus et le vide sortent AVANT le
+//         décideur : ils ne jugent pas le signe, ils tiennent seulement que ces chemins ne rendent aucun compte.
+// LES PHRASES ATTENDUES SONT ÉCRITES ICI EN DUR, jamais lues dans le module jugé ; `fmtTs` (formatage de date) est
+// pris dans l'instance de `core.js` de la même langue, il n'est pas jugé ici.
+// MUTANTS (posés dans le module jugé, joués seuls, vus rouges, remis) : le signe jamais posé ; le signe posé sur toute
+// lecture servie (plus large) ; le signe réservé aux lectures de plus de deux techniques, puis de plus d'une (plus
+// étroits) ; le décideur du signe, puis celui de la raison, lus sur la cause brute, blancs compris (plus larges) ; la raison retirée ; la raison anglaise remplacée par la
+// française ; la valeur par défaut `= true` rétablie dans `porteDeLaTechnique`.
+// CE QU'ILS NE TIENNENT PAS : la mise en page, un navigateur réel, le français du reste de la ligne (« détection(s) »,
+// « depuis », « 1re détection », « Voir les alertes »), qui n'a pas changé et reste français sous les deux langues ;
+// une valeur par défaut rétablie qui dépendrait de la technique (de son compte d'alertes, par exemple) : (200) ne joue
+// qu'une technique couverte sans alerte, et le seul appelant de production passe toujours l'état de la lecture.
+// ---------------------------------------------------------------------------------------------
+{
+  const echecsAvant199 = echecs.length;
+  const CAUSE_199 = "CAUSE-OF-TRUNCATION-MADE-UP-BY-THIS-BENCH-199";
+  const TS1_199 = 1800000000, TS2_199 = 1800003600;
+  const DET_199 = () => [{ mitre: "T1046", count: 3, first_ts: TS1_199 }, { mitre: "T1018", count: 1, first_ts: TS2_199 }];
+  const RAISON_FR_199 = "LECTURE INCOMPLÈTE : ce nombre de détections est un MINORANT, et cette 1re détection est la plus ancienne LUE, pas forcément la première.";
+  const RAISON_EN_199 = "INCOMPLETE READ: this detection count is a LOWER BOUND, and this first detection is the earliest one READ, not necessarily the first.";
+  const rendre199 = async (url, corps) => {
+    const hote = new Element("div");
+    const qs = document.querySelector, fx = globalThis.fetch;
+    document.querySelector = (s) => (s === "#cov-body" ? hote : qs(s));
+    globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(corps) });
+    try { const m = await import(url); await m.renderCoverage(); }
+    finally { document.querySelector = qs; globalThis.fetch = fx; }
+    return hote.innerHTML;
+  };
+  const comptes199 = (html) => html.match(/<b title="[^"]*">[^<]*<span class="muted">[^<]*<\/span><\/b>/g) || [];
+  const urlFR199 = pathToFileURL(path.join(WEB, "detection_admin.js")).href;
+  const { fmtTs: tsFR199 } = await import(pathToFileURL(path.join(WEB, "core.js")).href);
+  localStorage.setItem("soc_lang", "en");
+  const urlEN199 = adresseSousLaLangue("detection_admin.js");
+  const { fmtTs: tsEN199 } = await import(adresseSousLaLangue("core.js"));
+  await import(urlEN199);
+  localStorage.removeItem("soc_lang");
+  const FR_E = await rendre199(urlFR199, { detections: DET_199() });
+  const FR_I = await rendre199(urlFR199, { detections: DET_199(), error: CAUSE_199 });
+  const EN_E = await rendre199(urlEN199, { detections: DET_199() });
+  const EN_I = await rendre199(urlEN199, { detections: DET_199(), error: CAUSE_199 });
+  // INSTRUMENT : les deux instances rendent leurs deux lignes, l'incomplète porte la cause, l'anglaise est anglaise
+  // (l'aveu de tête, bilingue depuis `P11.21-i`, en sert de sonde).
+  exiger([FR_E, FR_I, EN_E, EN_I].every((h) => comptes199(h).length === 2) && FR_I.includes(CAUSE_199) && EN_I.includes(CAUSE_199)
+    && EN_I.includes("ATT&amp;CK coverage PARTIALLY READ") && FR_I.includes("Couverture ATT&amp;CK PARTIELLEMENT LUE"),
+    `(199-instrument) le rendu réel de la couverture ne porte pas deux comptes dans les quatre cas, ou l'aveu de tête n'est pas dans la langue de son instance : ce témoin REFUSE DE CONCLURE (« ${EN_I.slice(0, 160)} »)`);
+  const balise199 = (ts, raison, signe, n, t) => `<b title="${raison ? raison + " — " : ""}1re détection ${ts(t)}">${signe}${n} détection(s) <span class="muted">· depuis ${ts(t)}</span></b>`;
+  const attendu199 = (ts, raison, signe) => [balise199(ts, raison, signe, 3, TS1_199), balise199(ts, raison, signe, 1, TS2_199)];
+  // ══ (199a) LECTURE INCOMPLÈTE, FRANÇAIS ══
+  exiger(JSON.stringify(comptes199(FR_I)) === JSON.stringify(attendu199(tsFR199, RAISON_FR_199, "≥")),
+    `(199a) SOUS UNE COUVERTURE PARTIELLEMENT LUE, LE COMPTE DE DÉTECTIONS D'UNE TECHNIQUE SE LIT COMME UN COMPTE : il doit porter « ≥ » collé au nombre et la raison en tête de son survol. Rendu : ${JSON.stringify(comptes199(FR_I))}`);
+  // ══ (199b) LECTURE INCOMPLÈTE, ANGLAIS ══
+  exiger(JSON.stringify(comptes199(EN_I)) === JSON.stringify(attendu199(tsEN199, RAISON_EN_199, "≥")),
+    `(199b) LANG='en' : sous une couverture partiellement lue, le compte ne porte pas « ≥ » et la raison ANGLAISE en tête de son survol. Rendu : ${JSON.stringify(comptes199(EN_I))}`);
+  // ══ (199c) LECTURE ENTIÈRE : CELLE D'AVANT, À L'OCTET ══
+  exiger(JSON.stringify(comptes199(FR_E)) === JSON.stringify(attendu199(tsFR199, "", "")) && !FR_E.includes("≥") && !FR_E.includes("MINORANT"),
+    `(199c) SUR UNE LECTURE ENTIÈRE, LA LIGNE DE COUVERTURE N'EST PLUS CELLE D'AVANT : un compte qui avoue toujours n'avoue rien. Rendu : ${JSON.stringify(comptes199(FR_E))}`);
+  exiger(JSON.stringify(comptes199(EN_E)) === JSON.stringify(attendu199(tsEN199, "", "")) && !EN_E.includes("≥") && !EN_E.includes("LOWER BOUND"),
+    `(199c) LANG='en', lecture entière : la ligne de couverture n'est plus celle d'avant. Rendu : ${JSON.stringify(comptes199(EN_E))}`);
+  if (echecs.length !== echecsAvant199) console.log(`(199) EN ÉCHEC — ${echecs.length - echecsAvant199} écart(s), dits ci-dessus`);
+  else console.log("(199) OK — `P11.21-j` (console) : sous une couverture par détections partiellement lue, chaque compte de technique porte « ≥ » collé au nombre et la raison (minorant, 1re détection = la plus ancienne lue) en tête du survol du même nœud, en français et en anglais ; sur une lecture entière, la balise du compte est celle d'avant à l'octet dans les deux instances. Ce qu'il NE tient PAS : la mise en page, le français du reste de la ligne.");
+
+  // ══ (200) LA FICHE, TROISIÈME ARGUMENT ABSENT ═══════════════════════════════════════════════════════════════════
+  const echecsAvant200 = echecs.length;
+  const { porteDeLaTechnique: porte200 } = await import(pathToFileURL(path.join(WEB, "attack.js")).href);
+  const empreinte200 = (el) => !el ? "" : [el.tagName || "#", el.className || "", el.title || "", el.disabled ? "inerte" : "",
+    (el.children && el.children.length) ? "" : (el.textContent || "")].join("|") + "[" + (el.children || []).map(empreinte200).join(",") + "]";
+  const T200 = { tid: "T1046", name: "Network Service Discovery", covered: true, rule_count: 2, alert_count: 0 };
+  const ferme200 = () => {};
+  const absent200 = empreinte200(porte200({ ...T200 }, ferme200));
+  const faux200 = empreinte200(porte200({ ...T200 }, ferme200, false));
+  const vrai200 = empreinte200(porte200({ ...T200 }, ferme200, true));
+  exiger(faux200 !== vrai200 && vrai200.includes("≥0 alerte(s)") && faux200.includes("2 règle(s) la couvrent · 0 alerte(s)"),
+    `(200-instrument) la fiche ne distingue pas une lecture incomplète d'une lecture entière : ce témoin REFUSE DE CONCLURE (« ${vrai200.slice(0, 200)} »)`);
+  exiger(absent200 === faux200,
+    `(200a) LA FICHE D'UNE TECHNIQUE, APPELÉE SANS L'ÉTAT DE LA LECTURE, N'EST PAS CELLE D'UNE LECTURE ENTIÈRE : un argument absent y est lu comme une lecture incomplète (${absent200 === vrai200 ? "empreinte de l'argument vrai" : "empreinte inconnue"}). Rendu : « ${absent200.slice(0, 240)} »`);
+  if (echecs.length !== echecsAvant200) console.log(`(200) EN ÉCHEC — ${echecs.length - echecsAvant200} écart(s), dits ci-dessus`);
+  else console.log("(200) OK — `P11.21-j` (console) : appelée sans l'état de la lecture, la fiche de `porteDeLaTechnique` est celle de l'argument faux, à l'empreinte près, et différente de celle de l'argument vrai.");
+
+  // ══ (201) LE SIGNE SUIT L'AVEU DE TÊTE, DANS LES DEUX SENS ══════════════════════════════════════════════════════
+  const echecsAvant201 = echecs.length;
+  const cas201 = [
+    { nom: "cause faite de blancs", corps: { detections: DET_199(), error: "   " }, aveu: false, lignes: 2 },
+    { nom: "refus", corps: { detections: [], error: CAUSE_199 }, aveu: false, lignes: 0 },
+    { nom: "vide", corps: { detections: [] }, aveu: false, lignes: 0 },
+    { nom: "partielle", corps: { detections: DET_199(), error: CAUSE_199 }, aveu: true, lignes: 2 },
+    { nom: "partielle à une seule technique", corps: { detections: DET_199().slice(0, 1), error: CAUSE_199 }, aveu: true, lignes: 1 },
+  ];
+  for (const c of cas201) {
+    const h = await rendre199(urlFR199, c.corps);
+    const aveu = h.includes("PARTIELLEMENT LUE");
+    const n = comptes199(h).length, signes = comptes199(h).filter((b) => />≥\d/.test(b)).length;
+    exiger(aveu === c.aveu && n === c.lignes,
+      `(201-instrument) ${c.nom} : aveu ${aveu} (attendu ${c.aveu}), ${n} compte(s) (attendu ${c.lignes}) : ce témoin REFUSE DE CONCLURE`);
+    exiger(signes === (c.aveu ? c.lignes : 0) && h.includes("≥") === c.aveu,
+      `(201) ${c.nom.toUpperCase()} : LE SIGNE « AU MOINS » NE SUIT PAS L'AVEU DE TÊTE — ${signes} compte(s) marqué(s) sur ${n}, aveu ${aveu ? "présent" : "absent"}. Un signe sans aveu accuse une lecture entière ; un aveu sans signe laisse un sous-compte se lire comme un compte.`);
+    const raisons = comptes199(h).filter((b) => b.startsWith(`<b title="${RAISON_FR_199} — `)).length;
+    exiger(raisons === (c.aveu ? c.lignes : 0) && h.includes("MINORANT") === c.aveu,
+      `(201) ${c.nom.toUpperCase()} : LA RAISON « MINORANT » DU SURVOL NE SUIT PAS L'AVEU DE TÊTE — ${raisons} survol(s) sur ${n} ouvert(s) par la raison, aveu ${aveu ? "présent" : "absent"}. Une raison sans aveu accuse une lecture entière ; un aveu sans raison laisse le survol muet sur le minorant.`);
+  }
+  if (echecs.length !== echecsAvant201) console.log(`(201) EN ÉCHEC — ${echecs.length - echecsAvant201} écart(s), dits ci-dessus`);
+  else console.log("(201) OK — `P11.21-j` (console) : le signe d'un compte de couverture et la raison de son survol suivent l'aveu de tête et lui seul : une cause faite de blancs ne pose ni l'un ni l'autre, chaque ligne d'une lecture partielle porte les deux, y compris quand elle ne sert qu'une technique ; le refus et le vide ne rendent aucun compte.");
 }
 
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;

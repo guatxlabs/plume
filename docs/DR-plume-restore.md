@@ -115,9 +115,33 @@ on the next cycle (`P7.20-m`).
    the escrow plan counts it at every cycle (« fichier(s) froid(s) mis de côté »). Each set-aside file
    takes the first free `<n>`, counting from 0 and filling a gap left by a removed file, so none
    replaces another; a daemon stop between a publication and its row
-   also leaves one, one per stop. A set-aside file is never read, never copied to the destination, and
-   never deleted by the daemon. The operator keeps it if an investigation needs it (it is still
-   encrypted under the tenant key), otherwise removes it once the day is sealed again.
+   also leaves one, one per stop. Set-aside files are then deduplicated by content. Once aging has
+   published the last file of a day, every publication transaction committed and the shared writer
+   released, and before the end of that day's write phase, a pass compares the set-aside files of each
+   of its day-files: a file whose decrypted content is identical, byte for byte and to the end of both,
+   to a set-aside file of lower `<n>` is removed and the lower `<n>` stays; a file identical to the
+   sealed day-file (a `cold_seal` row names it and its digest matches the row) is removed and the
+   sealed file stays, never removed, renamed or written by the pass. After the pass, one set-aside file
+   remains per content distinct from the sealed day-file's, none when all have its content. A file is
+   removed only once the kept file is synced and both files, re-read by path, still have the device,
+   inode, size and nanosecond ctime taken on the descriptors that were decrypted; the directory is then
+   synced. Each removal is said in the `[cold]` log with the kept name, and the native scheduler's next
+   escrow cycle counts it (« doublon(s) retiré(s) »). Any doubt keeps both files: listing refused,
+   unreadable file, another key, a scrypt factor above the ceiling, cut short, another length, one byte
+   different, a link or a non-regular file, a name that only starts like a set-aside name, kept file
+   not synced, identity changed; a file that appears during the pass waits for the next one. Nothing
+   waits during a comparison: the pass takes the writer lock only to re-read the day's rows, never
+   while decrypting, and opens no transaction. Its cost: each comparison opens both files (one scrypt
+   key derivation each) and decrypts them as streams, one buffer on each side, up to the first
+   difference, in full when they are equal; for a day-file with k set-aside files, at most k(k-1)/2
+   comparisons among them and k against the sealed file, which is read once more for its digest. A day
+   without set-aside files costs one listing of its environment's directory. A daemon stop during the
+   pass loses nothing: both files remain, or the kept one alone, never neither; the day's write phase
+   is not committed, so the restart replays the pass. The pass runs only while aging writes a day: a
+   set-aside file of a day whose write phase was already committed is not revisited. A set-aside file
+   is never served by a read (only that pass decrypts it) and never copied to the destination. The
+   operator keeps a remaining one if an investigation needs it (it is still encrypted under the tenant
+   key), otherwise removes it once the day is sealed again.
 4. **The binary must carry the feature.** A `plume-daemon` built without `--features cold_tier` ignores
    `/data/cold` and still declares the `PLUME_COLD_*` variables — that is the `P4.5-a` defect, which stayed three
    days in production. **The check, and it is the binary itself that answers** — to run BEFORE dropping

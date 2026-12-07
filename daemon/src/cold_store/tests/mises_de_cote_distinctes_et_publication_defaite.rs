@@ -18,7 +18,7 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-const CX2_AVEU_TROIS_MIS_DE_COTE: &str = "3 fichier(s) froid(s) mis de côté (nom en `.mis-de-cote-<n>`) : un fichier sans ligne cold_seal occupait le nom d'une publication — jamais lu(s) ni mis à l'abri, jamais retiré(s) par le démon ; à examiner puis retirer par l'exploitant";
+const CX2_AVEU_TROIS_MIS_DE_COTE: &str = "3 fichier(s) froid(s) mis de côté (nom en `.mis-de-cote-<n>`) : un fichier sans ligne cold_seal occupait le nom d'une publication — jamais servi(s) par une lecture ni mis à l'abri ; le démon n'en retire que les doublons de contenu, le reste est à examiner puis retirer par l'exploitant";
 
 fn cx2_sans_autorisateur(f: &Cx) {
     f.db.lock().authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
@@ -31,9 +31,12 @@ fn cx2_crochet_de_publication(crochet: Option<Box<dyn FnMut(&Path)>>) {
 // ---- (A) UNE MISE DE CÔTÉ N'EN ÉCRASE JAMAIS UNE AUTRE --------------------------------------------------------------
 
 /// (1) TROIS ARRÊTS ENTRE LE RENOMMAGE DE PUBLICATION ET LA LIGNE (panique au crochet : ni la ligne ni la défaite ne
-/// s'exécutent, comme un arrêt du démon), puis la reprise par le vieillissement réel. Chaque passage met de côté le
-/// fichier laissé par le précédent sous le nom libre suivant : trois fichiers mis de côté, chacun avec les octets de
-/// son arrêt, comptés et dits par le plan ; la reprise publie et scelle le jour, le chaud est retiré.
+/// s'exécutent, comme un arrêt du démon), chacun sur un CONTENU DISTINCT (une ligne chaude du fichier changée avant
+/// chaque arrêt), puis la reprise par le vieillissement réel, sur un contenu encore distinct. Chaque passage met de
+/// côté le fichier laissé par le précédent sous le nom libre suivant : trois fichiers mis de côté, chacun avec les
+/// octets de son arrêt, comptés et dits par le plan ; la reprise publie et scelle le jour, le chaud est retiré. (Des
+/// arrêts sur le même contenu, ou sur celui du jour-file scellé, ne laissent après la passe de dédoublonnage qu'un
+/// fichier par contenu distinct de celui du jour-file scellé : `mises_de_cote_bornees_par_le_contenu`.)
 #[test]
 fn cx2_arret_entre_renommage_et_ligne_un_fichier_mis_de_cote_par_arret_aucun_ecrase() {
     let _env = crate::tests::VERROU_ENV_PROCESSUS.read();
@@ -41,6 +44,10 @@ fn cx2_arret_entre_renommage_et_ligne_un_fichier_mis_de_cote_par_arret_aucun_ecr
     let p0 = cx_p(&f, 0);
     let mut laisses: Vec<Vec<u8>> = Vec::new();
     for arret in 0..3 {
+        let changees = f.db.lock()
+            .execute("UPDATE event SET message = message || ?1 WHERE ts = ?2", params![format!(" (arrêt {arret})"), CX_J * SECS_PER_DAY + 100])
+            .unwrap();
+        assert_eq!(changees, 1, "contrôle : arrêt {arret} sur un contenu distinct");
         cx2_crochet_de_publication(Some(Box::new(|_p: &Path| panic!("arrêt simulé entre le renommage et la ligne"))));
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx_ecrire(&f)));
         cx2_crochet_de_publication(None);
@@ -50,6 +57,8 @@ fn cx2_arret_entre_renommage_et_ligne_un_fichier_mis_de_cote_par_arret_aucun_ecr
         laisses.push(std::fs::read(&p0).unwrap());
     }
     assert_eq!(laisses.iter().collect::<HashSet<_>>().len(), 3, "contrôle : chaque arrêt a laissé un autre fichier chiffré");
+    let changees = f.db.lock().execute("UPDATE event SET message = message || ' (reprise)' WHERE ts = ?1", params![CX_J * SECS_PER_DAY + 100]).unwrap();
+    assert_eq!(changees, 1, "contrôle : la reprise sur un contenu distinct de chaque arrêt");
     cold_age_run(&f.db, &f.dbp, &f.conf, n_now(), RET_DAYS);
     assert_eq!(count_hot_day(&f.db, "prod", CX_J), 0, "la reprise vieillit le jour");
     assert_eq!(cx_seals_valides(&f).iter().map(|s| s.seq).collect::<Vec<_>>(), vec![0, 1]);

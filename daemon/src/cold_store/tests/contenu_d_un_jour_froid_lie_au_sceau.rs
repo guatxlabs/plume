@@ -22,7 +22,7 @@ const CX_NATURE_LECTURE_FROIDE: &str =
 pub(super) const CX_AVEU_UN_SANS_CONDENSE: &str =
     "1 jour-file(s) scellé(s) sans condensé : lu(s) comme avant, lié(s) au sceau par l'identité seule (scellé(s) avant le condensé du contenu)";
 pub(super) const CX_AVEU_UNE_NON_CONFIRMEE: &str = "1 copie(s) à l'abri non confirmée(s) pour ce contenu : la destination porte la clé, rien n'établit qu'elle porte le contenu scellé — non comptée(s) à l'abri";
-pub(super) const CX_AVEU_UN_MIS_DE_COTE: &str = "1 fichier(s) froid(s) mis de côté (nom en `.mis-de-cote-<n>`) : un fichier sans ligne cold_seal occupait le nom d'une publication — jamais lu(s) ni mis à l'abri, jamais retiré(s) par le démon ; à examiner puis retirer par l'exploitant";
+pub(super) const CX_AVEU_UN_MIS_DE_COTE: &str = "1 fichier(s) froid(s) mis de côté (nom en `.mis-de-cote-<n>`) : un fichier sans ligne cold_seal occupait le nom d'une publication — jamais servi(s) par une lecture ni mis à l'abri ; le démon n'en retire que les doublons de contenu, le reste est à examiner puis retirer par l'exploitant";
 const CX_FIN_DE_PHASE: &str = "fin de la phase d'écriture d'un jour froid";
 
 pub(super) struct Cx {
@@ -351,9 +351,10 @@ fn cx_vieillissement_condense_different_ne_retire_rien() {
 // ---- (B) LA PUBLICATION NE REMPLACE JAMAIS UN FICHIER SANS LIGNE ------------------------------------------------
 
 /// (4) UN FICHIER SANS LIGNE AU NOM FINAL est mis de côté avant le renommage de publication (vu présent au crochet,
-/// qui suit la synchronisation du répertoire : la mise de côté est durable), dit, et compté par le plan ; jamais lu,
-/// jamais pris pour un jour, jamais mis à l'abri. Une ligne qui désigne le fichier (réécriture directe) : remplacé
-/// comme avant, rien de mis de côté, le condensé suit le fichier neuf.
+/// qui suit la synchronisation du répertoire : la mise de côté est durable), dit, et compté par le plan ; jamais
+/// servi par une lecture (seule la passe de dédoublonnage le déchiffre, une fois par passe, pour le comparer au
+/// jour-file scellé), jamais pris pour un jour, jamais mis à l'abri. Une ligne qui désigne le fichier (réécriture
+/// directe) : remplacé comme avant, rien de mis de côté, le condensé suit le fichier neuf.
 #[test]
 fn cx_fichier_sans_ligne_au_nom_final_mis_de_cote_dit_compte_jamais_lu() {
     let _env = crate::tests::VERROU_ENV_PROCESSUS.read();
@@ -389,10 +390,13 @@ fn cx_fichier_sans_ligne_au_nom_final_mis_de_cote_dit_compte_jamais_lu() {
     let apres = cx_seals_valides(&f)[0].condense;
     assert_eq!(apres, Some(condense_d_un_fichier(&p0).unwrap()), "le condensé suit le fichier réécrit");
     assert_ne!(apres, avant, "contrôle : la réécriture a produit un autre fichier chiffré");
-    // Compté, jamais lu, jamais pris pour un jour, jamais mis à l'abri.
+    // Compté, jamais servi par une lecture, jamais pris pour un jour, jamais mis à l'abri. Les deux passes de
+    // l'écrivain ci-dessus l'ont comparé au jour-file scellé, une fois chacune ; aucune lecture ne le déchiffre.
+    let par_les_passes = dechiffrements_sous(&cote);
+    assert_eq!(par_les_passes, 2, "comparé une fois par passe de l'écrivain");
     cold_age_run(&f.db, &f.dbp, &f.conf, n_now(), RET_DAYS);
     cx_toutes_servies(&f, "fichier mis de côté présent");
-    assert_eq!(dechiffrements_sous(&cote), 0, "le fichier mis de côté n'est jamais déchiffré");
+    assert_eq!(dechiffrements_sous(&cote), par_les_passes, "le fichier mis de côté n'est déchiffré par aucune lecture");
     let plan = cold_backup_plan(&f.db.lock(), &f.conf, n_now(), &f.cold, "default", &HashSet::new());
     assert_eq!(plan.contenu.mis_de_cote, 1);
     assert_eq!(plan.contenu.aveux(), vec![CX_AVEU_UN_MIS_DE_COTE.to_string()]);
@@ -706,7 +710,8 @@ fn cx_rollback_refuse_dit() {
 
 /// (9) UNE PANIQUE DANS LA PUBLICATION (crochet entre le renommage et la ligne) : la transaction de la publication
 /// est annulée pendant le déroulement, l'écrivain partagé revient en autocommit, aucune ligne. La reprise met de côté
-/// le fichier renommé sans ligne et publie.
+/// le fichier renommé sans ligne (vu au crochet de la mise de côté) et publie ; ce fichier porte le clair du jour-file
+/// qu'elle scelle, et la passe de dédoublonnage le retire ensuite, compté.
 #[test]
 fn cx_panique_dans_la_publication_rend_l_autocommit() {
     let _env = crate::tests::VERROU_ENV_PROCESSUS.read();
@@ -718,9 +723,20 @@ fn cx_panique_dans_la_publication_rend_l_autocommit() {
     assert!(r.is_err(), "contrôle : la publication a paniqué");
     assert!(f.db.lock().is_autocommit(), "la transaction de la publication est annulée par la panique");
     assert!(cx_seals_valides(&f).is_empty(), "aucune ligne");
-    cx_ecrire(&f).expect("reprise");
+    let mis_de_cote: std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>> = Default::default();
+    {
+        let mis_de_cote = mis_de_cote.clone();
+        super::super::writer::crochet_de_mise_de_cote::AVANT_LE_RENOMMAGE
+            .with(|h| *h.borrow_mut() = Some(Box::new(move |cote: &Path| mis_de_cote.borrow_mut().push(cote.to_path_buf()))));
+    }
+    let r = cx_ecrire(&f);
+    super::super::writer::crochet_de_mise_de_cote::AVANT_LE_RENOMMAGE.with(|h| *h.borrow_mut() = None);
+    r.expect("reprise");
     assert_eq!(cx_seals_valides(&f).iter().map(|s| s.seq).collect::<Vec<_>>(), vec![0, 1]);
-    assert!(chemin_mis_de_cote(&cx_p(&f, 0), 0).exists(), "le fichier renommé sans ligne est mis de côté à la reprise");
+    assert_eq!(*mis_de_cote.borrow(), vec![chemin_mis_de_cote(&cx_p(&f, 0), 0)], "le fichier renommé sans ligne est mis de côté à la reprise");
+    assert!(!chemin_mis_de_cote(&cx_p(&f, 0), 0).exists(), "même clair que le jour-file scellé : retiré par la passe");
+    let plan = cold_backup_plan(&f.db.lock(), &f.conf, n_now(), &f.cold, "default", &HashSet::new());
+    assert_eq!((plan.contenu.mis_de_cote, plan.contenu.doublons_retires), (0, 1));
 }
 
 // ---- (E) MONTÉE DE VERSION, REPRISE, CONCURRENCE, DURABILITÉ, EXÉCUTANT EXTERNE -----------------------------------

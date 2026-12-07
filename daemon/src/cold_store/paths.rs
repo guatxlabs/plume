@@ -48,7 +48,8 @@ pub(super) fn file_path(cold_dir: &Path, env_id: &str, day: i64, seq: i64) -> Pa
 /// archive plus ancienne, arbre froid remis depuis la destination de sauvegarde), ce fichier n'est pas écrasé : il
 /// est renommé, dans le même répertoire, en `<nom du jour-file>.mis-de-cote-<n>`. Ce nom ne finit pas par
 /// `.parquet` : le relevé des fichiers sans ligne et le plan d'escrow ne le prennent jamais pour un jour, et aucun
-/// lecteur ne l'ouvre (une lecture ne vise qu'un chemin bâti par `file_path` depuis une ligne).
+/// lecteur ne l'ouvre (une lecture ne vise qu'un chemin bâti par `file_path` depuis une ligne) ; seule la passe de
+/// dédoublonnage le déchiffre, pour le comparer aux autres fichiers du même jour-file (`dedoublonnage`).
 pub(super) const SUFFIXE_MIS_DE_COTE: &str = ".mis-de-cote-";
 
 /// Le `n`-ième nom de mise de côté d'un jour-file (`n` part de 0 ; l'écrivain prend le premier nom libre, jamais un
@@ -64,6 +65,43 @@ pub(super) fn est_un_nom_mis_de_cote(nom: &str) -> bool {
         Some((jour_file, n)) => jour_file.ends_with(".parquet") && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()),
         None => false,
     }
+}
+
+/// `P10.34-t` — LES FICHIERS MIS DE CÔTÉ D'UN JOUR, PAR JOUR-FILE : pour chaque `seq`, les `(rang, chemin)` des
+/// entrées RÉGULIÈRES du répertoire de l'environnement dont le nom est EXACTEMENT `chemin_mis_de_cote` d'un jour-file
+/// de ce jour (`rang_de_mise_de_cote`), triées par rang croissant — le rang NUMÉRIQUE, pas l'ordre des noms : `-10`
+/// vient après `-9`. Un lien, un répertoire ou tout fichier non régulier sous un tel nom n'en est pas un, ni un nom qui
+/// commence seulement comme lui. Un répertoire non listé, une entrée ou un type d'entrée illisible rendent `Err` : le
+/// relevé n'est jamais rendu partiel.
+pub(super) fn mises_de_cote_du_jour(cold_dir: &Path, env_id: &str, day: i64) -> std::io::Result<std::collections::BTreeMap<i64, Vec<(u32, PathBuf)>>> {
+    let mut par_jour_file: std::collections::BTreeMap<i64, Vec<(u32, PathBuf)>> = std::collections::BTreeMap::new();
+    // Chaque entrée est LUE ou le relevé échoue (`?`) ; la sélection qui suit ne retient que les noms de mise de côté
+    // de ce jour : un autre nom n'est pas un fichier mis de côté, ce n'est pas une entrée perdue.
+    let entrees = std::fs::read_dir(day_dir(cold_dir, env_id))?.collect::<std::io::Result<Vec<_>>>()?;
+    let nommees = entrees.into_iter().filter_map(|e| rang_de_mise_de_cote(cold_dir, env_id, day, &e.file_name()).map(|r| (e, r)));
+    for (entree, (seq, rang)) in nommees {
+        if entree.file_type()?.is_file() {
+            par_jour_file.entry(seq).or_default().push((rang, entree.path()));
+        }
+    }
+    for cotes in par_jour_file.values_mut() {
+        cotes.sort_by_key(|(rang, _)| *rang);
+    }
+    Ok(par_jour_file)
+}
+
+/// `(seq, rang)` si `nom` est, à l'octet, `chemin_mis_de_cote(file_path(cold_dir, env_id, day, seq), rang)` : un rang
+/// écrit autrement (zéro de tête, signe), un autre jour ou un suffixe de plus ne sont pas des noms de mise de côté.
+fn rang_de_mise_de_cote(cold_dir: &Path, env_id: &str, day: i64, nom: &std::ffi::OsStr) -> Option<(i64, u32)> {
+    let texte = nom.to_str()?;
+    if !est_un_nom_mis_de_cote(texte) {
+        return None;
+    }
+    let (jour_file, rang) = texte.split_once(SUFFIXE_MIS_DE_COTE)?;
+    let seq: i64 = jour_file.strip_prefix(&format!("{}-", ymd_from_day(day)))?.strip_suffix(".parquet")?.parse().ok()?;
+    let rang: u32 = rang.parse().ok()?;
+    let attendu = chemin_mis_de_cote(&file_path(cold_dir, env_id, day, seq), rang);
+    (attendu.file_name() == Some(nom)).then_some((seq, rang))
 }
 
 /// RACINE COLD PAR-TENANT (FIX #2) — DÉRIVÉE du `db_path` du tenant, JAMAIS du `PLUME_COLD_DIR` global (qui

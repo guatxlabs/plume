@@ -11878,3 +11878,4 @@ mod horizon_libere_sur_l_echec;
 mod authenticite_d_un_jour_froid_restaure; // `P10.34-t` — ce qui établit qu'un jour froid remis en place est celui que ce démon a scellé.
 mod contenu_d_un_jour_froid_lie_au_sceau; // `P10.34-t` — le contenu d'un jour froid lié à sa ligne cold_seal (condensé, mise de côté, escrow, fin de phase).
 mod mises_de_cote_distinctes_et_publication_defaite; // `P10.34-t` — une mise de côté n'en écrase jamais une autre ; chaque bras qui défait une publication ou remet une copie d'avant.
+mod mises_de_cote_bornees_par_le_contenu; // `P10.34-t` — le nombre de fichiers mis de côté est borné par leur contenu déchiffré, sans perdre un octet distinct.

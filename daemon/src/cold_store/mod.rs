@@ -14,6 +14,7 @@
 //!   - `paths`    : dérivation de chemins on-disk + racine cold par-tenant.
 //!   - `seal`     : index `cold_seal` par-fichier (crash-safety, élagage sans déchiffrement).
 //!   - `writer`   : writer streamé par-fichier + PHASE 1 (écriture/scellement) de l'aging.
+//!   - `dedoublonnage` : les fichiers mis de côté d'un jour, dédoublonnés par contenu déchiffré hors du verrou.
 //!   - `aging`    : machine DEUX PHASES (tail guard H1, immutabilité/reparse H2, crash-safety) + math de rétention.
 //!   - `reader`   : P2b hydrate (primitive interne) + P3 union hot∪cold MASQUÉE (câblage requête).
 //!   - `backup`   : planificateur d'escrow incrémental (2-tier) des jours-files scellés.
@@ -43,6 +44,8 @@ mod identity;
 mod paths;
 mod seal;
 mod writer;
+// `P10.34-t` — la passe qui dédoublonne par contenu les fichiers mis de côté d'un jour, hors du verrou de l'écrivain.
+mod dedoublonnage;
 // `P10.13-a` — LES ÉNONCÉS SQL DU VIEILLISSEMENT, écrits UNE SEULE FOIS (+ la `Bande` qui en calcule les
 // bornes). C'est ce qui permet à la SONDE de rejouer ce que la PASSE exécute au lieu d'en recopier le
 // texte : un scanner de source (`aucun_enonce_de_lecture_ne_vit_hors_du_module_enonces`) refuse la
@@ -78,6 +81,7 @@ use identity::*;
 use paths::*;
 use seal::*;
 use writer::*;
+use dedoublonnage::*;
 use enonces::*;
 use aging::*;
 // `reader` et `backup` ne sont référencés par AUCUN sibling en build de production (leaf-consumers) : leur seule

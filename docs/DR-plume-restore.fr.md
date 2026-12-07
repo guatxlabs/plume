@@ -115,10 +115,36 @@ au cycle suivant (`P7.20-m`).
    `[cold]`, et le plan d'escrow le compte à chaque cycle (« fichier(s) froid(s) mis de côté »). Chaque
    fichier mis de côté prend le premier `<n>` libre, en partant de 0 et en comblant le trou laissé par
    un fichier retiré, aucun n'en remplace un autre ; un arrêt du daemon
-   entre une publication et sa ligne en laisse aussi un, un par arrêt. Un fichier mis de côté n'est
-   jamais lu, jamais copié vers la destination, et jamais retiré par le daemon. L'exploitant le garde
-   si une enquête en a besoin (il reste chiffré sous la clé du tenant), sinon le retire une fois le
-   jour scellé de nouveau.
+   entre une publication et sa ligne en laisse aussi un, un par arrêt. Les fichiers mis de côté sont
+   ensuite dédoublonnés par contenu. Une fois publié le dernier fichier d'un jour, chaque transaction
+   de publication validée et l'écrivain partagé relâché, et avant la fin de la phase d'écriture de ce
+   jour, une passe compare les fichiers mis de côté de chacun de ses jours-files : un fichier dont le
+   contenu déchiffré est identique, octet pour octet et jusqu'à la fin des deux, à celui d'un fichier
+   mis de côté de plus petit `<n>` est retiré et le plus petit `<n>` reste ; un fichier identique au
+   jour-file scellé (une ligne `cold_seal` le désigne et son condensé concorde avec elle) est retiré et
+   le fichier scellé reste, jamais retiré, renommé ni écrit par la passe. Après la passe, il reste un
+   fichier mis de côté par contenu distinct de celui du jour-file scellé, aucun quand tous ont son
+   contenu. Un fichier n'est retiré qu'une fois le fichier gardé synchronisé et les deux fichiers,
+   relus par leur chemin, encore au même périphérique, inœud, taille et ctime à la nanoseconde que les
+   descripteurs qui ont été déchiffrés ; le répertoire est ensuite synchronisé. Chaque retrait est dit
+   au journal `[cold]` avec le nom gardé, et le cycle d'escrow suivant du planificateur natif le compte
+   (« doublon(s) retiré(s) »). Tout doute garde les deux fichiers : relevé refusé, fichier illisible,
+   autre clé, facteur scrypt au-dessus du plafond, lecture coupée, autre longueur, un octet différent,
+   lien ou fichier non régulier, nom qui commence seulement comme un nom de mise de côté, fichier gardé
+   non synchronisé, identité changée ; un fichier apparu pendant la passe attend la suivante. Rien
+   n'attend pendant une comparaison : la passe ne prend le verrou de l'écrivain que pour relire les
+   lignes du jour, jamais pendant un déchiffrement, et n'ouvre aucune transaction. Son coût : chaque
+   comparaison ouvre les deux fichiers (une dérivation de clé scrypt chacun) et les déchiffre en flux,
+   un tampon de chaque côté, jusqu'au premier écart, en entier quand ils sont égaux ; pour un jour-file
+   qui a k fichiers mis de côté, au plus k(k-1)/2 comparaisons entre eux et k contre le fichier scellé,
+   relu une fois de plus pour son condensé. Un jour sans fichier mis de côté coûte un relevé du
+   répertoire de son environnement. Un arrêt du daemon pendant la passe ne perd rien : les deux
+   fichiers restent, ou le fichier gardé seul, jamais aucun ; la phase d'écriture du jour n'est pas
+   validée, la reprise rejoue donc la passe. La passe ne tourne que pendant que le vieillissement écrit
+   un jour : un fichier mis de côté d'un jour dont la phase d'écriture était déjà validée n'est pas
+   revisité. Un fichier mis de côté n'est jamais servi par une lecture (seule cette passe le déchiffre)
+   ni copié vers la destination. L'exploitant garde celui qui reste si une enquête en a besoin (il reste
+   chiffré sous la clé du tenant), sinon le retire une fois le jour scellé de nouveau.
 4. **Le binaire doit porter la feature.** Un `plume-daemon` construit sans `--features cold_tier` ignore
    `/data/cold` et déclare quand même les variables `PLUME_COLD_*` — c'est le défaut `P4.5-a`, resté trois
    jours en production. **Contrôle, et c'est le binaire lui-même qui répond** — à jouer AVANT de déposer

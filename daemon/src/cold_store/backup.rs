@@ -45,8 +45,14 @@ pub(crate) struct ContenuDuPlan {
     /// recopie celles qui ne portent pas le contenu scellé.
     pub(crate) copies_non_confirmees: usize,
     /// Fichiers mis de côté sous la racine froide (`paths::SUFFIXE_MIS_DE_COTE`) : un fichier sans ligne occupait le
-    /// nom d'une publication. Jamais lus, jamais mis à l'abri, jamais retirés par le démon.
+    /// nom d'une publication. Jamais servis par une lecture (la passe de dédoublonnage les déchiffre seulement pour
+    /// les comparer), jamais mis à l'abri ; le démon n'en retire que les doublons de contenu (`dedoublonnage`).
     pub(crate) mis_de_cote: usize,
+    /// Fichiers mis de côté retirés par la passe de dédoublonnage depuis le plan précédent de ce processus, parce que
+    /// leur contenu déchiffré était identique, octet pour octet, à celui d'un fichier mis de côté de plus petit rang
+    /// ou du jour-file scellé (`dedoublonnage::relever_les_doublons_retires`) : le retrait ne laisse rien sur le
+    /// disque, ce compte le dit.
+    pub(crate) doublons_retires: usize,
 }
 
 impl ContenuDuPlan {
@@ -67,8 +73,14 @@ impl ContenuDuPlan {
         }
         if self.mis_de_cote > 0 {
             aveux.push(format!(
-                "{} fichier(s) froid(s) mis de côté (nom en `{SUFFIXE_MIS_DE_COTE}<n>`) : un fichier sans ligne cold_seal occupait le nom d'une publication — jamais lu(s) ni mis à l'abri, jamais retiré(s) par le démon ; à examiner puis retirer par l'exploitant",
+                "{} fichier(s) froid(s) mis de côté (nom en `{SUFFIXE_MIS_DE_COTE}<n>`) : un fichier sans ligne cold_seal occupait le nom d'une publication — jamais servi(s) par une lecture ni mis à l'abri ; le démon n'en retire que les doublons de contenu, le reste est à examiner puis retirer par l'exploitant",
                 self.mis_de_cote
+            ));
+        }
+        if self.doublons_retires > 0 {
+            aveux.push(format!(
+                "{} doublon(s) retiré(s) depuis le plan précédent : un fichier mis de côté avait, déchiffré, le contenu octet pour octet d'un fichier mis de côté de plus petit rang ou du jour-file scellé — retiré, l'autre fichier reste",
+                self.doublons_retires
             ));
         }
         aveux
@@ -279,8 +291,10 @@ fn condense_hexadecimal(s: &str) -> Option<Condense> {
 /// allumé sur cette base : « rien à copier » y est un fait, établi par le schéma).
 /// Index lu ou table absente : la racine froide est relevée, et chaque fichier de jour qu'aucune ligne lue ne
 /// désigne, relu sous le verrou d'écriture (un fichier en cours de publication n'en est pas un), est compté
-/// (`EcartsIndexDisque::fichiers_sans_sceau`) ; les fichiers mis de côté aussi (`ContenuDuPlan::mis_de_cote`) ; un
-/// relevé qui échoue est dit.
+/// (`EcartsIndexDisque::fichiers_sans_sceau`) ; les fichiers mis de côté aussi (`ContenuDuPlan::mis_de_cote`), et les
+/// doublons que la passe de dédoublonnage de ce processus a retirés depuis le plan précédent
+/// (`ContenuDuPlan::doublons_retires`, relevés et remis à zéro ici ; un index non lu ne les relève pas) ; un relevé
+/// qui échoue est dit.
 /// Ordre DÉTERMINISTE `(env_id, day, seq)` (l'ordre SQL n'est pas garanti -> tri explicite). N'émet QUE des
 /// fichiers À COPIER, JAMAIS de suppression (immutabilité = ILM MinIO, hors daemon). AUCUN accès S3/mc/disque
 /// distant ni credential : le sidecar exécute le `mc cp` verbatim. Idempotent (invariant GFS) : rejouer le plan
@@ -303,6 +317,7 @@ pub(crate) fn cold_backup_plan(
                 // jour présent sous la racine est un fichier sans ligne.
                 let mut ecarts = EcartsIndexDisque::default();
                 releve_des_fichiers_sans_sceau(conn, cold_dir, &std::collections::HashSet::new(), &mut ecarts, &mut contenu.mis_de_cote);
+                contenu.doublons_retires = relever_les_doublons_retires(cold_dir);
                 return PlanFroid { ecarts, contenu, ..PlanFroid::default() };
             }
             etat.index_non_lu = Some(nature);
@@ -314,6 +329,7 @@ pub(crate) fn cold_backup_plan(
     let places: Vec<(String, i64, i64)> = seals.iter().map(|s| (s.env_id.clone(), s.day, s.seq)).collect();
     let designes = fichiers_designes(cold_dir, &places);
     releve_des_fichiers_sans_sceau(conn, cold_dir, &designes, &mut ecarts, &mut contenu.mis_de_cote);
+    contenu.doublons_retires = relever_les_doublons_retires(cold_dir);
     let bande = match retention_effective_lue(conn, conf, "retention_days") {
         Ok(rd) => Some(Bande::calculer(conn, conf, n, rd)),
         Err(_) => {

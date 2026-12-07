@@ -225,6 +225,20 @@ pub(super) fn cold_decrypt_to_bytes(path: &Path, pass: &str) -> Result<Bytes, St
     cold_decrypt_to_bytes_condense(path, pass).map(|(octets, _)| octets)
 }
 
+/// `P10.34-t` — CE QUE DIT UN DÉCHIFFREMENT FROID REFUSÉ. Un facteur scrypt au-dessus du plafond
+/// (`COLD_SCRYPT_MAX_LOG_N`) est dit par ce module, sans l'affichage d'`age` : celui-ci calcule une durée par
+/// `1 << (exigé - étalon de la machine)`, qui déborde quand le facteur exigé est sous l'étalon (panique sous
+/// `overflow-checks`, durée fausse sinon). Les autres refus gardent le texte d'`age`.
+fn refus_de_dechiffrement_froid(path: &Path, e: &age::DecryptError) -> String {
+    if let age::DecryptError::ExcessiveWork { required, .. } = e {
+        return format!(
+            "déchiffrement cold {} REFUSÉ : facteur scrypt log_n={required} au-dessus du plafond log_n={COLD_SCRYPT_MAX_LOG_N}, rien n'est calculé",
+            path.display()
+        );
+    }
+    format!("déchiffrement cold {} (mauvaise clé/corruption ?): {e}", path.display())
+}
+
 /// `P10.34-t` — LE CONDENSÉ D'UN JOUR-FILE : SHA-256 des octets du fichier TEL QU'IL EST SUR LE DISQUE (chiffré),
 /// celui que la ligne `cold_seal` porte depuis la publication. Il lie le sceau au CONTENU : la liaison d'identité
 /// (environnement, jour, séquence, compte, fenêtre) ne distingue pas deux versions d'un même fichier.
@@ -257,7 +271,7 @@ pub(super) fn cold_decrypt_to_bytes_condense(path: &Path, pass: &str) -> Result<
         id.set_max_work_factor(COLD_SCRYPT_MAX_LOG_N);
         let mut reader = decryptor
             .decrypt(std::iter::once(&id as &dyn age::Identity))
-            .map_err(|e| format!("déchiffrement cold {} (mauvaise clé/corruption ?): {e}", path.display()))?;
+            .map_err(|e| refus_de_dechiffrement_froid(path, &e))?;
         let mut buf = Vec::new();
         std::io::Read::read_to_end(&mut reader, &mut buf)
             .map_err(|e| format!("lecture flux déchiffré {} (tronqué / tag AEAD invalide ?): {e}", path.display()))?;
@@ -275,6 +289,16 @@ pub(super) fn condense_d_un_fichier(path: &Path) -> std::io::Result<Condense> {
     Ok(sha2::Digest::finalize(lecteur.condense).into())
 }
 
+/// `P10.34-t` — Le condensé d'un fichier lu par le descripteur `f`, depuis son début, EN FLUX : celui d'un jour-file
+/// scellé que la passe de dédoublonnage compare ensuite par ce même descripteur (`dedoublonnage`).
+pub(super) fn condense_d_un_descripteur(f: &File) -> std::io::Result<Condense> {
+    let mut debut = f;
+    std::io::Seek::seek(&mut debut, std::io::SeekFrom::Start(0))?;
+    let mut lecteur = LecteurQuiCondense { lu: f, condense: <sha2::Sha256 as sha2::Digest>::new() };
+    std::io::copy(&mut lecteur, &mut std::io::sink())?;
+    Ok(sha2::Digest::finalize(lecteur.condense).into())
+}
+
 /// `P10.34-t` — COPIE EN CONDENSANT, EN UNE PASSE : les octets lus de `source` sont condensés au vol et écrits dans
 /// `cible` (créé), qui reçoit les droits de la source (comme `std::fs::copy`). Rend le nombre d'octets copiés et le
 /// condensé de ce qui a été lu, donc de ce qui a été écrit.
@@ -284,6 +308,87 @@ pub(super) fn copier_en_condensant(source: &Path, cible: &Path) -> std::io::Resu
     let n = std::io::copy(&mut lecteur, &mut sortie)?;
     std::fs::set_permissions(cible, std::fs::metadata(source)?.permissions())?;
     Ok((n, sha2::Digest::finalize(lecteur.condense).into()))
+}
+
+/// `P10.34-t` — LA TAILLE DU TAMPON DE CHAQUE CÔTÉ de la comparaison de deux clairs (`memes_clairs_octet_pour_octet`).
+pub(super) const TAMPON_DE_COMPARAISON: usize = 64 * 1024;
+
+/// `P10.34-t` — DEUX JOURS-FILES PORTENT-ILS, DÉCHIFFRÉS, LE MÊME CONTENU OCTET POUR OCTET ? Deux chiffrements du même
+/// clair diffèrent à l'octet (sel et nonce aléatoires) : seul le clair se compare. Les deux fichiers sont lus par les
+/// descripteurs DONNÉS (`fa`, `fb`), relus depuis leur début : l'appelant relève sur CES descripteurs l'identité de ce
+/// qui a été déchiffré (`dedoublonnage`). `a` et `b` les nomment dans les messages et au grand-livre. Les deux flux
+/// sont déchiffrés EN MÊME TEMPS, tampon contre tampon (`TAMPON_DE_COMPARAISON` de chaque côté, jamais un fichier
+/// entier en mémoire). `Ok(true)` seulement pour une comparaison menée jusqu'à la fin des DEUX flux et égale : le
+/// déchiffrement d'age ne rend la fin qu'après avoir vérifié le dernier bloc, et refuse des octets qui le suivraient.
+/// `Ok(false)` au premier écart (longueur ou octet), sans lire plus loin ; `Err` pour tout ce qui empêche de conclure
+/// (retour au début refusé, en-tête, clé, facteur scrypt au-dessus du plafond, déchiffrement refusé, lecture coupée,
+/// erreur d'E/S), d'un côté comme de l'autre.
+pub(super) fn memes_clairs_octet_pour_octet(a: &Path, fa: &File, b: &Path, fb: &File, pass: &str) -> Result<bool, String> {
+    let mut clair_a = ouvrir_le_clair(a, fa, pass)?;
+    let mut clair_b = ouvrir_le_clair(b, fb, pass)?;
+    let mut tampon_a = vec![0u8; TAMPON_DE_COMPARAISON];
+    let mut tampon_b = vec![0u8; TAMPON_DE_COMPARAISON];
+    loop {
+        let lus_a = remplir_le_tampon(&mut clair_a, &mut tampon_a).map_err(|e| format!("lecture du clair de {} : {e}", a.display()))?;
+        let lus_b = remplir_le_tampon(&mut clair_b, &mut tampon_b).map_err(|e| format!("lecture du clair de {} : {e}", b.display()))?;
+        #[cfg(test)]
+        crochet_de_comparaison::appeler();
+        if lus_a != lus_b || tampon_a[..lus_a] != tampon_b[..lus_b] {
+            return Ok(false);
+        }
+        if lus_a == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+/// `P10.34-t` — LE CROCHET DES TÉMOINS, appelé PENDANT une comparaison de deux clairs, après chaque paire de tampons
+/// lus : un témoin y prend le verrou de l'écrivain et écrit, ou fait apparaître un fichier. N'existe qu'en test.
+#[cfg(test)]
+pub(crate) mod crochet_de_comparaison {
+    thread_local! {
+        pub(crate) static PENDANT_LA_COMPARAISON: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn appeler() {
+        PENDANT_LA_COMPARAISON.with(|h| {
+            if let Some(f) = h.borrow_mut().as_mut() {
+                f();
+            }
+        });
+    }
+}
+
+/// Le flux déchiffré d'un jour-file lu par le descripteur `f`, depuis son début, à la demande (aucun tampon du fichier
+/// entier). Compté comme tout déchiffrement (`dechiffrer_en_comptant`) : un fichier mis de côté comparé est un fichier
+/// déchiffré, et le grand-livre le dit.
+fn ouvrir_le_clair<'f>(path: &Path, f: &'f File, pass: &str) -> Result<Box<dyn std::io::Read + 'f>, String> {
+    COLD_DECRYPT_CALLS.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    note_dechiffrement(path);
+    let mut debut = f;
+    std::io::Seek::seek(&mut debut, std::io::SeekFrom::Start(0)).map_err(|e| format!("retour au début de {}: {e}", path.display()))?;
+    let decryptor = age::Decryptor::new_buffered(std::io::BufReader::new(f)).map_err(|e| format!("en-tête age {}: {e}", path.display()))?;
+    let mut id = age::scrypt::Identity::new(SecretString::from(pass.to_owned()));
+    id.set_max_work_factor(COLD_SCRYPT_MAX_LOG_N);
+    let reader = decryptor
+        .decrypt(std::iter::once(&id as &dyn age::Identity))
+        .map_err(|e| refus_de_dechiffrement_froid(path, &e))?;
+    Ok(Box::new(reader))
+}
+
+/// Remplit `tampon` autant que le flux le permet : rend moins que sa taille seulement à la fin du flux.
+fn remplir_le_tampon(flux: &mut dyn std::io::Read, tampon: &mut [u8]) -> std::io::Result<usize> {
+    let mut lus = 0;
+    while lus < tampon.len() {
+        match flux.read(&mut tampon[lus..]) {
+            Ok(0) => break,
+            Ok(n) => lus += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(lus)
 }
 
 /// Ouvre un `SerializedFileReader` sur les octets Parquet DÉCHIFFRÉS d'un jour-file cold (déchiffre -> `Bytes`

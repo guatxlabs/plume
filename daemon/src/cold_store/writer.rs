@@ -321,6 +321,11 @@ pub(super) fn write_day_files(
             break; // dernier fichier (page finale non pleine == fin du jour) -> pas de fichier suivant à tenter.
         }
     }
+    // `P10.34-t` — LES FICHIERS MIS DE CÔTÉ DU JOUR SONT DÉDOUBLONNÉS PAR CONTENU ICI : après la dernière publication,
+    // chaque transaction validée et le verrou de l'écrivain relâché, avant la fin de la phase d'écriture. La passe ne
+    // tient pas ce verrou pendant une comparaison et n'ouvre aucune transaction ; un arrêt pendant la passe laisse la
+    // fin de phase non validée, et la reprise du jour repasse ici (`dedoublonnage`).
+    dedoublonner_les_mises_de_cote_du_jour(db, cold_dir, env_id, day, pass);
     // COMMIT DE FIN DE PHASE 1 (atomique) : `last_file=1` sur le plus HAUT seq du jour. Couvre AUSSI le resume où
     // AUCUN nouveau fichier n'a été écrit (crash juste avant ce marqueur) : on pose alors le marqueur sur le seq
     // existant. Sans aucun fichier du tout (jour vide) -> UPDATE no-op (0 ligne) -> Phase 2 ne trouvera rien.
@@ -384,7 +389,7 @@ pub(super) fn write_day_files(
 ///    n'est renommé.
 /// Un répertoire au nom final, ou un nom final qu'on ne peut pas examiner, est laissé au renommage de publication,
 /// qui échoue et le dit (comportement d'avant). Les fichiers mis de côté sont comptés par le plan d'escrow à chaque
-/// cycle de sauvegarde ; le démon ne les retire jamais.
+/// cycle de sauvegarde ; le démon n'en retire que les doublons de contenu, hors de cette transaction (`dedoublonnage`).
 fn mettre_de_cote_un_fichier_sans_ligne(conn: &Connection, final_path: &Path, env_id: &str, day: i64, seq: i64) -> Result<Option<std::path::PathBuf>, String> {
     match std::fs::symlink_metadata(final_path) {
         Ok(md) if !md.is_dir() => {}
@@ -411,7 +416,7 @@ fn mettre_de_cote_un_fichier_sans_ligne(conn: &Connection, final_path: &Path, en
         format!("nom final du fichier seq {seq} occupé par un fichier sans ligne, mise de côté refusée ({:?}) : publication refusée, rien renommé", e.kind())
     })?;
     eprintln!(
-        "[cold] {env_id}/{} seq {seq} : le nom final portait un fichier qu'aucune ligne cold_seal ne désigne — MIS DE CÔTÉ sous `{nom}`, jamais écrasé ni supprimé ; jamais lu ni mis à l'abri, à examiner par l'exploitant",
+        "[cold] {env_id}/{} seq {seq} : le nom final portait un fichier qu'aucune ligne cold_seal ne désigne — MIS DE CÔTÉ sous `{nom}`, jamais écrasé ; jamais servi par une lecture ni mis à l'abri, retiré seulement comme doublon de contenu, sinon à examiner par l'exploitant",
         ymd_from_day(day)
     );
     #[cfg(test)]

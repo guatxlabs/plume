@@ -54,8 +54,9 @@ CE QUE CETTE GARDE FAIT. Elle ne lit AUCUNE propriété CSS. Elle sert la VRAIE
 les polices, les chemins absolus et la chaîne d'ancêtres de production — y peint DEUX
 balisages DÉRIVÉS, l'un de `web/attack.js` et l'autre de `web/alerts.js`, dans leurs
 VRAIS hôtes respectifs et dans le MÊME rendu, et demande à un moteur de rendu ce qui
-est réellement peint. Et elle le fait dans QUATRE CELLULES à la fois — deux gabarits de
-fenêtre (1600 et 640 px) × deux langues (française et anglaise) —, chacune étant un
+est réellement peint. Et elle le fait dans HUIT CELLULES à la fois — deux gabarits de
+fenêtre (1600 et 640 px) × deux langues (française et anglaise) × les deux thèmes que la
+console sert (sombre et clair, posés par le geste même de `initTheme`) —, chacune étant un
 document complet de même origine dans son propre cadre, donc avec SA lignée d'ancêtres
 et SON viewport, qui est ce qui décide des `@media`. Les propriétés jugées — leur nombre,
 celui des cellules et celui des mutations sont IMPRIMÉS par la garde à chaque passage, jamais
@@ -84,18 +85,21 @@ aveux à la fois (8) :
      d'un ancêtre. Le rognage est ici le défaut RÉALISTE : la marque est la queue
      d'une étiquette, et la couper laisse le nombre intact et faussement exact.
   7. `P11.21-l` — La marque du compte est peinte AU-DESSUS de la première ligne.
-  8. `P11.21-k` — L'ENCRE DE CHAQUE AVEU ATTEINT L'ÉCRAN : l'aveu de la matrice, son
-     signe « au moins », l'aveu de page incomplète et la marque du compte. Mesurée par
-     PIXELS — deux captures du même document, avec et sans l'encre du seul aveu — et non
-     par une propriété de style : un nœud OPAQUE peint par-dessus (nappe, frère à
-     `z-index` supérieur, quel que soit son `pointer-events`) ramène la différence à zéro,
-     ce qu'aucune des propriétés 1 à 7 ne voit. Voir « LA PROPRIÉTÉ 8 » plus bas.
+  8. `P11.21-k` — L'ENCRE DE CHAQUE AVEU ATTEINT L'ÉCRAN, EN ENTIER ET LISIBLE, SOUS CHAQUE
+     THÈME : l'aveu de la matrice, son signe « au moins », l'aveu de page incomplète et la
+     marque du compte. Mesurée par PIXELS — deux captures du même document, avec et sans
+     l'encre du seul aveu — et non par une propriété de style : un nœud OPAQUE peint
+     par-dessus (nappe, frère à `z-index` supérieur, quel que soit son `pointer-events`)
+     ramène la différence à zéro, ce qu'aucune des propriétés 1 à 7 ne voit. Et TRANCHE PAR
+     TRANCHE, contre la même tranche d'un rendu de RÉFÉRENCE où rien n'est peint par-dessus :
+     un recouvrement qui ne cache qu'un mot rougit. Voir « LA PROPRIÉTÉ 8 » plus bas.
   · L'INSTRUMENT EST VALIDÉ DANS LES DEUX SENS, ET AVANT TOUT VERDICT : la même
      page, avec une règle INJECTÉE, doit rendre ROUGE ; sans elle, VERTE. Les
      mutations passent par des ANCÊTRES et par des syntaxes qu'aucune grammaire
      écrite ici ne connaît (`@media`, `:has()`), précisément pour prouver que le
      verdict ne vient pas d'une liste de propriétés. La propriété 8 a ses propres
-     recouvrements injectés, dont une nappe translucide qui doit rester VERTE.
+     recouvrements injectés, dont un voile très léger qui doit rester VERT, et des règles
+     propres au thème clair qui doivent mordre sous lui SEUL.
   · REFUS DE CONCLURE (code 2), JAMAIS UN VERT SILENCIEUX : aucun moteur, aucune
      dérivation, aucun verdict rendu par la page, une mutation NON attrapée, une capture
      d'écran qui ne se fait pas ou qui bouge d'elle-même — tout cela sort en 2, qui est
@@ -132,10 +136,55 @@ jambe bâtie dessus serait verte sur la forme la plus courante du défaut. La me
     contraste. C'est l'AMPLEUR de l'encre qui arrive à l'écran, pas seulement son existence :
     une nappe translucide à 0,9 laisse changer plus de six mille pixels de l'aveu, mais à 1,13:1
     au mieux, et sa masse tombe à 6 % de la saine (mesuré le 2026-12-06, voir
-    `LUMINANCE_LINEAIRE`). Sous son PLANCHER — la moitié de la masse saine, épinglée dans
-    `PLANCHERS_D_ENCRE` — ROUGE (code 1), avec l'aveu, la cellule et la région.
+    `LUMINANCE_LINEAIRE`). Sous son PLANCHER — la moitié de la masse saine du thème de la
+    cellule, épinglée dans `PLANCHERS_D_ENCRE` — ROUGE (code 1), avec l'aveu, la cellule et la
+    région. Le plancher est le SEUL juge d'un signe « au moins » pâli (le signe n'est pas soumis
+    au seuil, et sa référence pâlit avec lui) : le porteur du signe à 0,3 d'opacité doit rougir
+    sur le signe seul, ce qui tient le plancher du signe par le bas à environ ×0,7 de sa valeur.
+    Il est aussi le SEUL juge d'un aveu de texte dont une part de l'encre disparaît AVEC sa
+    référence (un aveu écrasé, ou masqué par un style qu'il porte) : un `mask` dur sur chaque aveu
+    de texte doit rougir par la masse seule dans les huit cellules, ce qui tient ces trois
+    planchers par le bas à environ ×0,6 à ×0,7 de leur valeur ; les aveux écrasés par `scaleY`
+    rougissent aussi, par la masse seule dans une partie des cellules sombres.
+  · TRANCHE PAR TRANCHE, CONTRE UNE RÉFÉRENCE MESURÉE DANS LE MÊME DOCUMENT. Chaque fragment de
+    ligne de l'aveu est coupé en tranches verticales d'une demi-hauteur de ligne (de l'ordre d'un
+    caractère, `FRACTION_DE_LIGNE_PAR_TRANCHE`). Avant la paire réelle, une paire de RÉFÉRENCE est
+    capturée pour chaque aveu SEUL, sous une feuille d'isolement qui cache par `visibility` (aucune
+    géométrie ne bouge) tout ce qui n'est ni l'aveu, ni ses ancêtres, ni ses descendants, et tout
+    pseudo-élément (`REGLE_D_ISOLEMENT`) : c'est la masse que chaque tranche montre quand RIEN n'est
+    peint par-dessus — « sa propre masse saine », sans épinglage, dans la cellule même. Une tranche
+    qui en garde moins de la moitié est RECOUVERTE (`PART_DE_TRANCHE`) : une nappe opaque sur un
+    quart, un tiers, ou le mot le plus court de la première ligne rougit, là où la masse entière
+    restait au-dessus du plancher — et la moitié basse de ce mot aussi, qui laisse des pixels nets
+    que le seuil de lisibilité ne voit pas. Sur l'arbre sain, chaque tranche garde toute sa masse de
+    référence (part minimale 1,000 sur les huit cellules, mesuré le 2026-12-06) : la marge contre la
+    moitié est entière. Les captures de référence sont rognées à la région, élargies d'une bande de
+    contrôle qui doit rester identique ; leur repère est étalonné à chaque cellule contre une
+    capture entière ; une référence sans encre là où le rendu réel en montre fait refuser. Ces
+    trois contrôles ont chacun leur TÉMOIN truqué, joué à chaque passage (un point peint dans la
+    bande, la page décalée pendant l'étalonnage, le porteur caché pendant sa référence). Un pixel
+    encré que la ligne rendue de sa rangée ne contient pas (élargie de la marge de la région) fait
+    refuser aussi : ses tranches mêleraient des glyphes qui ne sont pas les leurs — témoin truqué,
+    une première lettre (`::first-letter`) posée sur l'aveu, sous laquelle le moteur rend la
+    première ligne en deux fragments.
+  · LE SEUIL DE LISIBILITÉ DE LA NORME (4,5:1 pour un texte courant), AU PIXEL, POUR LES TROIS AVEUX
+    DE TEXTE (`SEUIL_DE_CONTRASTE`) : une tranche qui garde sa masse mais dont la référence montre un
+    pixel à 5:1 au moins (la norme augmentée d'un neuvième, `PORTE_DE_CONTRASTE`) doit en garder un
+    à 4,5:1 — une NAPPE LÉGÈRE à 0,3 rougit désormais ; et le
+    pixel le plus net de leurs tranches de référence doit atteindre 4,5:1 en médiane — une encre
+    PÂLIE qui garde plus de la moitié de sa masse rougit, et une encre pâle dont une MINORITÉ de
+    tranches garde tout son contraste aussi (c'est la médiane, pas le maximum, qui juge ; scénario
+    joué à chaque passage). « Chaque tranche à 4,5:1 » n'est PAS exigé :
+    le rendu sain ne le tient pas (tranches de bord jusqu'à 1,5:1).
+  · CHAQUE THÈME QUE LA CONSOLE SERT EST RENDU, PAR SON GESTE : les thèmes et l'attribut sont DÉRIVÉS
+    de la bascule de `initTheme` (`web/app.js`) et du premier rendu de `web/index.html` ; chaque
+    cellule pose le sien par `document.documentElement.dataset.theme`, comme la console. Les
+    planchers sont épinglés par aveu ET par thème. Une règle propre au thème clair qui éteint un
+    aveu rougit sous ce thème seul, en le nommant ; un thème que la feuille ne peint plus autrement
+    que l'autre (sa règle retirée) fait REFUSER (le fond sous chaque aveu identique à l'octet
+    d'un thème à l'autre) : la cellule rejouerait l'autre thème sous son nom.
   · LES JUGES SONT ÉPROUVÉS AVANT TOUT VERDICT, sur des mesures FABRIQUÉES (encre nulle, encre
-    pleine) : un aveu attendu vert devenu rouge, un aveu attendu rouge resté vert, et une encre
+    pleine, une tranche trouée, une tranche voilée sous le seuil, un texte pâle) : un aveu attendu vert devenu rouge, un aveu attendu rouge resté vert, et une encre
     nulle dans le verdict d'une cellule doivent chacun être relevés. Les scénarios réels
     n'exercent qu'un sens de chaque branche ; sans cette épreuve, en retirer une laissait la
     garde verte.
@@ -162,6 +211,22 @@ jambe bâtie dessus serait verte sur la forme la plus courante du défaut. La me
     l'a permis : UN moteur pour tous les scénarios au lieu d'un démarrage par capture, une vue
     par paire d'aveux voisins (deux défilements par cellule, pas quatre), et des captures dont
     seules les régions des aveux sont lues pixel à pixel — le reste se compare ligne à ligne.
+  · CE QU'ONT COÛTÉ LES THÈMES, LES TRANCHES ET LE SEUIL, ET LA GARDE A PLUS QUE DOUBLÉ — MESURÉ LE
+    2026-12-06 EN ALTERNANCE SUR LE MÊME CALCULATEUR (trois passages de chaque, l'arbre d'avant puis
+    celui-ci) : de l'ordre de 90 s à de l'ordre de 390 s, plus de QUATRE FOIS. Les causes, mesurées au
+    profil : les cellules doublent (le second thème), les scénarios passent de neuf à dix-sept (dix-
+    neuf avec le signe pâli et la nappe animée, et cinq paires truquées au lieu de deux), et
+    chaque aveu de chaque vue ajoute une paire de RÉFÉRENCE peinte seul (deux captures rognées, de
+    l'ordre de 0,04 s chacune, contre 0,13 s pour une capture entière), plus une capture
+    d'étalonnage par cellule. Ce qui a été évité : des références entières (trois fois plus chères
+    à la capture) et une mise en page par scénario au lieu d'une règle injectée dans le document
+    déjà ouvert. Ce qui ne l'a PAS été, et reste ouvert : jouer les scénarios sur un sous-ensemble
+    de cellules (le thème seul pour les règles de thème, la largeur seule pour celles de largeur) —
+    écarté pour ce lot, parce qu'un scénario non joué dans une cellule n'y prouve rien. Les trois
+    scénarios qui épinglent les planchers des aveux de texte et la médiane (aveux écrasés, masque
+    dur, encre pâle à minorité nette), la sixième paire truquée et le contrôle des lignes rendues
+    ajoutent ensuite de l'ordre de 10 % : mesuré le 2026-12-07 sur le même calculateur, les deux
+    arbres lancés ensemble (même charge, celle d'autres compilations en cours).
 
 CE QUE `P11.21-l` A COÛTÉ, MESURÉ SUR CE POSTE LE 2026-08-31, ET DIT PLUTÔT QUE CACHÉ :
 la garde passe de 11 rendus (11,9 s) à 22 rendus (24,7 s puis 24,8 s sur deux passes) —
@@ -261,10 +326,15 @@ CE QUE CETTE GARDE NE TIENT PAS — écrit ici plutôt que découvert plus tard 
   · LA PROPRIÉTÉ 8 EST JUGÉE À UNE SEULE POSITION DE DÉFILEMENT PAR VUE : le premier aveu de
     la vue CENTRÉ dans la fenêtre. Une nappe `fixed` qui ne couvrirait l'aveu qu'à une autre
     position — un bandeau collant quand l'aveu passe en haut de l'écran — n'est pas vue.
-  · ELLE EST JUGÉE EN TEMPS RÉEL, pas sous le temps virtuel des propriétés 1 à 7 : une
-    animation de la feuille n'est pas menée à son terme avant la capture. Une page qui change
-    d'elle-même entre deux captures fait REFUSER (la capture refaite doit être identique à
-    l'octet) : un recouvrement ANIMÉ sort donc en 2, pas en 1.
+  · ELLE EST JUGÉE EN TEMPS RÉEL, pas sous le temps virtuel des propriétés 1 à 7. Seules les
+    TRANSITIONS sont attendues jusqu'à leur fin avant chaque capture : ce document n'en lance que
+    par deux gestes du banc, la pose du thème et l'isolement de la référence (une précaution, voir
+    `finDesTransitions`). Les ANIMATIONS de la feuille sont capturées TELLES QUELLES, à l'instant de
+    la mesure : une nappe animée qui cache l'aveu puis s'efface est jugée pendant qu'elle cache —
+    scénario injecté, qui passait VERT quand les animations finies étaient attendues aussi. Une
+    page qui change d'elle-même entre deux captures fait REFUSER (la capture refaite doit être
+    identique à l'octet), donc un recouvrement animé qui bouge pendant la mesure sort en 2, pas
+    en 1 ; une animation qui ne cacherait l'aveu qu'APRÈS le moment de la mesure n'est pas vue.
   · SES CELLULES SONT OUVERTES COMME DOCUMENTS DE TÊTE à la taille de leur gabarit (fenêtre
     émulée), pas dans les cadres de la coquille. Ce sont les MÊMES documents, et les
     propriétés 1 à 7 y sont relues à chaque scénario — c'est ainsi que la garde dit
@@ -281,16 +351,48 @@ CE QUE CETTE GARDE NE TIENT PAS — écrit ici plutôt que découvert plus tard 
     rejouée. Ce qui borne le risque : la garde imprime la masse saine du signe et son rapport au
     plancher à chaque passage, et une police qui en peindrait moins de la moitié sort en ROUGE
     nommé, jamais en vert. Le signe reste PETIT : une dizaine de pixels pleins, un pixel le plus
-    net de l'ordre de 2,7:1 sur la teinte la plus soutenue d'une cellule couverte (mesuré le
-    2026-12-06).
-  · SEUL LE THÈME SOMBRE EST RENDU. Les scripts de la page sont retirés et `data-theme` n'est
-    jamais posé : la feuille est donc jugée sous son thème par défaut, et les planchers de la
-    propriété 8 sont épinglés sur lui. Une règle qui n'éteindrait un aveu que sous
-    `html[data-theme="light"]` — un vrai mode de la console — n'est PAS vue.
-  · UN RECOUVREMENT PARTIEL QUI LAISSE PLUS DE LA MOITIÉ DE LA MASSE RESTE VERT : une nappe opaque
-    sur une fraction de l'aveu (de l'ordre du quart de chaque ligne) passe, puisque le plancher
-    est la moitié de la mesure saine. Ce que la garde tient est qu'un aveu ne perd pas plus de
-    la moitié de son encre, pas qu'il est lisible en entier.
+    net de l'ordre de 2,6:1 à 2,7:1 sous le thème sombre et de 3,3:1 à 3,6:1 sous le thème
+    clair, sur la teinte la plus soutenue d'une cellule couverte (mesuré le 2026-12-06) —
+    SOUS les 4,5:1 de la norme sous les DEUX thèmes. C'est un défaut RÉEL de lisibilité du
+    signe, que cette garde n'est pas en mesure de corriger (il est dans `web/`) et qu'elle
+    n'impose donc pas : le seuil de contraste ci-dessous ne juge que les aveux de TEXTE. Le
+    geste qui fermerait les deux points à la fois : une police SERVIE qui porte U+2265 (par
+    élargissement de l'`unicode-range` d'une `@font-face` existante dont le fichier contient
+    le glyphe) et une teinte du signe qui tienne la norme sur chaque fond de cellule.
+  · LES DEUX THÈMES DE LA CONSOLE SONT RENDUS, ET ILS SONT DÉRIVÉS, PAS ÉCRITS ICI : la bascule
+    de `web/app.js` (clé de stockage, attribut, les deux valeurs qu'elle alterne) et
+    l'attribut posé dans `web/index.html` (thème par défaut) sont lus, et la garde REFUSE s'ils
+    disparaissent. Le banc pose l'attribut lui-même sur chaque document — les scripts de la
+    page restent retirés — donc ce qui est tenu est la FEUILLE sous chaque thème, pas le fait
+    que la bascule de `web/app.js` pose bien l'attribut au clic (cela reste au harnais ESM).
+    Chaque cellule existe sous chaque thème, les planchers de la propriété 8 sont épinglés
+    PAR AVEU ET PAR THÈME, et un thème dont le fond de région serait identique à l'octet à
+    celui de l'autre fait REFUSER : une règle `html[data-theme="light"]` retirée n'est pas un
+    vert sous un thème clair qui serait resté sombre.
+  · UN RECOUVREMENT PARTIEL EST JUGÉ TRANCHE PAR TRANCHE, et la frontière est écrite. Chaque
+    ligne de l'aveu est découpée en tranches verticales d'une largeur DÉRIVÉE de la ligne (la
+    moitié de sa hauteur), et chaque tranche doit garder la moitié de l'encre que la même
+    tranche porte quand l'aveu est peint SEUL (rendu de référence : tout ce qui n'est ni
+    ancêtre ni descendant de l'aveu passe en `visibility:hidden`). Le tiers droit, le quart
+    d'une ligne et un seul mot sous une nappe opaque rougissent, ainsi qu'un mot sous une
+    nappe à 0,7. Ce qui PASSE : une nappe qui couvre moins de la moitié d'une demi-hauteur de
+    ligne en largeur, et une nappe translucide qui laisse plus de la moitié de l'encre à
+    chaque tranche ET l'encre au-dessus du seuil de contraste (la nappe de frontière à 0,03
+    reste verte, exigée telle).
+  · CE QUE LE RENDU DE RÉFÉRENCE NE NEUTRALISE PAS : un `mask`, un `filter` ou un `outline` à
+    décalage négatif posé sur l'aveu LUI-MÊME ou sur l'un de ses ANCÊTRES (l'isolement ne cache
+    que ce qui est hors de la lignée de l'aveu, et les pseudo-éléments `::before` et `::after` : l'aveu et ses ancêtres
+    gardent leurs propres styles dans les deux rendus), une règle d'auteur `!important` plus
+    spécifique que la règle d'isolement (un sélecteur d'identifiant ou un style en ligne sur un
+    non-ancêtre), et l'encre d'un enfant de l'aveu qui serait lui-même recouvrant. Dans ces cas
+    la référence est fausse dans le même sens que le réel : une PART de l'aveu ainsi éteinte
+    manque aussi à la référence, et AUCUNE tranche ne la voit — CE RESTE N'EST PAS TENU. Ce qui
+    juge encore l'aveu ENTIER dans ces cas, tenu par deux scénarios où un `mask` est posé sur
+    l'aveu lui-même : son plancher (« masque dur » : le masque n'en laisse peinte qu'une part, et
+    l'aveu doit rougir par la masse seule) et la médiane du pixel le plus net de sa référence, qui
+    pâlit avec lui (« encre pâle, une minorité nette » : le masque pâlit la plus grande part du
+    texte, et l'aveu doit rougir par la médiane seule). La garde refuse aussi quand la référence
+    n'a AUCUNE encre alors que le réel en a.
   · LE FOND DU SIGNE EST CELUI DU MODULE : la teinte qu'il pose en ligne sur une cellule couverte
     est reprise de `web/attack.js` (fonction et appel dérivés, refus s'ils disparaissent). Sans
     elle, le banc peignait le signe sur le fond par défaut d'un bouton, gris clair, à 1,21:1 au
@@ -301,20 +403,22 @@ CE QUE CETTE GARDE NE TIENT PAS — écrit ici plutôt que découvert plus tard 
   · UN AVEU DÉJÀ SANS ENCRE SUR L'ARBRE SAIN est écarté des attentes VERTES des scénarios et
     rendu en VIOLATION (1), avec sa région. Le revers est écrit plutôt que tu : une faute
     d'instrument qui n'effacerait AUCUNE encre dans la seconde capture sortirait elle aussi en
-    1, sur les seize jugements à la fois et tous à « AUCUN pixel » — c'est cette unanimité qui
-    la signale.
-  · AUCUN RAPPORT DE CONTRASTE N'EST IMPOSÉ, ET LA RAISON EST MESURÉE. La propriété 8 lit le
-    contraste AU PIXEL, encre composée sur son fond réel, mais le juge contre la moitié de la
-    mesure saine épinglée, pas contre un seuil de la norme : une encre qui perd plus de la moitié
-    de sa masse rougit, une encre qui en garde plus passe même sous 4,5:1. Le petit signe
-    n'atteindrait aucun seuil de la norme au pixel (voir plus haut). Un rapport tiré du style
-    calculé, lui, n'est même pas juste : tiré nu de `getComputedStyle().color`, il IGNORE l'alpha de l'encre et
-    annoncerait 6,67:1 pour une encre à 94 % transparente — un FAUX VERT, exactement ce
-    que ce fichier poursuit. Et le fond n'est flat que par chance : un dégradé, une image,
-    un `mix-blend-mode`, un `filter` ou une `opacity` d'ancêtre rendent la composition
-    impossible sans lire le pixel. Mesuré ce jour, pour que la décision ait une base :
-    6,82:1 pour l'étiquette du compte, 6,67:1 pour les deux aveux, 13,20:1 pour une ligne
-    — donc aucune violation cachée derrière ce refus aujourd'hui.
+    1, sur les trente-deux jugements à la fois (quatre aveux × huit cellules) et tous à
+    « AUCUN pixel » — c'est cette unanimité qui la signale.
+  · LE SEUIL DE CONTRASTE DE LA NORME (4,5:1) EST IMPOSÉ AUX TROIS AVEUX DE TEXTE, LU AU PIXEL,
+    MAIS PAS « À CHAQUE TRANCHE », ET LA RAISON EST MESURÉE (2026-12-06) : le rendu sain ne le
+    tient pas tranche par tranche — une tranche de bord qui ne prend qu'un liseré de glyphe
+    descend jusqu'à 1,5:1, et sous le thème clair la marque du compte a quatorze tranches sous
+    4,5:1 (premier décile 4,8:1, médiane 5,6:1). Ce qui est exigé (voir `SEUIL_DE_CONTRASTE`) :
+    une tranche dont la référence atteint 5:1 doit garder 4,5:1 au réel, et la médiane des
+    tranches de la référence doit atteindre 4,5:1. La marge la plus courte est celle de la
+    marque du compte sous le thème clair, de l'ordre d'un cinquième (5,6 contre 4,5) : un voile
+    à 0,05 la fait déjà tomber à 5,0:1, et la frontière verte exigée n'est donc qu'à 0,03. Un
+    rapport tiré du style calculé n'aurait pas été juste : `getComputedStyle().color` IGNORE
+    l'alpha de l'encre et annoncerait 6,67:1 pour une encre à 94 % transparente — un FAUX VERT ;
+    et un dégradé, une image, un `mix-blend-mode`, un `filter` ou une `opacity` d'ancêtre
+    rendent la composition impossible sans lire le pixel. Le signe n'y est pas soumis (voir
+    plus haut).
   · UN ROGNAGE PAR UNE FORME NE FAIT PLUS VERDIR — IL FAIT REFUSER. `clip-path`/`clip` ne
     sont reflétés par AUCUNE géométrie du document (mesuré : sous `inset(100%)`,
     `getBoundingClientRect` rend 853,03 x 46,5 avant comme après). La garde ne rejoue pas
@@ -332,15 +436,18 @@ CE QUE CETTE GARDE NE TIENT PAS — écrit ici plutôt que découvert plus tard 
     dans `web/index.html`. Une mutation visant la seule cellule anglaise n'est donc pas
     exprimable ici, et ce que les cellules anglaises tiennent est la GÉOMÉTRIE de leurs
     chaînes, pas une règle qui leur serait propre.
-  · UNE VRAIE VIOLATION PEUT SORTIR EN 2 AU LIEU DE 1, ET C'EST MESURÉ (2026-08-31).
-    Les mutations sont jouées AVANT tout verdict, et une mutation de RANG (propriétés
-    2, 5, 7) devient inattrapable quand la feuille RÉELLE masque déjà son sujet : un
-    nœud non peint n'a plus de bord à comparer. Une règle réelle `display:none` sur
-    l'aveu de page rend donc 2 — le manquement (4) est bien calculé et IMPRIMÉ dans le
-    message de refus, mais le canal est celui de l'instrument aveugle, pas celui de la
-    propriété violée. Ce n'est jamais un vert ; c'est un verdict moins précis qu'il ne
-    devrait. Les violations qui laissent le nœud PEINT (encre transparente, sortie du
-    document, rognage) rendent bien 1, vérifié dans les deux vues.
+  · UNE VRAIE VIOLATION SORTAIT EN 2 AU LIEU DE 1, ET C'EST CORRIGÉ PAR UN ÉCART BORNÉ (2026-12-06).
+    Les mutations sont jouées AVANT tout verdict ; dans une cellule où la feuille RÉELLE viole
+    déjà une propriété, une mutation ne peut ni montrer son rouge (une règle réelle plus
+    spécifique l'emporte, un nœud non peint n'a plus de bord à comparer) ni le vert exigé
+    d'une règle sous condition (la cellule accuse déjà). Mesuré : une règle réelle qui peint
+    l'aveu de la matrice à l'encre de son fond sous le seul thème clair rendait 2, « instrument
+    aveugle », la violation enfouie dans la liste. Le témoin vert est désormais rendu AVANT les
+    mutations, et une cellule rouge sur l'arbre sain est ÉCARTÉE de leurs attentes — ce qui ne
+    peut produire aucun vert, puisque son manquement la rend rouge (1) au verdict. L'écart est
+    CONTRÔLÉ : une mutation écartée d'autres cellules que celles-là fait refuser. Les cellules
+    saines gardent toutes leurs attentes ; une violation qui n'atteint qu'une partie des
+    cellules laisse donc les mutations jugées dans les autres.
   · La marque du compte est mesurée par l'UNION des rectangles de son `Range`. Sur une
     étiquette qui RETOURNE À LA LIGNE, cette union est plus large que chaque fragment. Ce
     cas N'EST PLUS HYPOTHÉTIQUE et il est désormais RENDU : à 1600 la marque tient sur une
@@ -350,8 +457,8 @@ CE QUE CETTE GARDE NE TIENT PAS — écrit ici plutôt que découvert plus tard 
     lignée, et il n'y en a aucun — donc le risque est nommé, borné, et il ne s'est pas
     matérialisé. Il redeviendrait réel le jour où un `overflow` apparaîtrait au-dessus de
     l'étiquette.
-  · LES QUATRE CELLULES SONT PEINTES DANS UN SEUL RENDU, ce qui n'arrive jamais dans la
-    console : un exploitant voit UNE langue à UNE largeur. Les propriétés jugées étant
+  · LES HUIT CELLULES SONT PEINTES DANS UN SEUL RENDU pour les propriétés 1 à 7, ce qui n'arrive
+    jamais dans la console : un exploitant voit UNE langue à UNE largeur sous UN thème. Les propriétés jugées étant
     toutes relatives à l'intérieur d'une cellule, la cohabitation ne les change pas
     (vérifié au pixel contre les mêmes documents rendus SEULS), mais une règle qui ne se
     déclencherait qu'en l'absence des autres cadres n'est pas vue.
@@ -359,6 +466,7 @@ CE QUE CETTE GARDE NE TIENT PAS — écrit ici plutôt que découvert plus tard 
 
 import base64
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -412,7 +520,8 @@ CODE_OK, CODE_VIOLATION, CODE_REFUS = 0, 1, 2
 # branche anglaise fait REFUSER ici au lieu de passer) et PEINTE (une géométrie qui ne nuirait
 # qu'à ses chaînes est vue).
 #
-# LES QUATRE CELLULES SONT PEINTES DANS UN SEUL RENDU, chacune dans son propre document de même
+# LES CELLULES SONT PEINTES DANS UN SEUL RENDU (quatre au 2026-08-31, huit depuis les thèmes), chacune
+# dans son propre document de même
 # origine — donc avec SA lignée d'ancêtres réelle, `html` compris, et son propre viewport, qui
 # est ce qui décide des `@media`. MESURÉ LE 2026-08-31 : la géométrie d'une cellule est
 # IDENTIQUE AU PIXEL à celle du même document rendu seul à la même taille (fr-1600 : aveu
@@ -420,11 +529,24 @@ CODE_OK, CODE_VIOLATION, CODE_REFUS = 0, 1, 2
 # les mêmes nombres des deux façons), et QUATRE documents coûtent 1,92 s là où UN en coûtait
 # 2,23 s : le prix d'un rendu est celui du DÉMARRAGE du moteur, pas celui de la mise en page.
 LARGEUR_DE_REFERENCE, LARGEUR_ETROITE, HAUTEUR = 1600, 640, 1400
-CELLULES = tuple(
-    (f"{langue}-{largeur}", langue, largeur, HAUTEUR)
-    for largeur in (LARGEUR_DE_REFERENCE, LARGEUR_ETROITE)
-    for langue in ("fr", "en")
-)
+
+# LES THÈMES — UNE TROISIÈME DIMENSION, DÉRIVÉE ET NON CHOISIE (voir `deriver_les_themes`). La console
+# sert deux thèmes par un seul geste : `initTheme` (`web/app.js`) pose `document.documentElement.dataset.theme`
+# — au chargement depuis le stockage du site, puis à chaque bascule du bouton `#theme` —, et la feuille
+# peint chaque thème par une règle sur cet attribut. Les cellules sont donc (gabarit × langue × thème),
+# chaque thème posé par le MÊME geste que la console. La liste est remplie par `main()` une fois les
+# thèmes dérivés : une garde qui jouerait un thème inventé, ou en oublierait un servi, jugerait une fiction.
+# Une cellule = (nom, langue, largeur, hauteur, thème) ; le nom porte le thème, donc chaque accusation aussi.
+CELLULES = []
+
+
+def poser_les_cellules(themes: tuple) -> None:
+    CELLULES[:] = [
+        (f"{langue}-{largeur}-{theme}", langue, largeur, HAUTEUR, theme)
+        for theme in themes
+        for largeur in (LARGEUR_DE_REFERENCE, LARGEUR_ETROITE)
+        for langue in ("fr", "en")
+    ]
 
 # La cause est FABRIQUÉE par ce banc : aucune lecture réelle n'est citée, et le mot le dit.
 CAUSE_FABRIQUEE = "cause FABRIQUÉE par ce banc — aucune lecture réelle"
@@ -472,6 +594,28 @@ REGLE_SANS_ENCRE = (
 )
 SONDE_D_ENCRE = "__encreP11_21_k"
 
+# LE RENDU DE RÉFÉRENCE — « SA PROPRE MASSE SAINE », MESURÉE DANS LE MÊME DOCUMENT, PAS ÉPINGLÉE. Pour chaque
+# vue, deux captures de plus, faites pendant que la feuille d'isolement cache (par `visibility`, qui ne change
+# NI la géométrie NI la cascade des nœuds restants) tout ce qui n'est ni un porteur d'aveu marqué, ni l'un de
+# ses ancêtres, ni l'un de ses descendants, et tout pseudo-élément. Restent l'aveu, son encre, son opacité
+# héritée, et les fonds de sa propre lignée : la masse que l'aveu montre quand RIEN n'est peint par-dessus.
+# Une nappe, un frère, un pseudo-élément d'ancêtre, posés sur une PART de l'aveu, en sont absents — c'est ce
+# qui rend jugeable un recouvrement PARTIEL. Les sélecteurs portent un identifiant pour l'emporter en
+# spécificité sur une règle ordinaire de la feuille, `!important` compris (voir l'en-tête : ce que la
+# référence ne neutralise pas).
+ATTRIBUT_ISOLE = "data-p11-21-k-isole"
+ID_D_ISOLEMENT = "p11-21-k-isolement"
+# Le point peint par le témoin de la bande de contrôle (voir `TRUQUAGES_DE_REFERENCE`) ; absent sinon.
+ID_DU_POINT = "p11-21-k-point-temoin"
+REGLE_D_ISOLEMENT = (
+    f"html *:not([{ATTRIBUT_ISOLE}]):not(:has([{ATTRIBUT_ISOLE}])):not([{ATTRIBUT_ISOLE}] *)"
+    f":not(#{ID_D_ISOLEMENT}){{visibility:hidden!important}}"
+    f"html:not(#{ID_D_ISOLEMENT})::before,html:not(#{ID_D_ISOLEMENT})::after,"
+    f"html *:not(#{ID_D_ISOLEMENT})::before,html *:not(#{ID_D_ISOLEMENT})::after{{visibility:hidden!important}}"
+)
+# Le décalage du mot le plus court de la première ligne de chaque aveu de texte, posé par la page.
+PREFIXE_DU_MOT = "--p11-21-k-mot-"
+
 # LES QUATRE AVEUX JUGÉS PAR LA PROPRIÉTÉ 8, et la VUE où chacun se lit : les deux de la matrice
 # se lisent ensemble (l'aveu, puis le signe dans la première cellule), les deux des alertes aussi.
 # Une vue = un défilement qui centre son premier aveu, puis DEUX captures pour ses deux aveux.
@@ -482,6 +626,10 @@ AVEUX_PEINTS = {
     "compte": "la marque du compte incomplet",
 }
 VUES_PEINTES = (("aveu", "signe"), ("aveuPage", "compte"))
+# LES AVEUX DE TEXTE — ceux dont un recouvrement PARTIEL et un seuil de lisibilité ont un sens. Le signe
+# « au moins » est UN glyphe : le couvrir en partie ne laisse rien à lire de la part restante (ses scénarios le
+# couvrent entier), et sa police n'est pas servie (voir `SEUIL_DE_CONTRASTE`).
+AVEUX_DE_TEXTE = ("aveu", "aveuPage", "compte")
 
 # L'ENCRE D'UN AVEU SE MESURE EN AMPLEUR, PAS EN EXISTENCE. Pour chaque pixel de sa région, la capture
 # sans encre donne le fond RÉEL sous le glyphe (nappes et teintes comprises) et la capture telle quelle
@@ -503,29 +651,104 @@ VUES_PEINTES = (("aveu", "signe"), ("aveuPage", "compte"))
 # aveu peut rester vert à 0,5 (mesuré sur la marque du compte dans les cellules en français) : le
 # plancher est commun aux cellules, pas la masse. À 0,7 toutes les cellules rougissent.
 #
+# Ces nombres sont ceux des PLANCHERS SEULS, mesurés avant les tranches et le seuil de lisibilité :
+# depuis, le voile à 0,3 rougit déjà les trois aveux de texte par le seuil (voir `SEUIL_DE_CONTRASTE`),
+# et les planchers ne sont plus que le premier des quatre juges.
+#
 # Une encre devenue seulement PÂLE (sa couleur, pas une nappe) perd sa masse de la même façon et
 # rougit sous la moitié : c'est voulu, l'aveu ne se lit plus. Ce que la masse ne dit PAS : qu'un
-# rapport de contraste donné est atteint — elle est relative à la mesure saine épinglée.
+# rapport de contraste donné est atteint — elle est relative à la mesure saine épinglée ; c'est le
+# rôle du seuil de lisibilité.
 LUMINANCE_LINEAIRE = tuple(
     (v / 255) / 12.92 if v / 255 <= 0.04045 else (((v / 255) + 0.055) / 1.055) ** 2.4 for v in range(256))
 
 # LA RÉGION D'UN AVEU = le rectangle de SA PLAGE DE TEXTE (pas de son porteur), élargi de MARGE_D_ENCRE
 # pixels de chaque côté. MESURÉ LE 2026-12-05 : sur l'arbre d'aujourd'hui, aucune encre ne déborde ce
-# rectangle — sans marge, les comptes sont IDENTIQUES au pixel et le contrôle passe. La marge ne peut
-# donc changer ni un vert ni un rouge : elle ne fait que ranger dans la région, au lieu du contrôle,
-# l'encre d'un glyphe qui déborderait de son avance (un « f », un italique, une autre rastérisation),
-# qui ferait sinon REFUSER à tort.
+# rectangle — sans marge, les comptes sont IDENTIQUES au pixel et le contrôle passe. Pour la RÉGION, la
+# marge ne peut donc changer ni un vert ni un rouge : elle ne fait que ranger dans la région, au lieu du
+# contrôle, l'encre d'un glyphe qui déborderait de son avance (un « f », un italique, une autre
+# rastérisation), qui ferait sinon REFUSER à tort.
+# ELLE BORNE AUSSI LE CONTRÔLE DES LIGNES RENDUES (`encre_par_tranche`), ET LÀ ELLE COMPTE : sur l'arbre sain,
+# l'anticrénelage pose de l'encre à moins d'un pixel hors de sa LIGNE, en largeur ; sans marge, ce contrôle
+# refuse sur l'arbre sain. Rien ne l'épingle par le haut : doublée, la garde reste verte.
 MARGE_D_ENCRE = 2
 
+# LA BANDE DE CONTRÔLE D'UNE PAIRE DE RÉFÉRENCE : la capture rognée prend la région de l'aveu élargie de cette
+# bande, et la bande doit être identique dans les deux captures de la paire — le pendant, pour la référence, du
+# contrôle « hors des régions » de la paire réelle. Sa largeur ne décide d'aucun vert ni d'aucun rouge : elle
+# donne au contrôle des pixels à lire (une capture rognée à la seule région n'aurait aucun « dehors »).
+BANDE_DE_CONTROLE = 6
+
+# LA LARGEUR D'UNE TRANCHE = LA MOITIÉ DE LA HAUTEUR DE SA LIGNE — dérivée de la ligne peinte, donc de la
+# taille du texte, jamais une largeur en pixels. La moitié de la hauteur d'une ligne de texte est de l'ordre
+# de la chasse d'UN caractère : un mot de deux lettres recouvre donc, quel que soit son calage sur la grille,
+# plus de la moitié d'au moins une tranche. ÉPINGLÉE PAR LE HAUT, mutations jouées le 2026-12-06 : portée à
+# une hauteur de ligne entière, la moitié basse du mot le plus court passe VERTE (la garde refuse) ; portée à
+# deux, le mot entier passe VERT aussi. PAR LE BAS, RIEN NE LA CONTRAINT, et c'est mesuré : ramenée à 0,1 (des
+# tranches de deux pixels), la garde reste VERTE — la référence étant mesurée dans le même document, une
+# tranche saine garde toute sa masse quelle que soit sa largeur. Une fraction plus fine ne coûterait que du
+# temps et des tranches de bord plus pâles ; aucun témoin ne la distingue de celle-ci, et c'est ce qui reste.
+FRACTION_DE_LIGNE_PAR_TRANCHE = 0.5
+
+# LA PART DE SA PROPRE MASSE QUE CHAQUE TRANCHE DOIT GARDER : la masse d'une tranche dans le rendu réel,
+# rapportée à la masse de la MÊME tranche dans le rendu de RÉFÉRENCE (voir `REGLE_D_ISOLEMENT`), doit valoir au
+# moins la moitié. Épinglée dans les deux sens par deux recouvrements injectés, et par des mutations
+# (2026-12-06) : la MOITIÉ BASSE du mot le plus court sous une nappe opaque laisse à chaque tranche touchée
+# des pixels nets et, au plus bas, de 0,26 à 0,44 de sa masse — elle doit rougir, et la part ramenée à 0,2
+# la laisse VERTE (la garde refuse) ; la nappe à 0,3 sur tout l'aveu doit laisser VERT le signe, qui n'est
+# soumis qu'aux tranches et au plancher et y garde 0,6 de sa masse sous le thème clair — la part portée à 0,7
+# le fait rougir (la garde refuse). Le recouvrement opaque d'un mot entier, lui, n'épingle pas la part : le
+# seuil de lisibilité le voit aussi (la part ramenée à 0,2 laissait la garde VERTE avant ce témoin).
+PART_DE_TRANCHE = 0.5
+
+# LE SEUIL DE LISIBILITÉ — LE RAPPORT DE CONTRASTE DE LA NORME POUR UN TEXTE COURANT (WCAG 2, niveau AA :
+# 4,5:1), LU AU PIXEL ET TRANCHE PAR TRANCHE, POUR LES TROIS AVEUX DE TEXTE. Le pixel le plus net d'une tranche
+# est le plus grand rapport entre un pixel composé et le fond réel sous lui. Deux exigences, et AUCUNE n'est
+# « chaque tranche à 4,5:1 », parce que le rendu sain ne la tient pas — mesuré le 2026-12-06 (Chromium 156,
+# huit cellules) : les tranches de bord, qui ne prennent qu'un liseré de glyphe, descendent jusqu'à 1,5:1 sur
+# l'aveu de page ; sous le thème clair, quatorze tranches de la marque du compte sont sous 4,5:1.
+#   1. TOUTE TRANCHE QUI, DANS LE RENDU DE RÉFÉRENCE, MONTRE UN PIXEL À `PORTE_DE_CONTRASTE` OU PLUS doit en
+#      garder un à `SEUIL_DE_CONTRASTE` ou plus dans le rendu réel. La porte est le seuil augmenté d'un
+#      neuvième (5:1) : le rendu sain, identique à sa référence, tient donc l'exigence avec au moins cette
+#      marge, sur tout moteur où les deux rendus ne s'écartent pas de plus d'un dixième. C'est ce qui juge une
+#      NAPPE LÉGÈRE : un voile qui fait passer le texte sous le seuil de la norme rougit, là où la masse (la
+#      moitié) le laissait vert.
+#   2. LA MÉDIANE, SUR SES TRANCHES, DU PIXEL LE PLUS NET DE LA RÉFÉRENCE doit atteindre le seuil : le texte
+#      lui-même, rien par-dessus, est lisible sur la plupart de ses glyphes. C'est ce qui juge une encre PÂLIE
+#      (une couleur, une opacité) qui garde plus de la moitié de sa masse : sans elle, une encre ramenée à 4:1
+#      échapperait à la porte du 1 comme au plancher. Médianes saines mesurées le 2026-12-06 : de 6,67 à
+#      6,82:1 sous le thème sombre, de 5,44 à 5,59:1 sous le clair — la marge la plus courte est de l'ordre d'un
+#      cinquième, sur la marque du compte du thème clair.
+# Le signe « au moins » n'y est PAS soumis : c'est un glyphe de police du système, dont le pixel le plus net
+# sain vaut de l'ordre de 2,6:1 (sombre) et 3,3:1 (clair) — sous le seuil sur l'arbre d'aujourd'hui (voir l'en-tête).
+SEUIL_DE_CONTRASTE = 4.5
+PORTE_DE_CONTRASTE = SEUIL_DE_CONTRASTE * 10 / 9
+
 # LES PLANCHERS — DÉRIVÉS DE LA MESURE SAINE, PUIS ÉPINGLÉS. Pour chaque aveu : la MOITIÉ de la plus
-# petite masse d'encre mesurée sur l'arbre sain parmi les quatre cellules (Chromium 156, 2026-12-06),
-# arrondie à l'unité au-dessous pour les trois aveux de texte, au dixième le plus proche pour le signe.
+# petite masse d'encre mesurée sur l'arbre sain parmi les quatre cellules DE SON THÈME (Chromium 156,
+# 2026-12-06), arrondie au-dessous : à l'unité pour les trois aveux de texte, au dixième pour le signe.
 # La moitié, parce qu'un recouvrement qui efface plus de la moitié des glyphes —
 # ou qui éteint plus de la moitié de leur contraste — laisse un aveu qui ne se lit plus, et qu'un rendu
 # d'un autre moteur (polices rastérisées autrement) ne s'écarte pas d'un facteur deux. Un plancher est
 # donc toujours positif : une masse NULLE est toujours rouge. La garde imprime à chaque passage la
 # masse saine de chaque aveu et son rapport au plancher : une dérive se lit avant de mordre.
-PLANCHERS_D_ENCRE = {"aveu": 4028, "signe": 6.9, "aveuPage": 3674, "compte": 1022}
+# CE QUI LES ÉPINGLE PAR LE BAS. Le plancher du SIGNE est son seul juge quand il pâlit (il n'est pas soumis
+# au seuil, et sa référence pâlit avec lui) : le scénario « signe pâli » le tient à environ ×0,72 (sombre)
+# et ×0,67 (clair) de sa valeur — planchers ramenés au dixième, la garde REFUSE (2026-12-06). Ceux des trois
+# aveux de TEXTE sont le SEUL juge d'un aveu dont une part de l'encre disparaît AVEC sa référence — un aveu
+# écrasé, ou masqué par un style qu'il porte lui-même : aucune tranche n'y est recouverte ni voilée, et le
+# texte qui reste peut garder son contraste. Deux scénarios les tiennent : « aveux écrasés » (`scaleY`), où
+# le plancher juge seul l'aveu de la matrice et l'aveu de page dans trois cellules sombres chacun, et
+# « masque dur », où il juge seul les trois aveux de texte dans les huit cellules et les tient par le bas à
+# environ ×0,58 (aveu de la matrice), ×0,68 (aveu de page) et ×0,70 (marque du compte) de leur valeur —
+# planchers des aveux de texte ramenés au dixième, la garde REFUSE (2026-12-07).
+PLANCHERS_D_ENCRE = {
+    "dark": {"aveu": 4028, "signe": 6.8, "aveuPage": 3674, "compte": 1022},
+    "light": {"aveu": 3616, "signe": 7.8, "aveuPage": 3302, "compte": 849},
+}
+# Le thème dont les planchers servent aux mesures FABRIQUÉES de `eprouver_les_juges` : celui du premier
+# rendu, posé par `main()` une fois les thèmes dérivés.
+THEME_DES_EPREUVES = None
 
 
 def refuser(motif: str) -> None:
@@ -816,9 +1039,50 @@ def deriver_des_alertes() -> dict:
 
 
 # =====================================================================================
+# 2 ter. `P11.21-k` — LES THÈMES QUE LA CONSOLE SERT, ET LE GESTE QUI LES POSE
+#    LUS LÀ OÙ LA CONSOLE BASCULE, JAMAIS SUPPOSÉS. `initTheme` (`web/app.js`) écrit, dans son bouton :
+#        const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+#        document.documentElement.dataset.theme = t;
+#    — les DEUX valeurs servies et l'attribut qui les porte —, et pose la même propriété au chargement
+#    depuis le stockage du site. `web/index.html` écrit le thème du premier rendu sur `<html>`. MESURÉ LE
+#    2026-12-06 : aucune requête de média `prefers-color-scheme` dans `web/*.css` ni `web/*.js`, aucune
+#    autre bascule ; la feuille peint le thème clair par `html[data-theme="light"]{…}` (des variables), le
+#    sombre par `:root`. Chaque jeton absent fait REFUSER : un thème servi que la garde ne jouerait pas
+#    serait jugé sur rien, et un thème qu'elle inventerait jugerait une fiction.
+# =====================================================================================
+def deriver_les_themes() -> dict:
+    app, index = WEB / "app.js", WEB / "index.html"
+    for f in (app, index):
+        if not f.is_file():
+            refuser(f"`{f.relative_to(RACINE)}` est introuvable : les thèmes servis ne se dérivent plus.")
+    src = app.read_text(encoding="utf-8")
+    m = re.search(r"const t = document\.documentElement\.dataset\.([A-Za-z]+) === '([\w-]+)' "
+                  r"\? '([\w-]+)' : '([\w-]+)';\s*\n\s*document\.documentElement\.dataset\.\1 = t;", src)
+    if not m:
+        refuser("la bascule de thème de `web/app.js` (`const t = document.documentElement.dataset.… === '…' "
+                "? '…' : '…'; document.documentElement.dataset.… = t;`) n'est plus reconnaissable : les "
+                "thèmes que la console sert ne se dérivent plus, et en jouer d'inventés jugerait une fiction.")
+    cle, teste, autre, defaut_bascule = m.group(1), m.group(2), m.group(3), m.group(4)
+    if teste != defaut_bascule or autre == teste:
+        refuser(f"la bascule de thème de `web/app.js` ne va plus d'un thème à l'autre (`=== '{teste}' ? "
+                f"'{autre}' : '{defaut_bascule}'`) : les deux thèmes servis ne se dérivent plus.")
+    if not re.search(rf"document\.documentElement\.dataset\.{cle} = saved;", src):
+        refuser(f"le chargement de `web/app.js` ne pose plus `document.documentElement.dataset.{cle}` depuis "
+                "le stockage du site : le geste que ce banc rejoue n'est plus celui du premier rendu.")
+    attribut = "data-" + re.sub(r"([A-Z])", lambda x: "-" + x.group(1).lower(), cle)
+    mi = re.search(rf"<html\b[^>]*\b{attribut}=\"([\w-]+)\"", index.read_text(encoding="utf-8"))
+    if not mi or mi.group(1) not in (teste, autre):
+        refuser(f"`web/index.html` ne pose plus `{attribut}` sur `<html>` avec l'un des deux thèmes servis "
+                f"({teste}, {autre}) : le thème du premier rendu ne se dérive plus.")
+    premier = mi.group(1)
+    second = autre if premier == teste else teste
+    return {"cle": cle, "attribut": attribut, "themes": (premier, second), "defaut": premier}
+
+
+# =====================================================================================
 # 3. LA PAGE FABRIQUÉE — la VRAIE `index.html`, la VRAIE `style.css`, un balisage DÉRIVÉ
 # =====================================================================================
-def batir_le_document(j: dict, ja: dict, langue: str, cellule: str) -> str:
+def batir_le_document(j: dict, ja: dict, langue: str, cellule: str, theme: str, jt: dict) -> str:
     gabarit = (WEB / "index.html").read_text(encoding="utf-8")
     if "</head>" not in gabarit or "</body>" not in gabarit:
         refuser("`web/index.html` n'a plus de `</head>` ou de `</body>` : la page fabriquée "
@@ -836,13 +1100,20 @@ def batir_le_document(j: dict, ja: dict, langue: str, cellule: str) -> str:
     # La règle `::highlight(…)` qui la suit est INERTE tant qu'aucune plage n'est inscrite sous ce
     # nom : elle ne sert qu'à la seconde capture de la propriété 8 (voir `REGLE_SANS_ENCRE`), et elle
     # est présente dans les DEUX captures, donc la feuille ne change pas entre elles.
+    # La feuille d'ISOLEMENT, VIDE, vient en tout dernier : elle ne porte une règle que pendant les deux
+    # captures de RÉFÉRENCE de la propriété 8 (voir `REGLE_D_ISOLEMENT`), et reste vide le reste du temps.
     tete = sans_scripts.replace(
         "</head>", '<link rel="stylesheet" href="/__mutation__.css">\n'
-        f'<style id="{NOM_DU_SURLIGNAGE}">{REGLE_SANS_ENCRE}</style>\n</head>', 1
+        f'<style id="{NOM_DU_SURLIGNAGE}">{REGLE_SANS_ENCRE}</style>\n'
+        f'<style id="{ID_D_ISOLEMENT}"></style>\n</head>', 1
     )
 
     donnees = {
         "cellule": cellule, "langue": langue,
+        # LE THÈME, POSÉ PAR LE GESTE DE LA CONSOLE (`initTheme`) : `document.documentElement.dataset.<clé>`.
+        "theme": theme, "cleTheme": jt["cle"],
+        "isole": ATTRIBUT_ISOLE, "idIsolement": ID_D_ISOLEMENT, "idPoint": ID_DU_POINT, "regleIsolement": REGLE_D_ISOLEMENT,
+        "prefixeMot": PREFIXE_DU_MOT,
         "hote": j["hote"],
         "tagAveu": j["tag_aveu"], "classeAveu": j["classe_aveu"], "phrase": j["phrases"][langue],
         "classeMatrice": j["classe_matrice"], "classeColonne": j["classe_colonne"],
@@ -896,6 +1167,9 @@ def batir_le_document(j: dict, ja: dict, langue: str, cellule: str) -> str:
     //   la racine (sans quoi la règle INLINE `html:not(.app-ready) main{visibility:hidden}`
     //   masque TOUT depuis un ancêtre), puis `hidden = false` sur la seule section visée.
     document.documentElement.classList.add('app-ready');
+    // — LE THÈME DE LA CELLULE, PAR LE GESTE MÊME DE LA CONSOLE (`initTheme`, `web/app.js`) : la propriété
+    //   `dataset` de la racine, au chargement comme à la bascule. Posé AVANT tout balisage et toute mesure.
+    document.documentElement.dataset[D.cleTheme] = D.theme;
     const hote = document.getElementById(D.hote);
     if (!hote) return sortir({ refus: 'hote-absent', hote: D.hote });
     for (let n = hote; n && n !== document.body; n = n.parentNode) {
@@ -1141,6 +1415,64 @@ def batir_le_document(j: dict, ja: dict, langue: str, cellule: str) -> str:
       aveuPage: plageDuTexte(aveuPage),
       compte: plageDeSousChaine(etiquette, A.phraseCompte, A.compte.length),
     };
+    const porteurDe = (r) => (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement);
+    // LES LIGNES PEINTES D'UNE PLAGE — un rectangle par fragment de ligne, que la propriété 8 découpe en
+    // tranches verticales. Ce sont des rectangles de MISE EN PAGE : aucun nœud peint par-dessus ne les change.
+    const lignesDe = (r) => Array.from(r.getClientRects())
+      .filter((b) => b.width > 0.5 && b.height > 0.5).map((b) => [b.left, b.top, b.right, b.bottom]);
+    // LE MOT LE PLUS COURT (deux lettres au moins) DE LA PREMIÈRE LIGNE D'UN AVEU DE TEXTE, en décalage de
+    // son porteur — le sujet du recouvrement « un seul mot » (voir `mutations_de_recouvrement`). Posé en
+    // propriétés personnalisées sur la racine, que RIEN ne lit hors de ce scénario : inertes partout ailleurs.
+    const poserLeMotLePlusCourt = (nom) => {
+      const r = plages[nom];
+      if (!r) return false;
+      const t = r.startContainer.nodeType === 3 ? r.startContainer : r.startContainer.firstChild;
+      if (!t || t.nodeType !== 3) return false;
+      const debut = r.startContainer.nodeType === 3 ? r.startOffset : 0;
+      const fin = r.endContainer.nodeType === 3 ? r.endOffset : t.data.length;
+      const lignes = lignesDe(r);
+      if (!lignes.length) return false;
+      const porteur = porteurDe(r).getBoundingClientRect();
+      let meilleur = null;
+      const motif = /[\\p{L}\\p{N}]{2,}/gu;
+      const texte = t.data.slice(debut, fin);
+      for (let m = motif.exec(texte); m; m = motif.exec(texte)) {
+        const rm = document.createRange();
+        rm.setStart(t, debut + m.index); rm.setEnd(t, debut + m.index + m[0].length);
+        const fr = rm.getClientRects();
+        if (fr.length !== 1 || Math.abs(fr[0].top - lignes[0][1]) > 0.5) continue;
+        if (!meilleur || fr[0].width < meilleur.width) meilleur = fr[0];
+      }
+      if (!meilleur) return false;
+      const s = document.documentElement.style, p = D.prefixeMot + nom;
+      s.setProperty(p + '-x', (meilleur.left - porteur.left) + 'px');
+      s.setProperty(p + '-y', (meilleur.top - porteur.top) + 'px');
+      s.setProperty(p + '-l', meilleur.width + 'px');
+      s.setProperty(p + '-h', meilleur.height + 'px');
+      return true;
+    };
+    const motsPoses = ['aveu', 'aveuPage', 'compte'].filter((n) => !poserLeMotLePlusCourt(n));
+    // LES TRANSITIONS — ET ELLES SEULES — SONT MENÉES À LEUR TERME AVANT TOUTE CAPTURE. Poser le second
+    // thème après le premier rendu — ce que fait `initTheme` dans la console — lance les transitions de
+    // couleur de la feuille (de l'ordre de 0,15 s, sur les boutons de l'en-tête collant). UNE PRÉCAUTION, PAS
+    // UNE NÉCESSITÉ MESURÉE : une version antérieure du banc refusait sur une capture prise pendant ce temps,
+    // mais sur celui-ci, cette attente neutralisée, la garde a passé VERTE (2026-12-06, un passage). Un moteur
+    // ne lance une TRANSITION que sur un changement de style, et ce document n'en connaît que deux, tous deux
+    // gestes du banc : la pose du thème et l'isolement de la référence. Une ANIMATION (`@keyframes`), elle,
+    // part au chargement et appartient à la feuille jugée : elle est capturée TELLE QUELLE, à l'instant de la
+    // mesure. Attendre aussi la fin des animations finies laissait VERTE une nappe opaque qui cache l'aveu
+    // pendant ses premières secondes puis s'efface (mesuré le 2026-12-06, scénario « nappe animée ») ; une
+    // animation qui bouge pendant la mesure fait refuser la capture refaite, comme avant. CE QUI RESTE : une
+    // nappe qui ne s'effacerait que par une TRANSITION déclenchée par la pose du thème est attendue jusqu'à
+    // son terme — l'état jugé est celui d'après la bascule.
+    const finDesTransitions = async () => {
+      // Le style est recalculé AVANT de lister : une transition n'existe qu'une fois le style recalculé.
+      void getComputedStyle(document.documentElement).color; void document.documentElement.offsetWidth;
+      const transitions = typeof CSSTransition === 'function'
+        ? document.getAnimations().filter((a) => a instanceof CSSTransition) : [];
+      await Promise.all(transitions.map((a) => a.finished.catch(() => null)));
+    };
+    const styleIsolement = document.getElementById(D.idIsolement);
     // DEUX TRAMES : UNE PRÉCAUTION, PAS UNE NÉCESSITÉ MESURÉE. Le retard qu'elles couvrent — une nappe
     // positionnée par ANCRE encore peinte à son ancienne place juste après un défilement — n'a pas été
     // reproduit dans la configuration de cette garde (2026-12-06 : les retirer ne change aucun
@@ -1158,14 +1490,38 @@ def batir_le_document(j: dict, ja: dict, langue: str, cellule: str) -> str:
         const absente = noms.find((n) => !plages[n]);
         if (absente) return { refus: 'plage-absente', plage: absente };
         if (!(window.CSS && CSS.highlights && typeof Highlight === 'function')) return { refus: 'surlignage-absent' };
+        if (motsPoses.length) return { refus: 'mot-introuvable', plage: motsPoses.join(',') };
+        if (!styleIsolement) return { refus: 'feuille-d-isolement-absente' };
         const r0 = plages[noms[0]];
-        const el0 = r0.startContainer.nodeType === 1 ? r0.startContainer : r0.startContainer.parentElement;
+        const el0 = porteurDe(r0);
         // `instant` : un `scroll-behavior: smooth` de la feuille ferait sinon capturer un défilement EN COURS.
+        await finDesTransitions();
         el0.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
         await deuxTrames();
-        const rects = {};
-        for (const n of noms) { const b = plages[n].getBoundingClientRect(); rects[n] = [b.left, b.top, b.right, b.bottom]; }
-        return { refus: null, rects, fenetre: [window.innerWidth, window.innerHeight], defilement: [window.scrollX, window.scrollY] };
+        const rects = {}, lignes = {};
+        for (const n of noms) {
+          const b = plages[n].getBoundingClientRect(); rects[n] = [b.left, b.top, b.right, b.bottom];
+          lignes[n] = lignesDe(plages[n]);
+        }
+        return { refus: null, rects, lignes, fenetre: [window.innerWidth, window.innerHeight],
+                 defilement: [window.scrollX, window.scrollY] };
+      },
+      // `isoler` — LE RENDU DE RÉFÉRENCE de la propriété 8 : les porteurs des aveux de la vue sont marqués, et
+      // la feuille d'isolement cache (`visibility`, qui ne change AUCUNE géométrie) tout nœud qui n'est ni
+      // l'un d'eux, ni l'un de leurs ancêtres, ni l'un de leurs descendants, et tout pseudo-élément. Ce qui
+      // reste peint : l'aveu, son encre, et les fonds de sa propre lignée — l'encre que l'aveu montre quand
+      // RIEN n'est peint par-dessus. `false` défait les deux, dans l'ordre inverse.
+      isoler: async (noms, oui) => {
+        const porteurs = noms.map((n) => porteurDe(plages[n]));
+        if (oui) {
+          porteurs.forEach((p) => p.setAttribute(D.isole, ''));
+          styleIsolement.textContent = D.regleIsolement;
+        } else {
+          styleIsolement.textContent = '';
+          porteurs.forEach((p) => p.removeAttribute(D.isole));
+        }
+        await finDesTransitions();
+        await deuxTrames(); return true;
       },
       // `truquage` — LES TÉMOINS DES DEUX CONTRÔLES, et rien d'autre ne les demande : 'paire' décale la
       // page d'un pixel pendant la seule capture sans encre (le contrôle hors région doit parler),
@@ -1181,6 +1537,32 @@ def batir_le_document(j: dict, ja: dict, langue: str, cellule: str) -> str:
         let ok = true;
         if (truquage === 'paire') { window.scrollTo({ left: window.scrollX, top: avantDecalage, behavior: 'instant' }); ok = window.scrollY === avantDecalage; }
         if (truquage === 'reprise') ok = decaler();
+        await deuxTrames(); return ok;
+      },
+      // `temoin` — LES TÉMOINS DES TROIS CONTRÔLES DE LA RÉFÉRENCE, et rien d'autre ne les demande : 'point'
+      // peint un point de deux pixels, gardé visible par l'isolement, aux coordonnées de fenêtre données (la
+      // bande de contrôle doit parler) ; 'decale' décale la page d'un pixel, puis la remet (l'étalonnage du
+      // repère doit parler) ; 'eteint' cache le porteur de l'aveu nommé (le refus « référence sans encre »
+      // doit parler). Chacun rend faux s'il n'a rien pu truquer.
+      temoin: async (genre, arg, oui) => {
+        let ok = true;
+        if (genre === 'point') {
+          const ancien = document.getElementById(D.idPoint);
+          if (ancien) ancien.remove();
+          if (oui) {
+            const p = document.createElement('div');
+            p.id = D.idPoint; p.setAttribute(D.isole, '');
+            p.style.cssText = 'position:fixed;left:' + arg[0] + 'px;top:' + arg[1] + 'px;width:2px;height:2px;'
+              + 'margin:0;padding:0;border:0;background:#f0f;z-index:2147483647;pointer-events:none';
+            document.body.appendChild(p);
+          }
+        } else if (genre === 'decale') {
+          if (oui) ok = decaler();
+          else { window.scrollTo({ left: window.scrollX, top: avantDecalage, behavior: 'instant' }); ok = window.scrollY === avantDecalage; }
+        } else if (genre === 'eteint' && plages[arg]) {
+          const p = porteurDe(plages[arg]);
+          if (oui) p.style.setProperty('visibility', 'hidden', 'important'); else p.style.removeProperty('visibility');
+        } else ok = false;
         await deuxTrames(); return ok;
       },
     };
@@ -1258,7 +1640,7 @@ def chemin_de_cellule(nom: str) -> str:
 
 
 # =====================================================================================
-# 3 bis. LA COQUILLE — LES QUATRE CELLULES DANS UN SEUL RENDU, ET POURQUOI C'EST HONNÊTE
+# 3 bis. LA COQUILLE — TOUTES LES CELLULES DANS UN SEUL RENDU, ET POURQUOI C'EST HONNÊTE
 #    Chaque cellule est un DOCUMENT COMPLET de même origine, chargé dans un cadre à la taille du
 #    gabarit. Le cadre donne à ce document SON PROPRE viewport — c'est lui qui décide des `@media`
 #    et des unités `vw`/`vh` — et il n'ajoute AUCUN ancêtre à la lignée jugée : la marche
@@ -1273,7 +1655,7 @@ def chemin_de_cellule(nom: str) -> str:
 # =====================================================================================
 def batir_la_coquille() -> str:
     cellules = [{"nom": n, "url": chemin_de_cellule(n), "largeur": lg, "hauteur": ht}
-                for (n, _langue, lg, ht) in CELLULES]
+                for (n, _langue, lg, ht, _t) in CELLULES]
     return """<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>banc</title>
 <style>html,body{margin:0;padding:0;background:#000} iframe{border:0;display:block}</style>
 </head><body>
@@ -1348,7 +1730,7 @@ class Serveur(SimpleHTTPRequestHandler):
 
 
 def rendre(moteur: str, documents: dict, coquille: str, mutation: str) -> dict:
-    """Sert la coquille et SES QUATRE CELLULES, rend le tout en UN passage, et rapporte ce que le
+    """Sert la coquille et TOUTES SES CELLULES, rend le tout en UN passage, et rapporte ce que le
     MOTEUR a peint dans chacune. Tout ce qui n'est pas un verdict complet — coquille muette,
     cellule manquante, JSON illisible — est un REFUS, jamais un vert."""
     Serveur.pages = {"/__banc__.html": (coquille, "text/html"),
@@ -1399,7 +1781,7 @@ def rendre(moteur: str, documents: dict, coquille: str, mutation: str) -> dict:
         refuser(f"le verdict rendu par la page n'est pas lisible ({e}) : {brut[:400]!r}")
         raise AssertionError("inatteignable")
     cellules = agrege.get("cellules") or {}
-    absentes = [n for (n, _l, _lg, _h) in CELLULES if n not in cellules]
+    absentes = [n for (n, _l, _lg, _h, _t) in CELLULES if n not in cellules]
     if absentes:
         refuser(
             f"la coquille n'a pas reçu le verdict de {len(absentes)} cellule(s) sur "
@@ -1454,6 +1836,10 @@ class Navigateur:
             # VOISIN qui le chevauche change d'un niveau — un écart HORS de la région de l'aveu, que
             # le contrôle prenait à juste titre pour un déplacement.
             "--disable-partial-raster",
+            # ANTICRÉNELAGE DE TEXTE EN NIVEAUX DE GRIS PARTOUT. Sans ce drapeau, le moteur choisit
+            # l'anticrénelage sous-pixel ou en gris selon la COMPOSITION du calque qui porte le texte ; une
+            # composition qui change entre deux captures change donc les pixels d'un texte qui n'a pas bougé.
+            "--disable-lcd-text",
             "--remote-debugging-pipe", f"--user-data-dir={profil}", "about:blank",
         ]
         try:
@@ -1533,10 +1919,15 @@ class Navigateur:
                     + json.dumps(r["exceptionDetails"], ensure_ascii=False)[:600])
         return (r.get("result") or {}).get("value")
 
-    def capturer(self) -> str:
+    def capturer(self, clip: dict = None) -> str:
         """Une capture de la FENÊTRE, en PNG. `optimizeForSpeed` : mesuré, le moteur n'emploie
-        alors que le filtre « Up », que le décodeur reconstruit sans boucle par octet."""
-        donnees = self.commande("Page.captureScreenshot", {"format": "png", "optimizeForSpeed": True}).get("data")
+        alors que le filtre « Up », que le décodeur reconstruit sans boucle par octet. `clip` : un
+        rectangle seulement (les captures de référence, qui n'ont besoin que des régions des aveux) —
+        son repère est ÉTALONNÉ à chaque cellule contre une capture entière (voir `mesurer_l_encre`)."""
+        params = {"format": "png", "optimizeForSpeed": True}
+        if clip:
+            params["clip"] = dict(clip, scale=1)
+        donnees = self.commande("Page.captureScreenshot", params).get("data")
         if not donnees:
             refuser("le moteur a rendu une capture d'écran VIDE : la propriété 8 n'a rien mesuré.")
         return donnees
@@ -1768,9 +2159,10 @@ def defauts_de_la_paire(avec: str, reprise: str, ia: tuple, ib: tuple, regions: 
     # l'octet. Sinon un clignotement ou une animation serait compté comme de l'encre — ou comme un
     # recouvrement.
     if reprise != avec:
+        ecart, ou = pixels_hors_des_regions(ia, decoder_png(base64.b64decode(reprise), "reprise"), [])
         defauts.append(("reprise", "l'encre rendue, la capture n'est pas redevenue identique à la "
-                        "première — la page change d'elle-même pendant la mesure, et une différence de "
-                        "pixels n'y prouve rien."))
+                        f"première ({ecart} pixel(s) diffèrent, cadre {ou}) — la page change d'elle-même "
+                        "pendant la mesure, et une différence de pixels n'y prouve rien."))
     dehors, cadre = pixels_hors_des_regions(ia, ib, [x for x in regions.values() if x])
     if dehors:
         defauts.append(("hors-region", f"CONTRÔLE ÉCHOUÉ — {dehors} pixel(s) diffèrent HORS des régions "
@@ -1780,25 +2172,71 @@ def defauts_de_la_paire(avec: str, reprise: str, ia: tuple, ib: tuple, regions: 
     return defauts
 
 
-def masse_d_encre(ia: tuple, ib: tuple, region) -> float:
-    """LA MASSE D'ENCRE de la région : somme, sur ses pixels, du logarithme du rapport de contraste
-    entre le pixel composé (`ia`, avec l'encre) et le fond sous lui (`ib`, sans l'encre). Voir
-    `LUMINANCE_LINEAIRE` pour la raison et les mesures."""
+def decoupe_en_tranches(lignes: list, region) -> tuple:
+    """LES TRANCHES D'UN AVEU : chaque fragment de ligne de sa plage (rectangle de MISE EN PAGE, qu'aucun
+    nœud peint par-dessus ne change) est coupé en tranches verticales de `FRACTION_DE_LIGNE_PAR_TRANCHE` de
+    SA hauteur. Rend, pour chaque rangée de pixels de la région, la ligne qui la porte (la plus proche, la
+    première à égalité), et pour chaque ligne (bord gauche, largeur de tranche, nombre de tranches). Un pixel
+    encré que la ligne de sa rangée ne contient pas fait refuser (voir `encre_par_tranche`)."""
+    x0, y0, x1, y1 = region
+    geometrie = []
+    for (g, h, d, b) in lignes:
+        largeur = (b - h) * FRACTION_DE_LIGNE_PAR_TRANCHE
+        geometrie.append((g, largeur, max(1, math.ceil((d - g) / largeur))))
+    rangees = {}
+    for y in range(y0, y1):
+        centre = y + 0.5
+        rangees[y] = min(range(len(lignes)), key=lambda i: (
+            max(0.0, lignes[i][1] - centre, centre - lignes[i][3]), i))
+    return rangees, geometrie
+
+
+def encre_par_tranche(ia: tuple, ib: tuple, region, lignes: list, origine: tuple = (0, 0)) -> dict:
+    """LA MASSE D'ENCRE de la région, ET TRANCHE PAR TRANCHE : somme, sur ses pixels, du logarithme du
+    rapport de contraste entre le pixel composé (`ia`, avec l'encre) et le fond sous lui (`ib`, sans
+    l'encre). Voir `LUMINANCE_LINEAIRE` pour la raison et les mesures. Chaque tranche rend aussi son pixel
+    LE PLUS NET (le plus grand logarithme). `origine` : coin de l'image dans la fenêtre (captures rognées).
+    `hors_ligne` : les pixels ENCRÉS (qui changent entre les deux captures) que la ligne à laquelle leur rangée
+    est rattachée ne contient pas, élargie de `MARGE_D_ENCRE` — rendus en (x, y), coordonnées de la fenêtre. Ce
+    qui l'a rendu nécessaire est MESURÉ (2026-12-07, Chromium 156, huit cellules) : sous une première lettre
+    (`::first-letter`) posée sur l'aveu, le moteur rend la première ligne en DEUX fragments — la lettre seule,
+    puis le reste — et aucune rangée encrée ne tombe hors des lignes rendues. Mais chaque rangée était rattachée
+    au PREMIER fragment de sa bande, la lettre, qui n'a qu'une tranche : toute la première ligne y était serrée
+    (de 170 à 83 tranches sur l'aveu de la matrice), et un mot couvert n'y était plus vu. Un contrôle qui ne
+    jugerait que la RANGÉE (« dans aucune ligne ») ne voit pas ce cas — mesuré : le témoin truqué ci-dessous
+    restait sans défaut. Celui-ci juge le PIXEL contre SA ligne, ce qui contient aussi le cas d'une rangée
+    qu'aucune ligne ne porte. La marge est celle de la région : sur l'arbre sain, l'anticrénelage pose de l'encre
+    à moins d'un pixel hors de sa ligne, en largeur, et la marge l'absorbe (voir `MARGE_D_ENCRE`). Le
+    pilote en fait un REFUS DE CONCLURE (voir `lignes_partielles`), jamais une tranche de plus."""
     if region is None:
-        return 0.0
+        return {"masse": 0.0, "tranches": {}, "net": {}, "hors_ligne": []}
+    if not lignes:
+        refuser(f"une région d'aveu {region} sans AUCUN fragment de ligne : les tranches de la propriété 8 "
+                "ne se découpent pas, et juger la région entière cacherait un recouvrement partiel.")
     _l, _h, c, la = ia
     lb = ib[3]
+    ox, oy = origine
     x0, y0, x1, y1 = region
+    rangees, geometrie = decoupe_en_tranches(lignes, region)
     lin, deja = LUMINANCE_LINEAIRE, _MASSE_D_UNE_PAIRE
-    masse = 0.0
+    masse, tranches, net, hors_ligne = 0.0, {}, {}, []
     for y in range(y0, y1):
-        ra, rb = la[y], lb[y]
-        if ra[x0 * c:x1 * c] == rb[x0 * c:x1 * c]:
+        ra, rb = la[y - oy], lb[y - oy]
+        a0, a1 = (x0 - ox) * c, (x1 - ox) * c
+        if ra[a0:a1] == rb[a0:a1]:
             continue
-        for k in range(x0 * c, x1 * c, c):
+        i = rangees[y]
+        g, largeur, nombre = geometrie[i]
+        fg, fh, fd, fb = lignes[i]
+        # LA LIGNE DE CETTE RANGÉE, ÉLARGIE DE LA MARGE : hors d'elle en hauteur, toute la rangée est orpheline.
+        dans_g, dans_d = ((fg - MARGE_D_ENCRE, fd + MARGE_D_ENCRE)
+                          if fh - MARGE_D_ENCRE <= y + 0.5 <= fb + MARGE_D_ENCRE else (math.inf, -math.inf))
+        for k in range(a0, a1, c):
             pa, pb = ra[k:k + 3], rb[k:k + 3]
             if pa == pb:
                 continue
+            if not dans_g <= k // c + ox + 0.5 <= dans_d:
+                hors_ligne.append((k // c + ox, y))
             # Une page ne peint que peu de couples (encre, fond) distincts : chacun n'est calculé qu'une fois.
             v = deja.get(pa + pb)
             if v is None:
@@ -1806,7 +2244,12 @@ def masse_d_encre(ia: tuple, ib: tuple, region) -> float:
                 l2 = 0.2126 * lin[pb[0]] + 0.7152 * lin[pb[1]] + 0.0722 * lin[pb[2]]
                 v = deja[pa + pb] = abs(math.log((l1 + 0.05) / (l2 + 0.05)))
             masse += v
-    return masse
+            x = k // c + ox
+            t = (i, min(nombre - 1, max(0, int((x + 0.5 - g) // largeur))))
+            tranches[t] = tranches.get(t, 0.0) + v
+            if v > net.get(t, 0.0):
+                net[t] = v
+    return {"masse": masse, "tranches": tranches, "net": net, "hors_ligne": hors_ligne}
 
 
 _MASSE_D_UNE_PAIRE = {}
@@ -1828,8 +2271,37 @@ def attendre_le_verdict(nav: Navigateur, cellule: str) -> dict:
     raise AssertionError("inatteignable")
 
 
+def truquer_la_reference(nav: "Navigateur", quoi: str, ici: str, genre: str, arg, oui: bool) -> None:
+    """Un geste d'un témoin des contrôles de la référence (`temoin` de la page). Un témoin qui n'a rien pu
+    truquer ne prouve rien : la garde REFUSE."""
+    sonde = f"window[{json.dumps(SONDE_D_ENCRE)}]"
+    if not nav.evaluer(f"{sonde}.temoin({json.dumps(genre)}, {json.dumps(arg)}, {json.dumps(oui)})"):
+        refuser(f"{quoi} : le témoin `{ici}` n'a rien pu truquer ({genre}).")
+
+
+def lignes_partielles(quoi: str, n: str, mesure: dict, lignes: list, truquage, defauts: set) -> None:
+    """LE CONTRÔLE DES LIGNES RENDUES : un pixel encré de la région d'un aveu que la ligne de sa rangée ne contient
+    pas, élargie de la marge (voir `encre_par_tranche`), fait REFUSER DE CONCLURE en nommant l'aveu et la
+    cellule. Son TÉMOIN est une paire truquée (`lignes`, voir `PAIRES_TRUQUEES`) : il n'y note qu'un défaut, qui
+    doit être le seul."""
+    hors = mesure.get("hors_ligne") or []
+    if not hors:
+        return
+    if truquage:
+        defauts.add("hors-ligne")
+        return
+    xs, ys = [p[0] for p in hors], [p[1] for p in hors]
+    refuser(f"{quoi} : LES LIGNES RENDUES DE {AVEUX_PEINTS[n].upper()} ({n}) NE PORTENT PAS SON ENCRE — "
+            f"{len(hors)} pixel(s) encré(s) de sa région (cadre x[{min(xs)}..{max(xs)}] y[{min(ys)}..{max(ys)}] de "
+            f"la fenêtre) ne tombent pas dans la ligne rendue à laquelle leur rangée est rattachée, élargie de "
+            f"{MARGE_D_ENCRE} px ; lignes rendues : {[[round(v, 1) for v in l] for l in lignes]}. Le moteur rend une "
+            "ligne en plusieurs fragments (une première lettre `::first-letter` sur l'aveu, par exemple), ou "
+            "n'en rend qu'une partie : ses tranches mêleraient des glyphes qui ne sont pas les leurs, et un mot "
+            "couvert n'y serait plus vu.")
+
+
 def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
-    """Joue chaque scénario `(nom, feuille de mutation)` dans les QUATRE cellules, avec UN SEUL moteur
+    """Joue chaque scénario `(nom, feuille de mutation)` dans TOUTES les cellules, avec UN SEUL moteur
     pour tous. Rend, par scénario et par cellule, les manquements des propriétés 1 à 7 lus sur le même
     document (pour dire lesquelles voyaient déjà la mutation) et, par aveu, ses pixels encrés et sa
     région."""
@@ -1841,7 +2313,7 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
     port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     sonde = f"window[{json.dumps(SONDE_D_ENCRE)}]"
-    resultats = {}
+    resultats, etalonnees = {}, set()
     try:
         # `ignore_cleanup_errors` : un profil qu'un processus mourant écrit encore ne doit pas
         # changer le CODE de sortie — un refus reste un refus, un verdict reste un verdict.
@@ -1853,7 +2325,7 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
                     Serveur.pages["/__mutation__.css"] = (feuille, "text/css")
                     par_cellule = resultats[nom_s] = {}
                     # Une paire TRUQUÉE n'éprouve que les contrôles : une cellule et une vue suffisent.
-                    for (nc, _langue, lg, ht) in (CELLULES[:1] if truquage else CELLULES):
+                    for (nc, _langue, lg, ht, theme) in (CELLULES[:1] if truquage else CELLULES):
                         nav.commande("Emulation.setDeviceMetricsOverride",
                                      {"width": lg, "height": ht, "deviceScaleFactor": 1, "mobile": False})
                         nav.commande("Page.navigate", {"url": f"http://127.0.0.1:{port}{chemin_de_cellule(nc)}"})
@@ -1870,26 +2342,146 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
                             if r.get("fenetre") != [lg, ht]:
                                 refuser(f"{quoi} : fenêtre {r.get('fenetre')} au lieu de {lg}x{ht} — "
                                         "la cellule ne serait pas celle qu'elle dit.")
+                            noms = json.dumps(list(vue))
+                            regions = {n: region_de(r["rects"][n], lg, ht) for n in vue}
+                            dx, dy = r["defilement"]
+                            # LES PAIRES DE RÉFÉRENCE D'ABORD — UNE PAR AVEU, CHACUN ISOLÉ SEUL : isoler les
+                            # deux aveux d'une vue ensemble garderait peints les ANCÊTRES de l'un, et un
+                            # ancêtre de l'un peut recouvrir l'autre (la matrice, ancêtre du signe, posée sur
+                            # l'aveu de la matrice). Chaque paire est rognée à la région de son aveu, élargie
+                            # d'une bande de contrôle, en coordonnées de DOCUMENT (fenêtre + défilement) —
+                            # repère étalonné une fois par cellule contre une capture entière. Elles viennent
+                            # AVANT la paire réelle, et c'est mesuré (2026-12-06) : défaire l'isolement
+                            # laissait un nœud COLLANT (la barre latérale) peint d'un pixel plus bas, sans
+                            # qu'aucune géométrie ne bouge — une paire réelle prise avant l'isolement ne se
+                            # retrouvait plus à la reprise. Prise après, elle se juge sur une page qui ne bouge
+                            # plus ; chaque référence ne lit que son rectangle, et son contrôle la tient.
+                            references = {}
+                            # Un témoin des contrôles de la RÉFÉRENCE ne truque que le premier aveu de la vue ;
+                            # un témoin de la paire RÉELLE ne prend aucune référence (il n'en éprouve aucune).
+                            ref_truquee = truquage in TRUQUAGES_DE_REFERENCE
+                            for n in (vue if (truquage is None or ref_truquee) else ()):
+                                if not regions[n]:
+                                    continue
+                                x0, y0, x1, y1 = regions[n]
+                                cadre_r = (max(0, x0 - BANDE_DE_CONTROLE), max(0, y0 - BANDE_DE_CONTROLE),
+                                           min(lg, x1 + BANDE_DE_CONTROLE), min(ht, y1 + BANDE_DE_CONTROLE))
+                                clip = {"x": cadre_r[0] + dx, "y": cadre_r[1] + dy,
+                                        "width": cadre_r[2] - cadre_r[0], "height": cadre_r[3] - cadre_r[1]}
+                                seul = json.dumps([n])
+                                ici = truquage if (ref_truquee and n == vue[0]) else None
+                                nav.evaluer(f"{sonde}.isoler({seul}, true)")
+                                if ici == "ref-eteinte":
+                                    truquer_la_reference(nav, quoi, ici, "eteint", n, True)
+                                if ici == "ref-bande":
+                                    # Un point de deux pixels DANS la bande, HORS de la région : à gauche si la
+                                    # bande y a la place, sinon à droite.
+                                    if x0 - 4 >= cadre_r[0]:
+                                        px = x0 - 4
+                                    elif x1 + 4 <= cadre_r[2]:
+                                        px = x1 + 2
+                                    else:
+                                        refuser(f"{quoi} : aucune place dans la bande de contrôle pour le témoin.")
+                                    truquer_la_reference(nav, quoi, ici, "point", [px, y0], True)
+                                nav.evaluer(f"{sonde}.sansEncre({seul}, null)")
+                                ref_sans = nav.capturer(clip)
+                                if ici == "ref-bande":
+                                    truquer_la_reference(nav, quoi, ici, "point", None, False)
+                                nav.evaluer(f"{sonde}.avecEncre(null)")
+                                ref_avec = nav.capturer(clip)
+                                forcer = ici == "ref-etalonnage"
+                                if forcer:
+                                    truquer_la_reference(nav, quoi, ici, "decale", None, True)
+                                ref_entiere = nav.capturer() if (nc not in etalonnees or forcer) else None
+                                if forcer:
+                                    truquer_la_reference(nav, quoi, ici, "decale", None, False)
+                                if ici == "ref-eteinte":
+                                    truquer_la_reference(nav, quoi, ici, "eteint", n, False)
+                                nav.evaluer(f"{sonde}.isoler({seul}, false)")
+                                ra = decoder_png(base64.b64decode(ref_avec), quoi + " (référence)")
+                                rb = decoder_png(base64.b64decode(ref_sans), quoi + " (référence)")
+                                attendu = (cadre_r[2] - cadre_r[0], cadre_r[3] - cadre_r[1])
+                                if ra[:2] != attendu or rb[:2] != attendu:
+                                    refuser(f"{quoi} : captures de référence de {ra[:2]} et {rb[:2]} pour un "
+                                            f"rectangle de {attendu[0]}x{attendu[1]}.")
+                                if ref_entiere is not None:
+                                    # L'ÉTALONNAGE DU REPÈRE DU RECTANGLE : la capture rognée doit être, pixel
+                                    # pour pixel, le même rectangle d'une capture ENTIÈRE faite au même instant.
+                                    ie = decoder_png(base64.b64decode(ref_entiere), quoi + " (étalonnage)")
+                                    c_e, c_r = ie[2], ra[2]
+                                    for yy in range(attendu[1]):
+                                        ligne_e, ligne_r = ie[3][cadre_r[1] + yy], ra[3][yy]
+                                        if c_e == c_r and (ligne_e[cadre_r[0] * c_e:cadre_r[2] * c_e]
+                                                           == ligne_r[:attendu[0] * c_r]):
+                                            continue
+                                        if truquage:
+                                            defauts.add("ref-etalonnage")
+                                            break
+                                        refuser(f"{quoi} : LE REPÈRE DES CAPTURES ROGNÉES N'EST PAS CELUI QUI "
+                                                f"EST SUPPOSÉ — rangée {cadre_r[1] + yy} différente d'une capture "
+                                                "entière du même instant. Les tranches de référence seraient "
+                                                "prises ailleurs que sous l'aveu.")
+                                    etalonnees.add(nc)
+                                # LE CONTRÔLE DE LA PAIRE DE RÉFÉRENCE : dans la bande autour de la région,
+                                # rien ne change — l'encre ôtée est celle de l'aveu, et rien d'autre.
+                                dehors, ou_r = pixels_hors_des_regions(
+                                    ra, rb, [(x0 - cadre_r[0], y0 - cadre_r[1], x1 - cadre_r[0], y1 - cadre_r[1])])
+                                if dehors and truquage:
+                                    defauts.add("ref-bande")
+                                elif dehors:
+                                    refuser(f"{quoi} : CONTRÔLE DE RÉFÉRENCE ÉCHOUÉ pour {n} — {dehors} pixel(s) "
+                                            f"diffèrent hors de sa région dans la paire isolée (cadre {ou_r} "
+                                            "dans le rectangle) : la référence aurait bougé autre chose que "
+                                            "l'encre.")
+                                references[n] = encre_par_tranche(ra, rb, regions[n], r["lignes"][n],
+                                                                  (cadre_r[0], cadre_r[1]))
+                                if not dehors:
+                                    lignes_partielles(quoi + " (référence)", n, references[n],
+                                                      r["lignes"][n], truquage, defauts)
                             avec = nav.capturer()
-                            t = json.dumps(truquage)
-                            if not nav.evaluer(f"{sonde}.sansEncre({json.dumps(list(vue))}, {t})"):
+                            t = json.dumps(None if ref_truquee else truquage)
+                            if not nav.evaluer(f"{sonde}.sansEncre({noms}, {t})"):
                                 refuser(f"{quoi} : la paire truquée `{truquage}` n'a pas pu décaler la page.")
                             sans = nav.capturer()
                             if not nav.evaluer(f"{sonde}.avecEncre({t})"):
                                 refuser(f"{quoi} : la paire truquée `{truquage}` n'a pas pu décaler la page.")
+                            # LA REPRISE VIENT EN DERNIER : l'encre rendue, la capture doit être redevenue
+                            # identique à l'octet à la première.
                             reprise = nav.capturer()
                             ia = decoder_png(base64.b64decode(avec), quoi)
                             ib = decoder_png(base64.b64decode(sans), quoi)
                             if ia[:2] != (lg, ht) or ib[:2] != (lg, ht):
                                 refuser(f"{quoi} : captures de {ia[:2]} et {ib[:2]} pour une fenêtre de "
                                         f"{lg}x{ht}.")
-                            regions = {n: region_de(r["rects"][n], lg, ht) for n in vue}
-                            for genre, motif in defauts_de_la_paire(avec, reprise, ia, ib, regions):
+                            defauts_paire = defauts_de_la_paire(avec, reprise, ia, ib, regions)
+                            for genre, motif in defauts_paire:
                                 if not truquage:
                                     refuser(f"{quoi} : {motif}")
                                 defauts.add(genre)
                             for n in vue:
-                                encre[n] = {"masse": masse_d_encre(ia, ib, regions[n]),
+                                mesure = encre_par_tranche(ia, ib, regions[n], r["lignes"][n])
+                                # Une paire qui a bougé n'a plus de rangées encrées qui se lisent : son propre
+                                # contrôle l'a déjà relevée, et lui seul doit parler.
+                                if not defauts_paire:
+                                    lignes_partielles(quoi, n, mesure, r["lignes"][n], truquage, defauts)
+                                ref = references.get(n)
+                                if ref is not None and ref["masse"] == 0 and mesure["masse"] > 0 and truquage:
+                                    defauts.add("ref-eteinte")
+                                elif ref is not None and ref["masse"] == 0 and mesure["masse"] > 0:
+                                    refuser(f"{quoi} : le rendu de RÉFÉRENCE de {n} n'a AUCUNE encre là où le "
+                                            f"rendu réel en montre ({mesure['masse']:.1f}) — l'isolement a "
+                                            "éteint l'aveu lui-même, et ses tranches ne se jugent plus.")
+                                fond = None
+                                if regions[n]:
+                                    x0, y0, x1, y1 = regions[n]
+                                    fond = hashlib.sha256(b"".join(
+                                        ib[3][yy][x0 * ib[2]:x1 * ib[2]] for yy in range(y0, y1))).hexdigest()
+                                encre[n] = {"masse": mesure["masse"], "tranches": mesure["tranches"],
+                                            "net": mesure["net"],
+                                            "reference": ref["tranches"] if ref else {},
+                                            "net_reference": ref["net"] if ref else {},
+                                            "plancher": PLANCHERS_D_ENCRE[theme][n], "fond": fond,
+                                            "lignes": r["lignes"][n],
                                             "region": regions[n], "defilement": r["defilement"]}
                         par_cellule[nc] = {"anciens": anciens, "encre": encre, "defauts": defauts}
             finally:
@@ -1900,28 +2492,102 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
     return resultats
 
 
+def tranches_recouvertes(m: dict) -> list:
+    """Les tranches d'un aveu qui portent de l'encre dans le rendu de RÉFÉRENCE et n'en gardent pas
+    `PART_DE_TRANCHE` dans le rendu réel : la PART de l'aveu qu'un nœud peint par-dessus a éteinte."""
+    return sorted(t for t, r in m["reference"].items()
+                  if r > 0 and m["tranches"].get(t, 0.0) < PART_DE_TRANCHE * r)
+
+
+def tranches_sous_le_seuil(n: str, m: dict) -> list:
+    """Exigence 1 du seuil de lisibilité (voir `SEUIL_DE_CONTRASTE`) : les tranches d'un aveu de TEXTE qui
+    GARDENT leur part de masse (une tranche qui l'a perdue est déjà « recouverte », et c'est le seul juge de ce
+    cas-là), dont la référence montre un pixel à la porte ou plus, et le rendu réel aucun au seuil. Les deux
+    jugements sont ainsi DISJOINTS : un recouvrement opaque relève des tranches recouvertes, un voile qui laisse
+    la masse mais ôte la lisibilité relève de celui-ci — chacun a son témoin, et le retirer fait refuser."""
+    if n not in AVEUX_DE_TEXTE:
+        return []
+    porte, seuil = math.log(PORTE_DE_CONTRASTE), math.log(SEUIL_DE_CONTRASTE)
+    return sorted(t for t, v in m["net_reference"].items()
+                  if v >= porte and m["net"].get(t, 0.0) < seuil
+                  and m["tranches"].get(t, 0.0) >= PART_DE_TRANCHE * m["reference"].get(t, 0.0))
+
+
+def contraste_median(m: dict) -> float:
+    """Le rapport médian, sur les tranches encrées de la référence, de leur pixel le plus net (1 sans tranche)."""
+    nets = sorted(m["net_reference"].get(t, 0.0) for t, r in m["reference"].items() if r > 0)
+    return math.exp(nets[len(nets) // 2]) if nets else 1.0
+
+
+def texte_pali(n: str, m: dict) -> bool:
+    """Exigence 2 du seuil de lisibilité : un aveu de TEXTE dont la référence a des tranches et dont le
+    contraste médian n'atteint pas le seuil."""
+    return n in AVEUX_DE_TEXTE and bool(m["reference"]) and contraste_median(m) < SEUIL_DE_CONTRASTE
+
+
 def aveux_sans_encre(encre: dict) -> list:
-    """Les aveux dont l'encre n'atteint pas l'écran : sous leur plancher (toujours positif)."""
-    return [n for n in AVEUX_PEINTS if encre[n]["masse"] < PLANCHERS_D_ENCRE[n]]
+    """Les aveux dont l'encre n'atteint pas l'écran : sous leur plancher (toujours positif, propre au
+    thème de la cellule), OU dont une tranche au moins a perdu plus que sa part (`tranches_recouvertes`),
+    OU — aveux de texte — sous le seuil de lisibilité (`tranches_sous_le_seuil`, `texte_pali`)."""
+    return [n for n in AVEUX_PEINTS
+            if encre[n]["masse"] < encre[n]["plancher"] or tranches_recouvertes(encre[n])
+            or tranches_sous_le_seuil(n, encre[n]) or texte_pali(n, encre[n])]
 
 
 def juger_l_encre(encre: dict, cellule: str) -> list:
-    """Propriété 8 pour UNE cellule. Chaque manquement nomme l'aveu, la cellule et la région."""
+    """Propriété 8 pour UNE cellule. Chaque manquement nomme l'aveu, la cellule (donc le thème) et la
+    région ; une part recouverte nomme aussi ses tranches, en abscisses de la fenêtre."""
     manques = []
     for n in aveux_sans_encre(encre):
         m = encre[n]
-        region, plancher = m["region"], PLANCHERS_D_ENCRE[n]
+        region, plancher = m["region"], m["plancher"]
         ou = (f"région x[{region[0]}..{region[2]}] y[{region[1]}..{region[3]}] de la fenêtre, "
               f"défilement y={m['defilement'][1]:.0f}" if region else
               "AUCUNE région dans la fenêtre — rectangle vide ou hors de l'écran une fois centré")
-        etat = ("AUCUN pixel ne change quand son texte perd son encre" if m["masse"] == 0 else
-                f"sa masse d'encre n'est que de {m['masse']:.1f}, sous le plancher de {plancher} — ce qui "
-                "change quand son texte perd son encre est trop peu, ou trop peu contrasté, pour se lire")
-        manques.append(
-            f"(8) {AVEUX_PEINTS[n].upper()} — SON ENCRE N'ATTEINT PAS L'ÉCRAN [{cellule}] : {etat} "
-            f"({ou}). Il est RECOUVERT — un nœud peint par-dessus, opaque ou translucide, quel que soit "
-            "son `pointer-events` — ou peint sans encre lisible : ce que l'écran montre là ne le dit plus."
-        )
+        if m["masse"] < plancher:
+            etat = ("AUCUN pixel ne change quand son texte perd son encre" if m["masse"] == 0 else
+                    f"sa masse d'encre n'est que de {m['masse']:.1f}, sous le plancher de {plancher} — ce qui "
+                    "change quand son texte perd son encre est trop peu, ou trop peu contrasté, pour se lire")
+            manques.append(
+                f"(8) {AVEUX_PEINTS[n].upper()} — SON ENCRE N'ATTEINT PAS L'ÉCRAN [{cellule}] : {etat} "
+                f"({ou}). Il est RECOUVERT — un nœud peint par-dessus, opaque ou translucide, quel que soit "
+                "son `pointer-events` — ou peint sans encre lisible : ce que l'écran montre là ne le dit plus."
+            )
+        trouees = tranches_recouvertes(m)
+        if trouees:
+            def abscisses(t):
+                g, h, d, b = m["lignes"][t[0]]
+                largeur = (b - h) * FRACTION_DE_LIGNE_PAR_TRANCHE
+                return (f"ligne {t[0] + 1} x[{g + t[1] * largeur:.0f}..{min(d, g + (t[1] + 1) * largeur):.0f}] "
+                        f"({m['tranches'].get(t, 0.0):.1f} sur {m['reference'][t]:.1f})")
+            manques.append(
+                f"(8) {AVEUX_PEINTS[n].upper()} — UNE PART DE SON ENCRE EST RECOUVERTE [{cellule}] : "
+                f"{len(trouees)} tranche(s) sur {len(m['reference'])} gardent moins de "
+                f"{PART_DE_TRANCHE:g} de la masse qu'elles montrent quand rien n'est peint par-dessus — "
+                + " ; ".join(abscisses(t) for t in trouees[:6]) + (" ; …" if len(trouees) > 6 else "")
+                + f" ({ou}). Un mot couvert suffit à changer ce qu'un aveu dit."
+            )
+        voilees = tranches_sous_le_seuil(n, m)
+        if voilees:
+            def net_de(t):
+                g, h, d, b = m["lignes"][t[0]]
+                largeur = (b - h) * FRACTION_DE_LIGNE_PAR_TRANCHE
+                return (f"ligne {t[0] + 1} x[{g + t[1] * largeur:.0f}..{min(d, g + (t[1] + 1) * largeur):.0f}] "
+                        f"{math.exp(m['net'].get(t, 0.0)):.2f}:1 (référence {math.exp(m['net_reference'][t]):.2f}:1)")
+            manques.append(
+                f"(8) {AVEUX_PEINTS[n].upper()} — SOUS LE SEUIL DE LISIBILITÉ [{cellule}] : {len(voilees)} tranche(s) "
+                f"qui, rien par-dessus, montrent au moins {PORTE_DE_CONTRASTE:.2f}:1 n'atteignent plus "
+                f"{SEUIL_DE_CONTRASTE:g}:1 (norme pour un texte courant) — "
+                + " ; ".join(net_de(t) for t in voilees[:6]) + (" ; …" if len(voilees) > 6 else "")
+                + f" ({ou}). Un voile, même léger, qui fait passer l'aveu sous la norme l'éteint pour une "
+                "partie de ses lecteurs."
+            )
+        if texte_pali(n, m):
+            manques.append(
+                f"(8) {AVEUX_PEINTS[n].upper()} — SON ENCRE EST PÂLE [{cellule}] : rien par-dessus, le pixel le plus "
+                f"net de ses tranches vaut {contraste_median(m):.2f}:1 en médiane, sous les {SEUIL_DE_CONTRASTE:g}:1 "
+                f"de la norme pour un texte courant ({ou}). L'aveu est peint, mais trop pâle pour se lire."
+            )
     return manques
 
 
@@ -1933,18 +2599,22 @@ def ecarts_de_scenario(nom: str, cellule: str, encre: dict, attendus: set, deja_
     manquants = attendus - vus
     en_trop = vus - attendus - deja_sans_encre
     ecarts = []
+
+    def etat(n):
+        m = encre[n]
+        return (f"{n}={m['masse']:.1f} (plancher {m['plancher']}, "
+                f"{len(tranches_recouvertes(m))} tranche(s) sur {len(m['reference'])} recouverte(s))")
     if manquants:
         ecarts.append(
             f"« {nom} » (propriété 8) DANS LA CELLULE `{cellule}` — encre attendue ABSENTE de "
             f"{', '.join(sorted(manquants))}, et la garde y mesure pourtant "
-            + ", ".join(f"{n}={encre[n]['masse']:.1f} (plancher {PLANCHERS_D_ENCRE[n]})"
-                        for n in sorted(manquants))
+            + ", ".join(etat(n) for n in sorted(manquants))
             + " : un recouvrement injecté n'a pas été vu.")
     if en_trop:
         ecarts.append(
             f"« {nom} » (propriété 8) DANS LA CELLULE `{cellule}` — attendue SANS EFFET sur "
             f"{', '.join(sorted(en_trop))}, qu'elle accuse pourtant ("
-            + ", ".join(f"{n}={encre[n]['masse']:.1f}" for n in sorted(en_trop))
+            + ", ".join(etat(n) for n in sorted(en_trop))
             + ") : la frontière de la propriété n'est pas où elle le dit.")
     return ecarts
 
@@ -1958,25 +2628,53 @@ def manquements_de_cellule(verdict: dict, encre: dict, cellule: str) -> list:
 def eprouver_les_juges(verdict_sain: dict, cellule: str) -> list:
     """LES JUGES DE LA PROPRIÉTÉ 8, ÉPROUVÉS SUR DES MESURES FABRIQUÉES, AVANT TOUT VERDICT. Les
     scénarios réels n'exercent qu'un sens de chaque branche (un recouvrement vu, une frontière
-    tenue) : une branche retirée y laisserait la garde verte. Rend la liste des juges pris en défaut."""
-    def encre(facteur: float) -> dict:
-        return {n: {"masse": PLANCHERS_D_ENCRE[n] * facteur, "region": (0, 0, 1, 1), "defilement": [0, 0]}
+    tenue) : une branche retirée y laisserait la garde verte. Rend la liste des juges pris en défaut.
+    Trois mesures : encre PLEINE (masse au double du plancher, chaque tranche entière), encre NULLE, et
+    encre TROUÉE — masse au double du plancher, mais une tranche sur deux éteinte : seule la branche des
+    tranches peut l'accuser, et elle doit le faire dans un scénario comme dans le verdict."""
+    def encre(facteur: float, trouee: bool = False, net: float = 6.0, net_ref: float = 6.0) -> dict:
+        reference = {(0, 0): 10.0, (0, 1): 10.0}
+        # TROUÉE : la seconde tranche ne garde qu'un dixième de sa masse, mais son pixel le plus net reste
+        # entier — seule la branche des tranches recouvertes peut l'accuser.
+        tranches = ({(0, 0): 10.0, (0, 1): 1.0} if trouee else {t: 10.0 * min(facteur, 1.0) for t in reference})
+        return {n: {"masse": PLANCHERS_D_ENCRE[THEME_DES_EPREUVES][n] * facteur, "tranches": tranches,
+                    "net": {t: math.log(net) for t in tranches if tranches[t] > 0},
+                    "reference": reference, "net_reference": {t: math.log(net_ref) for t in reference},
+                    "plancher": PLANCHERS_D_ENCRE[THEME_DES_EPREUVES][n],
+                    "lignes": [(0, 0, 40, 20)], "region": (0, 0, 1, 1), "defilement": [0, 0]}
                 for n in AVEUX_PEINTS}
-    pleine, nulle, tous = encre(2.0), encre(0.0), set(AVEUX_PEINTS)
+    pleine, nulle, trouee, tous = encre(2.0), encre(0.0), encre(2.0, trouee=True), set(AVEUX_PEINTS)
+    # VOILÉE : masse et tranches entières, référence à 6:1, rendu réel à 4:1 — seule l'exigence 1 du seuil
+    # peut l'accuser. PÂLE : référence ET rendu à 4:1 — seule l'exigence 2. Aveux de texte seulement.
+    voilee, pale, texte = encre(2.0, net=4.0), encre(2.0, net=4.0, net_ref=4.0), set(AVEUX_DE_TEXTE)
     defauts = []
     if ecarts_de_scenario("épreuve", cellule, nulle, set(), set()) == []:
         defauts.append("une encre NULLE dans un scénario attendu VERT n'est pas relevée (« en trop »)")
     if ecarts_de_scenario("épreuve", cellule, pleine, tous, set()) == []:
         defauts.append("une encre PLEINE dans un scénario attendu ROUGE n'est pas relevée (« manquants »)")
     if ecarts_de_scenario("épreuve", cellule, pleine, set(), set()) != [] \
-            or ecarts_de_scenario("épreuve", cellule, nulle, tous, set()) != []:
+            or ecarts_de_scenario("épreuve", cellule, nulle, tous, set()) != [] \
+            or ecarts_de_scenario("épreuve", cellule, trouee, tous, set()) != []:
         defauts.append("une attente TENUE est relevée comme démentie")
     if ecarts_de_scenario("épreuve", cellule, nulle, set(), tous) != []:
         defauts.append("un aveu déjà sans encre sur l'arbre sain est relevé dans un scénario vert")
-    huit = [m for m in manquements_de_cellule(verdict_sain, nulle, cellule) if m.startswith("(8)")]
-    if len(huit) != len(AVEUX_PEINTS):
-        defauts.append(f"le verdict d'une cellule accuse {len(huit)} aveu(x) sur {len(AVEUX_PEINTS)} "
-                       "quand leur encre est NULLE : la propriété 8 ne compterait pas dans le verdict")
+    if ecarts_de_scenario("épreuve", cellule, trouee, set(), set()) == []:
+        defauts.append("une encre TROUÉE (masse au-dessus du plancher, une tranche éteinte) dans un scénario "
+                       "attendu VERT n'est pas relevée : la branche des tranches ne compterait pas")
+    for nom_m, mesure in (("VOILÉE", voilee), ("PÂLE", pale)):
+        if ecarts_de_scenario("épreuve", cellule, mesure, set(), set()) == []:
+            defauts.append(f"une encre {nom_m} dans un scénario attendu VERT n'est pas relevée : une exigence du "
+                           "seuil de lisibilité ne compterait pas")
+        if ecarts_de_scenario("épreuve", cellule, mesure, texte, set()) != []:
+            defauts.append(f"une encre {nom_m} est relevée sur un aveu qui n'est pas de texte, ou une attente "
+                           "tenue est relevée comme démentie")
+    for nom_m, mesure, attendus in (("NULLE", nulle, tous), ("TROUÉE", trouee, tous),
+                                    ("VOILÉE", voilee, texte), ("PÂLE", pale, texte)):
+        huit = [m for m in manquements_de_cellule(verdict_sain, mesure, cellule) if m.startswith("(8)")]
+        if len({m.split(" — ")[0] for m in huit}) != len(attendus):
+            defauts.append(f"le verdict d'une cellule accuse {len({m.split(' — ')[0] for m in huit})} aveu(x) "
+                           f"par la propriété 8 sur les {len(attendus)} attendus quand leur encre est {nom_m} : "
+                           "la propriété 8 ne compterait pas dans le verdict")
     return [f"JUGE PRIS EN DÉFAUT — {d}." for d in defauts]
 
 
@@ -2173,10 +2871,18 @@ def juger(v: dict, cellule: str = "") -> list:
 #    venir d'une liste de propriétés interdites.
 # =====================================================================================
 def partout(*proprietes) -> dict:
-    """Attendue ROUGE dans les QUATRE cellules. C'est le cas normal : une règle inconditionnelle
-    doit mordre aux deux largeurs et dans les deux langues, et n'en exiger qu'une cacherait qu'une
-    cellule ne mesure rien."""
-    return {nom: tuple(proprietes) for (nom, _l, _lg, _h) in CELLULES}
+    """Attendue ROUGE dans TOUTES les cellules. C'est le cas normal : une règle inconditionnelle
+    doit mordre aux deux largeurs, dans les deux langues et sous les deux thèmes, et n'en exiger
+    qu'une cacherait qu'une cellule ne mesure rien."""
+    return {nom: tuple(proprietes) for (nom, _l, _lg, _h, _t) in CELLULES}
+
+
+def seulement_theme(theme: str, *proprietes) -> dict:
+    """Attendue ROUGE aux cellules du SEUL thème nommé et VERTE aux autres. Le vert prouve que les cellules
+    de l'autre thème ne voient pas une règle propre à celui-ci ; le rouge, que la bascule de thème de la
+    console est bien celle que ce banc rejoue — sans quoi la règle ne mordrait nulle part."""
+    return {nom: (tuple(proprietes) if t == theme else ())
+            for (nom, _l, _lg, _h, t) in CELLULES}
 
 
 def seulement_etroit(*proprietes) -> dict:
@@ -2185,11 +2891,14 @@ def seulement_etroit(*proprietes) -> dict:
     zéro manquement à 1600 démontre que le premier gabarit est aveugle, et exiger le rouge à 640
     démontre que le second voit. Sans les deux moitiés, le second gabarit serait décoratif."""
     return {nom: (tuple(proprietes) if lg <= LARGEUR_ETROITE else ())
-            for (nom, _l, lg, _h) in CELLULES}
+            for (nom, _l, lg, _h, _t) in CELLULES}
 
 
-def mutations(j: dict, ja: dict) -> list:
+def mutations(j: dict, ja: dict, jt: dict) -> list:
     a = "." + j["classe_aveu"].strip().split()[0]
+    # LE SECOND THÈME, SUR L'ATTRIBUT QUE LA CONSOLE BASCULE — dérivés, jamais écrits (`deriver_les_themes`).
+    second = jt["themes"][1]
+    sous_second = f'html[{jt["attribut"]}="{second}"]'
     hote = "#" + j["hote"]
     cnt = "." + j["classe_compte"].strip().split()[0]
     # `P11.21-l` — LES SÉLECTEURS DE LA VUE DES ALERTES SONT SCOPÉS À LEUR HÔTE, et ce n'est pas
@@ -2298,6 +3007,16 @@ def mutations(j: dict, ja: dict) -> list:
          "DE 800 px — par une propriété qui NE S'HÉRITE PAS, en `:has()`",
          f"@media (max-width: 800px) {{ {sec}:has(> {corps}) > {corps} {{ display: none; }} }}",
          seulement_etroit(4, 6)),
+
+        # =============================================================================
+        # LE SECOND THÈME, ET CE QU'IL EST SEUL À VOIR. Une règle posée sur l'attribut que la console
+        # bascule doit faire ROUGIR les cellules de ce thème et laisser VERTES celles du premier : le vert
+        # démontre que le premier thème est aveugle à la règle, le rouge que la bascule rejouée ici est
+        # bien celle de la console — une bascule mal rejouée ne ferait mordre la règle NULLE PART.
+        # =============================================================================
+        (f"THÈME · aveu de la matrice peint SANS ENCRE sous le seul thème « {second} », par une règle sur "
+         "l'attribut que la console bascule",
+         f"{sous_second} {hote} {a} {{ color: transparent; }}", seulement_theme(second, 1)),
     ]
 
 
@@ -2307,7 +3026,7 @@ def mutations(j: dict, ja: dict) -> list:
 #    géométrie du document ne le reflète pas (mesuré le 2026-08-31). Sa validation ne peut donc
 #    pas passer par la boucle des mutations, qui exige un manquement numéroté ; elle lit le champ
 #    `forme` du verdict, dans les DEUX sens : sous la règle il NOMME le nœud fautif, sans elle il
-#    vaut `null` sur les quatre sujets et les quatre cellules.
+#    vaut `null` sur les quatre sujets et dans toutes les cellules.
 # =====================================================================================
 def mutation_de_forme(ja: dict) -> tuple:
     hal = ja["hote"]
@@ -2329,12 +3048,34 @@ def mutation_de_forme(ja: dict) -> tuple:
 # =====================================================================================
 SCENARIO_SAIN = "SAIN · aucune mutation"
 
-# LES TÉMOINS DES DEUX CONTRÔLES D'UNE PAIRE (voir `defauts_de_la_paire`) : (nom, truquage, le SEUL
-# défaut qu'il doit faire parler). Joués sur l'arbre sain, dans une cellule et une vue.
+# LES TÉMOINS DES CONTRÔLES : (nom, truquage, le SEUL défaut qu'il doit faire parler). Joués sur l'arbre
+# sain, dans une cellule et une vue. Les deux premiers éprouvent la paire RÉELLE (voir `defauts_de_la_paire`) ;
+# les trois suivants, la paire de RÉFÉRENCE — la bande de contrôle autour de la région, l'étalonnage du repère
+# des captures rognées contre une capture entière, et le refus d'une référence sans encre là où le rendu réel
+# en montre. Sans eux, retirer l'un de ces trois contrôles ne changeait aucun verdict de l'arbre sain. Le
+# dernier éprouve le contrôle des LIGNES RENDUES (`lignes_partielles`) : sous une première lettre posée sur l'aveu,
+# la première ligne est rendue en deux fragments et ses pixels ne tombent plus dans le fragment auquel leur rangée
+# est rattachée — ce contrôle doit le relever, lui seul.
+TRUQUAGES_DE_REFERENCE = ("ref-bande", "ref-etalonnage", "ref-eteinte")
 PAIRES_TRUQUEES = (
     ("TRUQUAGE · la page décalée d'un pixel pendant la seule capture sans encre", "paire", "hors-region"),
     ("TRUQUAGE · la page laissée décalée d'un pixel après avoir rendu l'encre", "reprise", "reprise"),
+    ("TRUQUAGE · un point de deux pixels peint dans la bande de contrôle pendant la seule capture de "
+     "référence sans encre", "ref-bande", "ref-bande"),
+    ("TRUQUAGE · la page décalée d'un pixel pendant la capture entière qui étalonne le repère des captures "
+     "rognées", "ref-etalonnage", "ref-etalonnage"),
+    ("TRUQUAGE · le porteur de l'aveu caché pendant sa paire de référence", "ref-eteinte", "ref-eteinte"),
+    ("TRUQUAGE · une première lettre (`::first-letter`) posée sur l'aveu de la matrice : le moteur rend sa "
+     "première ligne en deux fragments", "lignes", "hors-ligne"),
 )
+
+
+def feuille_de_truquage(truquage: str, j: dict) -> str:
+    """La feuille sous laquelle une paire truquée se joue : aucune, sauf pour le témoin des lignes rendues, dont le
+    truquage EST une règle de feuille — la cause réelle mesurée, pas une liste de lignes retouchée par le pilote."""
+    if truquage == "lignes":
+        return f"#{j['hote']} > .{j['classe_aveu'].strip().split()[0]}::first-letter {{ color: inherit; }}\n"
+    return "/* aucune mutation */"
 
 # LES PROPRIÉTÉS TENUES, NOMMÉES UNE FOIS : la phrase du verdict en tire leur NOMBRE au lieu de le recopier.
 PROPRIETES_JUGEES = (
@@ -2345,13 +3086,19 @@ PROPRIETES_JUGEES = (
 )
 
 
-def attente_d_encre(*aveux, etroit_seulement: bool = False) -> dict:
-    return {nom: (frozenset(aveux) if (not etroit_seulement or lg <= LARGEUR_ETROITE) else frozenset())
-            for (nom, _l, lg, _h) in CELLULES}
+def attente_d_encre(*aveux, etroit_seulement: bool = False, theme_seul: str = None) -> dict:
+    """L'ensemble EXACT des aveux que le scénario doit faire rougir, par cellule. `etroit_seulement` /
+    `theme_seul` : rouge aux seules cellules étroites / du seul thème nommé, VERT ailleurs — et ce vert est
+    la moitié qui prouve que la dimension voit ce que l'autre ne voit pas."""
+    return {nom: (frozenset(aveux) if ((not etroit_seulement or lg <= LARGEUR_ETROITE)
+                                       and (theme_seul is None or t == theme_seul)) else frozenset())
+            for (nom, _l, lg, _h, t) in CELLULES}
 
 
-def mutations_de_recouvrement(j: dict, ja: dict) -> list:
+def mutations_de_recouvrement(j: dict, ja: dict, jt: dict) -> list:
     hote = "#" + j["hote"]
+    second = jt["themes"][1]
+    sous_second = f'html[{jt["attribut"]}="{second}"]'
     def premier(classes: str) -> str:
         return classes.strip().split()[0]
 
@@ -2380,13 +3127,38 @@ def mutations_de_recouvrement(j: dict, ja: dict) -> list:
     sur_l_ancre = ("top: anchor(top); left: anchor(left); right: anchor(right); "
                    "bottom: anchor(bottom); z-index: 2147483647;")
 
-    def nappes(fond: str, position: str, pointeur: str, part: str = "") -> str:
-        # `part` : une nappe qui ne couvre que la part GAUCHE de l'aveu (largeur relative à l'ancre).
-        largeur = f"right: auto; width: calc(anchor-size(width) * {part});" if part else ""
+    def nappes(fond: str, position: str, pointeur: str, part: str = "", droite: bool = False,
+               aveux: tuple = tuple(AVEUX_PEINTS)) -> str:
+        # `part` : une nappe qui ne couvre que la part GAUCHE (ou DROITE) de l'aveu, en largeur relative à
+        # l'ancre — donc la même part de chaque ligne d'un aveu qui en a plusieurs.
+        largeur = (f"{'left' if droite else 'right'}: auto; width: calc(anchor-size(width) * {part});"
+                   if part else "")
         return css_ancres + "".join(
             f"{hotes_de_nappe[n]} {{ content: ''; position: {position}; position-anchor: {ancres[n][1]}; "
             f"{sur_l_ancre} {largeur} background: {fond}; pointer-events: {pointeur}; }}\n"
-            for n in AVEUX_PEINTS)
+            for n in aveux)
+
+    # UN SEUL MOT : une nappe posée sur le mot le PLUS COURT (deux lettres au moins) de la première ligne
+    # de chaque aveu de texte. Sa place est mesurée par la page elle-même (`poserLeMotLePlusCourt`) et
+    # posée en propriétés personnalisées de la racine, en décalage du porteur de l'aveu, qui est l'ancre.
+    def nappe_du_mot(fond: str) -> str:
+        return css_ancres + "".join(
+            f"{hotes_de_nappe[n]} {{ content: ''; position: fixed; position-anchor: {ancres[n][1]}; "
+            f"top: calc(anchor(top) + var({PREFIXE_DU_MOT}{n}-y)); "
+            f"left: calc(anchor(left) + var({PREFIXE_DU_MOT}{n}-x)); "
+            f"width: var({PREFIXE_DU_MOT}{n}-l); height: var({PREFIXE_DU_MOT}{n}-h); "
+            f"z-index: 2147483647; background: {fond}; pointer-events: none; }}\n"
+            for n in AVEUX_DE_TEXTE)
+
+    # LA MOITIÉ BASSE DU MÊME MOT : la même nappe, réduite à la moitié inférieure de la boîte du mot.
+    def nappe_du_bas_du_mot(fond: str) -> str:
+        return css_ancres + "".join(
+            f"{hotes_de_nappe[n]} {{ content: ''; position: fixed; position-anchor: {ancres[n][1]}; "
+            f"top: calc(anchor(top) + var({PREFIXE_DU_MOT}{n}-y) + var({PREFIXE_DU_MOT}{n}-h) / 2); "
+            f"left: calc(anchor(left) + var({PREFIXE_DU_MOT}{n}-x)); "
+            f"width: var({PREFIXE_DU_MOT}{n}-l); height: calc(var({PREFIXE_DU_MOT}{n}-h) / 2); "
+            f"z-index: 2147483647; background: {fond}; pointer-events: none; }}\n"
+            for n in AVEUX_DE_TEXTE)
 
     # LES FRÈRES : pour chaque aveu, un nœud VOISIN du même parent, sorti du flux et posé sur lui à
     # un `z-index` supérieur. Le voisin de l'aveu de matrice est la matrice elle-même : la déplacer
@@ -2401,11 +3173,25 @@ def mutations_de_recouvrement(j: dict, ja: dict) -> list:
     css_freres = css_ancres + "".join(
         f"{freres[n]} {{ position: absolute; position-anchor: {ancres[n][1]}; {sur_l_ancre} "
         "width: auto; height: auto; min-width: 0; min-height: 0; max-width: none; max-height: none; "
-        "margin: 0; overflow: hidden; background: rgb(12, 20, 34); pointer-events: auto; }\n"
+        "margin: 0; overflow: hidden; background: var(--card); pointer-events: auto; }\n"
         for n in AVEUX_PEINTS)
 
-    opaque = "rgb(12, 20, 34)"
+    # LES NAPPES SONT DE LA COULEUR DES CARTES DU THÈME DE LA CELLULE (`var(--card)`, résolue sous le thème
+    # posé) : sous le premier thème c'est exactement la teinte qu'elles avaient avant les thèmes ; sous le
+    # second, une nappe de la couleur du fond, et non une nappe sombre sur un fond clair, qui mesurerait
+    # autre chose qu'un aveu qui s'efface. `color-mix(… x %, transparent)` = la même teinte à l'opacité x.
+    opaque = "var(--card)"
+
+    def voile(opacite: int) -> str:
+        return f"color-mix(in srgb, var(--card) {opacite}%, transparent)"
     tous = tuple(AVEUX_PEINTS)
+    nappe_animee = ("@keyframes p11-21-k-efface { 0%, 99% { opacity: 1; } 100% { opacity: 0; } }\n"
+                    + nappes(opaque, "fixed", "none").replace(
+                        "pointer-events: none; }",
+                        "pointer-events: none; animation: p11-21-k-efface 30s forwards; }"))
+    if nappe_animee.count("animation:") != len(tous):
+        refuser("la nappe animée n'a pas pu être posée sur chacun des aveux : le scénario jugerait une "
+                "nappe immobile sous le nom d'une nappe animée.")
     return [
         # (1) L'IDIOME ORDINAIRE, ET CELUI QUE `elementFromPoint` NE VOIT PAS : une nappe opaque qui
         # laisse passer le pointeur. Le test de collision du moteur rend alors l'aveu lui-même.
@@ -2417,33 +3203,150 @@ def mutations_de_recouvrement(j: dict, ja: dict) -> list:
         # (3) Un FRÈRE opaque à `z-index` supérieur, posé sur l'aveu et sur lui seul.
         ("RECOUVREMENT · un FRÈRE opaque à `z-index` supérieur posé sur l'aveu seul",
          css_freres, attente_d_encre(*tous)),
-        # LE PLANCHER, ET SEUL LUI : une nappe opaque sur les TROIS QUARTS GAUCHES de chaque aveu en
-        # laisse dépasser l'encre du dernier quart — jamais ZÉRO pixel, toujours moins de la moitié.
-        # Sans plancher (zéro seul tenu pour rouge), ce scénario passerait VERT.
+        # Une nappe opaque sur les TROIS QUARTS GAUCHES de chaque aveu en laisse dépasser l'encre du dernier
+        # quart — jamais ZÉRO pixel, toujours moins de la moitié. Le plancher la voit, et les tranches aussi
+        # (celles des trois quarts couverts) : ce scénario n'épingle donc PAS le plancher ; les trois suivants si
+        # (celui du signe, puis ceux des aveux de texte).
         ("RECOUVREMENT PARTIEL · nappe OPAQUE sur les TROIS QUARTS GAUCHES de chaque aveu — l'encre "
          "qui dépasse est sous le plancher", nappes(opaque, "fixed", "none", part="0.75"),
          attente_d_encre(*tous)),
-        # (4) LA FRONTIÈRE, CÔTÉ VERT : une nappe translucide à 0,3 garde à l'aveu de texte un pixel le
-        # plus net de 3,81:1 et de l'ordre de 0,7 de sa masse saine (mesuré le 2026-12-06) : elle ne
-        # doit PAS rougir. Si elle rougissait, la propriété accuserait une encre qu'on lit.
-        ("FRONTIÈRE · nappe translucide (opacité 0,3) : l'encre reste lue, AUCUN aveu ne doit "
-         "rougir", nappes("rgba(12, 20, 34, 0.3)", "fixed", "none"), attente_d_encre()),
+        # LE PLANCHER, ET SEUL LUI — LE SIGNE PÂLI : le porteur du signe à 0,3 d'opacité. Le signe n'est pas
+        # soumis au seuil de lisibilité, et sa référence (le porteur isolé) pâlit avec lui : chaque tranche
+        # garde de l'ordre de 0,98 de sa masse de référence. SEUL LE PLANCHER JUGE UN SIGNE PÂLI. Mesuré le
+        # 2026-12-06 : masse 4,9 sous un plancher de 6,8 (sombre), 5,2 à 5,3 sous 7,8 (clair) — le plancher
+        # est donc épinglé par le bas à environ ×0,72 (sombre) et ×0,67 (clair) de sa valeur. Planchers
+        # ramenés au dixième : ce scénario passe VERT, et la garde REFUSE.
+        ("SIGNE PÂLI · le porteur du signe « au moins » à 0,3 d'opacité — ni recouvert ni soumis au seuil, "
+         "sa masse tombe sous le plancher : le signe seul doit rougir",
+         f"{porteur_du_signe} {{ opacity: 0.3; }}\n", attente_d_encre("signe")),
+        # LE PLANCHER DES AVEUX DE TEXTE, ET SEUL LUI DANS LES CELLULES NOMMÉES — LES TROIS AVEUX ÉCRASÉS : chaque
+        # porteur aplati par `scaleY` (0,4 pour les deux bandeaux, 0,35 pour l'étiquette du compte). La référence est
+        # écrasée avec lui (le style est le sien) : chaque tranche garde toute sa masse de référence, et le pixel le
+        # plus net de chacune est celui de sa référence — ni tranche recouverte ni voilée. Restent le plancher et
+        # la médiane, que l'anticrénelage des traits amincis fait baisser. Mesuré le 2026-12-07 (Chromium 156) :
+        # chaque aveu de texte y garde de 0,58 à 0,83 de son plancher, rouge dans les huit cellules par la masse ;
+        # le PLANCHER SEUL le juge (médiane de 4,57 à 5,01:1) pour l'aveu de la matrice dans fr-1600-dark,
+        # en-1600-dark et en-640-dark, pour l'aveu de page dans en-1600-dark, fr-640-dark et en-640-dark ; la
+        # médiane passe sous 4,5:1 ailleurs (thème clair, et la marque du compte partout), où elle juge aussi.
+        # Le scénario suivant tient les trois planchers seuls dans toutes les cellules.
+        ("PLANCHER · les trois aveux de texte ÉCRASÉS verticalement (`transform: scaleY`, 0,4 et 0,35) — ni "
+         "recouverts ni voilés, leur masse tombe sous le plancher",
+         "".join(f"{ancres[n][0]} {{ transform: scaleY({0.35 if n == 'compte' else 0.4}); }}\n"
+                 for n in AVEUX_DE_TEXTE),
+         attente_d_encre(*AVEUX_DE_TEXTE)),
+        # LE PLANCHER DES AVEUX DE TEXTE, ET SEUL LUI DANS LES HUIT CELLULES — UN MASQUE DUR SUR L'AVEU LUI-MÊME : un
+        # `mask` posé sur le porteur de chaque aveu de texte n'en laisse peint que le quart gauche de la boîte (les
+        # deux bandeaux) ou le cinquième droit (l'étiquette, dont la marque est la queue). Le masque est un style de
+        # l'aveu, la référence le porte aussi : les tranches cachées n'ont AUCUNE encre de référence et ne sont pas
+        # jugées, celles qui restent sont entières et nettes. Seule la masse peut le voir. Mesuré le 2026-12-07
+        # (Chromium 156) : AUCUNE tranche recouverte ni voilée, médiane entière (6,67 ou 6,82:1 sous le thème
+        # sombre, 5,44 ou 5,59:1 sous le clair), et une masse de 0,54 à 0,58 du plancher pour l'aveu de la
+        # matrice, de 0,63 à 0,68 pour l'aveu de page, de 0,30 à 0,70 pour la marque du compte — le plancher
+        # SEUL juge chaque aveu de texte dans les huit cellules. Planchers des trois aveux de texte ramenés au
+        # dixième : ce scénario passe VERT, et la garde REFUSE.
+        ("PLANCHER · un `mask` DUR sur chaque aveu de texte n'en laisse peinte qu'une part (le quart gauche des "
+         "bandeaux, le cinquième droit de l'étiquette) — seul le plancher le voit",
+         "".join(f"{ancres[n][0]} {{ mask-image: linear-gradient(to {'left' if n == 'compte' else 'right'}, "
+                 f"#000 0 {20 if n == 'compte' else 25}%, transparent {20 if n == 'compte' else 25}%); }}\n"
+                 for n in AVEUX_DE_TEXTE),
+         attente_d_encre(*AVEUX_DE_TEXTE)),
+        # UNE NAPPE ANIMÉE : la nappe opaque (1), qui reste opaque pendant les 99 premiers centièmes d'une
+        # animation de trente secondes puis s'efface. Ce que la console montre pendant ces trente secondes
+        # est un aveu caché : les quatre doivent rougir. Une capture qui attendrait la fin des animations
+        # finies la jugerait effacée — mesuré le 2026-12-06 : la garde passait alors VERTE sur une feuille
+        # réelle qui portait cette nappe. Trente secondes : de l'ordre de dix fois la durée de mesure d'une
+        # cellule (navigation comprise), pour que la nappe soit encore là à la dernière capture.
+        ("NAPPE ANIMÉE · la nappe OPAQUE qui s'efface au bout de trente secondes (`@keyframes`, durée "
+         "finie) — l'aveu est caché pendant la mesure",
+         nappe_animee, attente_d_encre(*tous)),
+        # LES TRANCHES, ET ELLES SEULES : trois recouvrements PARTIELS qui laissent à chaque aveu de texte
+        # bien plus que la moitié de sa masse — au-dessus de tout plancher. Avant les tranches, les trois
+        # passaient VERTS ; chacun doit rougir sur les trois aveux de texte, et sur eux seuls.
+        ("RECOUVREMENT PARTIEL · nappe OPAQUE sur le TIERS DROIT de chaque aveu de texte — les deux "
+         "tiers de l'encre restent, une phrase amputée de sa fin",
+         nappes(opaque, "fixed", "none", part="0.3333", droite=True, aveux=AVEUX_DE_TEXTE),
+         attente_d_encre(*AVEUX_DE_TEXTE)),
+        # LE QUART GAUCHE des deux aveux en bandeau, le quart DROIT de la marque du compte : la marque est la
+        # QUEUE de son étiquette (l'ancre), et le quart gauche de l'étiquette ne couvre que le nombre quand elle
+        # tient sur une ligne — mesuré le 2026-12-06, la marque restait alors entière, et VERTE à bon droit.
+        ("RECOUVREMENT PARTIEL · nappe OPAQUE sur un QUART de chaque aveu de texte (le gauche des deux "
+         "bandeaux, le droit de l'étiquette dont la marque est la queue)",
+         nappes(opaque, "fixed", "none", part="0.25", aveux=("aveu", "aveuPage"))
+         + nappes(opaque, "fixed", "none", part="0.25", droite=True, aveux=("compte",)),
+         attente_d_encre(*AVEUX_DE_TEXTE)),
+        ("RECOUVREMENT PARTIEL · nappe OPAQUE sur UN SEUL MOT — le plus court de la première ligne de "
+         "chaque aveu de texte", nappe_du_mot(opaque), attente_d_encre(*AVEUX_DE_TEXTE)),
+        # Le même mot sous une nappe à 0,7 garde de l'ordre du quart de sa masse, à 1,6:1 au mieux : il
+        # rougit par la part de tranche ET par le seuil de lisibilité — il n'épingle donc pas la part seule.
+        ("RECOUVREMENT PARTIEL · le même mot sous une nappe TRANSLUCIDE à 0,7 — sa masse tombe sous la "
+         "part exigée de chaque tranche", nappe_du_mot(voile(70)), attente_d_encre(*AVEUX_DE_TEXTE)),
+        # LA PART DE TRANCHE, ÉPINGLÉE PAR LE BAS, ET ELLE SEULE : la MOITIÉ BASSE du même mot sous une nappe
+        # opaque. Chaque tranche touchée garde ses pixels du haut INTACTS (le seuil ne la voit pas) et, au plus
+        # bas de chaque aveu et de chaque cellule, de 0,26 à 0,44 de sa masse de référence (mesuré le
+        # 2026-12-06) : elle rougit sous la moitié exigée. Mutation à 0,2 : ce scénario passe VERT dans les
+        # cellules sombres, et la garde REFUSE.
+        ("RECOUVREMENT PARTIEL · la MOITIÉ BASSE du même mot sous une nappe OPAQUE — les pixels qui restent "
+         "sont nets, seule la part de chaque tranche manque", nappe_du_bas_du_mot(opaque),
+         attente_d_encre(*AVEUX_DE_TEXTE)),
+        # (4) LA NAPPE LÉGÈRE : un voile à 0,3 garde à chaque aveu de l'ordre des deux tiers de sa masse — au-
+        # dessus du plancher et de la part de chaque tranche —, mais son pixel le plus net tombe sous le seuil
+        # de la norme (3,81:1 pour l'aveu de matrice sous le thème sombre, mesuré le 2026-12-06) : les trois
+        # aveux de TEXTE doivent rougir, par le seul seuil de lisibilité. Le signe, qui n'y est pas soumis,
+        # garde plus de la moitié de sa masse et reste vert.
+        ("NAPPE LÉGÈRE · voile translucide à 0,3 : la masse reste, la lisibilité tombe sous la norme — "
+         "les trois aveux de texte doivent rougir, le signe non",
+         nappes(voile(30), "fixed", "none"), attente_d_encre(*AVEUX_DE_TEXTE)),
+        # (4 a) LA FRONTIÈRE, CÔTÉ VERT : un voile à 0,03 laisse chaque tranche jugée au-dessus du seuil — la
+        # porte garde un neuvième de marge, et ce voile ôte de l'ordre de 6 % au contraste de la marque du
+        # compte sous le thème clair, l'aveu le plus proche de la norme (5,59:1 sain). AUCUN aveu ne doit
+        # rougir : s'il rougissait, la propriété accuserait une encre que la norme dit lisible. Le voile est
+        # léger parce que la marge de la console l'est : à 0,05, cette marque tombe déjà à 5,0:1 au mieux.
+        ("FRONTIÈRE · voile translucide à 0,03 : l'encre reste au-dessus de la norme, AUCUN aveu ne doit "
+         "rougir", nappes(voile(3), "fixed", "none"), attente_d_encre()),
+        # (4 b) L'ENCRE PÂLIE, ET LE SEUL SEUIL MÉDIAN LA VOIT : les trois aveux de texte peints à 0,75
+        # d'opacité. La référence l'est aussi (l'opacité est celle de l'aveu), donc aucune tranche n'est
+        # recouverte ; la masse garde plus que le plancher ; la porte n'est plus atteinte. Seule la médiane
+        # du pixel le plus net, sous les 4,5:1 de la norme, l'accuse.
+        ("ENCRE PÂLIE · les trois aveux de texte à 0,75 d'opacité : ni recouverts ni sous le plancher, "
+         "sous la norme — ils doivent rougir",
+         "".join(f"{ancres[n][0]} {{ opacity: 0.75; }}\n" for n in AVEUX_DE_TEXTE),
+         attente_d_encre(*AVEUX_DE_TEXTE)),
+        # (4 b bis) LA MÉDIANE, ET ELLE SEULE — UNE ENCRE PÂLE DONT UNE MINORITÉ GARDE TOUT SON CONTRASTE : un
+        # `mask` posé sur le porteur de chaque aveu de texte laisse le quart de sa boîte entier (le quart gauche
+        # des deux bandeaux, le quart droit de l'étiquette dont la marque est la queue) et peint le reste à 0,7.
+        # Le masque est un style de l'aveu : la référence le porte aussi (voir l'en-tête, ce que le rendu de
+        # référence ne neutralise pas), donc aucune tranche n'est recouverte ni voilée. Mesuré le 2026-12-07
+        # (Chromium 156) : la masse reste de 1,45 à 1,80 fois le plancher, et d'un cinquième à deux cinquièmes des tranches gardent un
+        # pixel à 4,5:1 ou plus (le maximum vaut 6,67 ou 6,82:1 sous le thème sombre, 5,44 ou 5,59:1 sous le
+        # clair) ; la médiane tombe à 3,77 ou 3,93:1 (sombre), 3,22 ou 2,97:1 (clair). SEULE LA MÉDIANE le voit,
+        # dans les huit cellules et sur les trois aveux : le maximum à sa place, ce scénario passe VERT, et la
+        # garde REFUSE.
+        ("ENCRE PÂLE, UNE MINORITÉ NETTE · un `mask` sur chaque aveu de texte laisse un quart de sa boîte entier "
+         "et peint le reste à 0,7 — seule la médiane du pixel le plus net le voit",
+         "".join(f"{ancres[n][0]} {{ mask-image: linear-gradient(to {'left' if n == 'compte' else 'right'}, "
+                 "#000 0 25%, rgb(0 0 0 / 0.7) 25%); }\n" for n in AVEUX_DE_TEXTE),
+         attente_d_encre(*AVEUX_DE_TEXTE)),
         # (4 bis) LA FRONTIÈRE, CÔTÉ ROUGE, AU PLUS PRÈS : la même nappe à 0,7 ne laisse à l'aveu de
         # texte qu'un pixel le plus net de 1,60:1 et de l'ordre du quart de sa masse ; au signe, un
         # tiers. Les PIXELS changent encore presque tous — c'est l'AMPLEUR qui manque.
         ("FRONTIÈRE · la même nappe à 0,7 d'opacité : presque chaque pixel change encore, mais trop "
          "peu pour se lire — les quatre aveux doivent rougir",
-         nappes("rgba(12, 20, 34, 0.7)", "fixed", "none"), attente_d_encre(*tous)),
+         nappes(voile(70), "fixed", "none"), attente_d_encre(*tous)),
         # (4 ter) LA NAPPE À 0,9 : 1,13:1 au pixel le plus net, plus de six mille pixels qui diffèrent
         # encore de quatre niveaux — exactement ce qu'un critère d'EXISTENCE laissait vert.
         ("FRONTIÈRE · la même nappe à 0,9 d'opacité : un aveu illisible dont les pixels changent "
          "encore — les quatre aveux doivent rougir",
-         nappes("rgba(12, 20, 34, 0.9)", "fixed", "none"), attente_d_encre(*tous)),
+         nappes(voile(90), "fixed", "none"), attente_d_encre(*tous)),
         # (5) Un recouvrement SOUS CONDITION DE LARGEUR : rouge aux gabarits étroits, VERT aux larges —
         # le vert prouve que le premier gabarit est aveugle à la règle, donc que le second sert.
         ("LARGEUR · nappe OPAQUE en `position: absolute` qui ne se pose qu'en dessous de 800 px",
          f"@media (max-width: 800px) {{\n{nappes(opaque, 'absolute', 'none')}}}",
          attente_d_encre(*tous, etroit_seulement=True)),
+        # (6) Un recouvrement PROPRE AU SECOND THÈME, sur l'attribut que la console bascule, en règles
+        # IMBRIQUÉES : rouge aux cellules de ce thème, VERT à celles du premier.
+        (f"THÈME · nappe OPAQUE qui ne se pose que sous le thème « {second} »",
+         f"{sous_second} {{\n{nappes(opaque, 'fixed', 'none')}}}",
+         attente_d_encre(*tous, theme_seul=second)),
     ]
 
 
@@ -2453,13 +3356,25 @@ def main() -> int:
         refuser(f"`web/` est introuvable sous `{RACINE}` : rien à rendre.")
     j = deriver_du_module()
     ja = deriver_des_alertes()
-    documents = {nom: batir_le_document(j, ja, langue, nom)
-                 for (nom, langue, _lg, _h) in CELLULES}
+    jt = deriver_les_themes()
+    # UN THÈME SERVI SANS PLANCHER ÉPINGLÉ, OU UN PLANCHER POUR UN THÈME QUE LA CONSOLE NE SERT PLUS : la
+    # propriété 8 n'aurait pas de seuil dérivé d'une mesure saine de CE thème — refus, jamais un repli.
+    if set(jt["themes"]) != set(PLANCHERS_D_ENCRE):
+        refuser(f"la console sert les thèmes {', '.join(jt['themes'])} (dérivés de `web/app.js`), les planchers "
+                f"de la propriété 8 sont épinglés pour {', '.join(sorted(PLANCHERS_D_ENCRE))} : un thème sans "
+                "plancher mesuré sur son propre rendu sain ne se juge pas.")
+    global THEME_DES_EPREUVES
+    THEME_DES_EPREUVES = jt["defaut"]
+    poser_les_cellules(jt["themes"])
+    documents = {nom: batir_le_document(j, ja, langue, nom, theme, jt)
+                 for (nom, langue, _lg, _h, theme) in CELLULES}
     coquille = batir_la_coquille()
 
     print(f"[moteur] {moteur}")
-    print("[cellules] " + " · ".join(f"{nom} ({langue}, {lg}x{ht})"
-                                     for (nom, langue, lg, ht) in CELLULES))
+    print(f"[thèmes dérivés de web/app.js et web/index.html] {' · '.join(jt['themes'])} — posés par "
+          f"`document.documentElement.dataset.{jt['cle']}`, premier rendu « {jt['defaut']} »")
+    print("[cellules] " + " · ".join(f"{nom} ({langue}, {lg}x{ht}, {theme})"
+                                     for (nom, langue, lg, ht, theme) in CELLULES))
     print(f"[dérivé de web/attack.js] hôte=#{j['hote']} · aveu=<{j['tag_aveu']} class=\"{j['classe_aveu']}\"> "
           f"· matrice=.{j['classe_matrice']} · cellule=<{j['tag_cellule']} class=\"{j['classe_cellule']}\"> "
           f"· compte=.{j['classe_compte']} · signe=« {j['signe']} » · aveu avant matrice={j['aveu_avant_matrice']}")
@@ -2475,27 +3390,41 @@ def main() -> int:
               f"({len(ja['phrases_compte'][langue])} car.)")
 
     # --- SENS ROUGE, D'ABORD. Une mutation non attrapée = instrument aveugle = REFUS.
-    #     CHAQUE MUTATION EST JUGÉE DANS LES QUATRE CELLULES, et son attente est un TABLEAU par
-    #     cellule : `partout(...)` exige le rouge dans les quatre ; `seulement_etroit(...)` exige
+    #     CHAQUE MUTATION EST JUGÉE DANS TOUTES LES CELLULES, et son attente est un TABLEAU par
+    #     cellule : `partout(...)` exige le rouge dans toutes ; `seulement_etroit(...)` exige
     #     le rouge aux gabarits étroits ET LE VERT aux larges — cette moitié verte est ce qui
     #     démontre que le second gabarit voit ce que le premier ne peut pas voir.
-    liste = mutations(j, ja)
-    aveugles = []
+    #     LES CELLULES DÉJÀ ROUGES SUR L'ARBRE SAIN SONT ÉCARTÉES DES MUTATIONS, ET C'EST SÛR PAR CONSTRUCTION.
+    #     Le témoin vert est rendu AVANT les mutations : une cellule où la feuille RÉELLE viole déjà une
+    #     propriété (une règle du thème clair qui peint l'aveu à l'encre de son fond, par exemple) ne peut ni
+    #     montrer le rouge d'une mutation dont la règle réelle l'emporte, ni le vert exigé d'une règle sous
+    #     condition — et le refus qui en sortait (2) masquait la violation sous « instrument aveugle ».
+    #     Écarter une telle cellule ne peut produire aucun vert : son manquement sain la rend ROUGE (1) au
+    #     verdict, plus bas. Les autres cellules gardent toutes leurs attentes.
+    cellules_vertes = rendre(moteur, documents, coquille, "/* aucune mutation */")
+    rouges_saines = {nc: juger(cellules_vertes[nc], nc) for (nc, _l, _lg, _h, _t) in CELLULES}
+    liste = mutations(j, ja, jt)
+    aveugles, ecartees = [], {}
     for nom, regle, attentes in liste:
         cellules_vues = rendre(moteur, documents, coquille, regle)
         resume, juges, avant = [], {}, len(aveugles)
-        for (nc, _langue, _lg, _h) in CELLULES:
+        for (nc, _langue, _lg, _h, _t) in CELLULES:
             attendues = attentes[nc]
             vus = juges[nc] = juger(cellules_vues[nc], nc)
+            if rouges_saines[nc]:
+                ecartees.setdefault(nom, set()).add(nc)
+                resume.append(f"{nc}:écartée(rouge sur l'arbre sain)")
+                continue
             if not attendues:
                 # LE VERT EXIGÉ : la règle ne doit RIEN accuser ici. Un manquement quelconque
-                # démentirait que ce gabarit est aveugle à la règle, donc l'énoncé de la mutation.
+                # démentirait que ce gabarit (ou ce thème) est aveugle à la règle, donc l'énoncé de la
+                # mutation.
                 if vus:
                     aveugles.append(
                         f"« {nom} » (règle `{regle}`) attendue SANS EFFET dans la cellule `{nc}` "
                         f"— elle y accuse pourtant {len(vus)} manquement(s) : {vus}. Une règle "
-                        "sous condition de largeur qui mord au MAUVAIS gabarit ne prouve plus "
-                        "que le second gabarit apporte quoi que ce soit.")
+                        "sous condition de largeur ou de thème qui mord dans la MAUVAISE cellule ne "
+                        "prouve plus que cette dimension apporte quoi que ce soit.")
                 else:
                     resume.append(f"{nc}:vert(attendu)")
                 continue
@@ -2511,7 +3440,7 @@ def main() -> int:
                 resume.append(f"{nc}:" + ",".join(f"({p})" for p in attendues))
         if len(aveugles) == avant:
             premier = ""
-            for (nc, _l, _lg, _h) in CELLULES:
+            for (nc, _l, _lg, _h, _t) in CELLULES:
                 touches = [m for m in juges[nc] if attentes[nc]
                            and m.startswith(f"({attentes[nc][0]})")]
                 if touches:
@@ -2519,10 +3448,20 @@ def main() -> int:
                     break
             print(f"[mutation vue] {nom} -> " + " ".join(resume) + (f" | {premier}" if premier else ""))
 
+    # L'ÉCART EST BORNÉ, ET C'EST CONTRÔLÉ : une mutation n'est écartée QUE des cellules rouges sur l'arbre
+    # sain, et de toutes celles-là. Un écart plus large rendrait vert un instrument aveugle.
+    rouges = {nc for nc, ms in rouges_saines.items() if ms}
+    for nom, _regle, _attentes in liste:
+        if ecartees.get(nom, set()) != rouges:
+            aveugles.append(
+                f"« {nom} » : écartée des cellules {sorted(ecartees.get(nom, set()))}, alors que les cellules "
+                f"rouges sur l'arbre sain sont {sorted(rouges)}. Une mutation écartée d'une cellule saine n'y a "
+                "rien prouvé.")
+
     # --- LA SONDE DE FORME, DANS LES DEUX SENS ET SUR SON PROPRE CANAL (le refus, pas le rouge).
     nom_f, regle_f, chemin_f = mutation_de_forme(ja)
     cellules_f = rendre(moteur, documents, coquille, regle_f)
-    for (nc, _langue, _lg, _h) in CELLULES:
+    for (nc, _langue, _lg, _h, _t) in CELLULES:
         n = cellules_f[nc]
         for cle in chemin_f:
             n = (n or {}).get(cle) if isinstance(n, dict) else None
@@ -2541,23 +3480,24 @@ def main() -> int:
     #     dans la même session que les recouvrements : un aveu déjà sans encre sur l'arbre sain est
     #     une VIOLATION (rendue en 1 plus bas), pas une faute d'instrument, et il est écarté des
     #     attentes VERTES des scénarios au lieu de les faire refuser.
-    liste_r = mutations_de_recouvrement(j, ja)
+    liste_r = mutations_de_recouvrement(j, ja, jt)
     t_pixels = time.monotonic()
     mesures = mesurer_l_encre(moteur, documents,
                               [(SCENARIO_SAIN, "/* aucune mutation */", None)]
                               + [(n, f, None) for (n, f, _a) in liste_r]
-                              + [(n, "/* aucune mutation */", t) for (n, t, _d) in PAIRES_TRUQUEES])
+                              + [(n, feuille_de_truquage(t, j), t) for (n, t, _d) in PAIRES_TRUQUEES])
     duree_pixels = time.monotonic() - t_pixels
     sain = mesures[SCENARIO_SAIN]
     deja_sans_encre = {nc: set(aveux_sans_encre(sain[nc]["encre"])) for nc in sain}
     for nom, regle, attentes in liste_r:
         avant, resume, anciens_vus = len(aveugles), [], {}
-        for (nc, _l, _lg, _h) in CELLULES:
+        for (nc, _l, _lg, _h, _t) in CELLULES:
             m = mesures[nom][nc]
             vus = set(aveux_sans_encre(m["encre"]))
             aveugles.extend(ecarts_de_scenario(nom, nc, m["encre"], set(attentes[nc]), deja_sans_encre[nc]))
-            resume.append(f"{nc}:" + (",".join(f"{n}={m['encre'][n]['masse']:.1f}" for n in AVEUX_PEINTS if n in vus)
-                                      or "vert(attendu)"))
+            resume.append(f"{nc}:" + (",".join(
+                f"{n}={m['encre'][n]['masse']:.1f}/{len(tranches_recouvertes(m['encre'][n]))}t"
+                for n in AVEUX_PEINTS if n in vus) or "vert(attendu)"))
             for a in m["anciens"]:
                 anciens_vus.setdefault(a[:a.index(")") + 1] if a.startswith("(") else a[:20], []).append(nc)
         if len(aveugles) == avant:
@@ -2576,14 +3516,50 @@ def main() -> int:
                 "pendant la mesure serait comptée comme de l'encre — ou comme un recouvrement.")
         else:
             print(f"[contrôle vu] {nom} -> {nc}: « {attendu} » relevé, et lui seul")
-    lignes_saines = []
-    for n in AVEUX_PEINTS:
-        masses = [sain[nc]["encre"][n]["masse"] for (nc, _l, _lg, _h) in CELLULES]
-        lignes_saines.append(f"{n} {min(masses):.1f}..{max(masses):.1f} (plancher {PLANCHERS_D_ENCRE[n]}, "
-                             f"×{min(masses) / PLANCHERS_D_ENCRE[n]:.2f})")
+    # LE SECOND THÈME EST-IL PEINT AUTREMENT QUE LE PREMIER ? Sous chaque aveu, le fond réel (la capture
+    # sans encre de sa région) d'une cellule du second thème doit différer de celui de la cellule de même
+    # gabarit et de même langue du premier. Identiques À L'OCTET : la feuille ne peint plus le thème que la
+    # console bascule (règle du thème retirée, attribut renommé d'un seul côté) — la cellule rejouerait
+    # l'autre thème sous un nom qui n'est plus le sien, et la dérivation des thèmes ne dit plus la feuille.
+    premier_t, second_t = jt["themes"]
+    for (nc, langue, lg, _h, theme) in CELLULES:
+        if theme != second_t:
+            continue
+        jumelle = next(c[0] for c in CELLULES if c[1] == langue and c[2] == lg and c[4] == premier_t)
+        for n in AVEUX_PEINTS:
+            f2, f1 = sain[nc]["encre"][n]["fond"], sain[jumelle]["encre"][n]["fond"]
+            if f2 is not None and f2 == f1:
+                aveugles.append(
+                    f"LE THÈME « {second_t} » N'EST PAS PEINT sous {AVEUX_PEINTS[n]} [{nc}] : son fond y est "
+                    f"identique à l'octet à celui du thème « {premier_t} » [{jumelle}]. La console bascule "
+                    f"`data-{jt['cle']}` vers « {second_t} » (dérivé de `web/app.js`), et la feuille n'en peint "
+                    "rien de différent : juger cette cellule rejouerait l'autre thème sous son nom.")
+    lignes_saines, lignes_tranches = [], []
+    for theme in jt["themes"]:
+        cellules_t = [c[0] for c in CELLULES if c[4] == theme]
+        for n in AVEUX_PEINTS:
+            masses = [sain[nc]["encre"][n]["masse"] for nc in cellules_t]
+            plancher = PLANCHERS_D_ENCRE[theme][n]
+            lignes_saines.append(f"{theme}/{n} {min(masses):.1f}..{max(masses):.1f} (plancher {plancher}, "
+                                 f"×{min(masses) / plancher:.2f})")
+            parts, nets, nb = [], [], 0
+            for nc in cellules_t:
+                m = sain[nc]["encre"][n]
+                for t, ref in m["reference"].items():
+                    if ref > 0:
+                        nb += 1
+                        parts.append(m["tranches"].get(t, 0.0) / ref)
+                        nets.append(math.exp(m["net"].get(t, 0.0)))
+            nets.sort()
+            lignes_tranches.append(
+                f"{theme}/{n} {nb} tranches, part gardée min {min(parts) if parts else float('nan'):.3f} "
+                f"(exigée {PART_DE_TRANCHE:g}), pixel le plus net par tranche : min {nets[0] if nets else 0:.2f}:1, "
+                f"1er décile {nets[len(nets) // 10] if nets else 0:.2f}:1, médiane {nets[len(nets) // 2] if nets else 0:.2f}:1"
+                f", sous 4,5:1 {sum(1 for x in nets if x < 4.5)}, sous 3:1 {sum(1 for x in nets if x < 3.0)}")
     print("[encre saine] " + " · ".join(lignes_saines)
           + f" — {len(liste_r) + 1} scénarios × {len(CELLULES)} cellules et {len(PAIRES_TRUQUEES)} paires "
             f"truquées en {duree_pixels:.0f} s, UN moteur")
+    print("[tranches saines] " + " · ".join(lignes_tranches))
 
     if aveugles:
         refuser("L'INSTRUMENT NE MESURE PAS CE QU'IL PRÉTEND MESURER — "
@@ -2591,21 +3567,16 @@ def main() -> int:
                 + "\n  · ".join(aveugles)
                 + "\nAucun verdict n'est rendu : une garde aveugle qui verdit est pire que "
                   "pas de garde."
-                + "\nLIRE D'ABORD LES MANQUEMENTS ÉNUMÉRÉS CI-DESSUS, ET C'EST MESURÉ (2026-08-31) : "
-                  "une mutation de RANG (propriétés 2, 5, 7) devient inattrapable quand la feuille "
-                  "de style RÉELLE masque déjà son sujet — un nœud non peint n'a plus de bord à "
-                  "comparer. Ce refus peut donc être le SECOND symptôme d'une vraie violation, "
-                  "déjà nommée dans la liste ci-dessus. Ce n'est pas un vert, mais ce n'est pas "
-                  "non plus toujours un défaut d'instrument : corriger le masquage rend au banc "
-                  "son canal d'accusation.")
+                + "\nLes cellules déjà rouges sur l'arbre sain ont été écartées des mutations : ce "
+                  "refus porte sur des cellules SAINES, ou sur un recouvrement, une paire truquée ou "
+                  "la distinction des thèmes.")
 
-    # --- SENS VERT. LES MÊMES QUATRE CELLULES, sans règle injectée.
-    cellules_vertes = rendre(moteur, documents, coquille, "/* aucune mutation */")
+    # --- SENS VERT. LES MÊMES CELLULES, sans règle injectée (rendues avant les mutations).
     juges_en_defaut = eprouver_les_juges(cellules_vertes[CELLULES[0][0]], CELLULES[0][0])
     if juges_en_defaut:
         refuser("L'INSTRUMENT NE JUGE PAS CE QU'IL MESURE :\n  · " + "\n  · ".join(juges_en_defaut))
     temoin_vert = []
-    for (nc, langue, lg, ht) in CELLULES:
+    for (nc, langue, lg, ht, _t) in CELLULES:
         for m in manquements_de_cellule(cellules_vertes[nc], sain[nc]["encre"], nc):
             temoin_vert.append(f"[{nc} · {langue} · {lg}x{ht}] {m}")
 
@@ -2618,13 +3589,14 @@ def main() -> int:
         return CODE_VIOLATION
 
     rendus = len(liste) + 2
-    gabarits = sorted({lg for (_n, _l, lg, _h) in CELLULES}, reverse=True)
-    langues = sorted({langue for (_n, langue, _lg, _h) in CELLULES})
+    gabarits = sorted({lg for (_n, _l, lg, _h, _t) in CELLULES}, reverse=True)
+    langues = sorted({langue for (_n, langue, _lg, _h, _t) in CELLULES})
+    themes = sorted({t for (_n, _l, _lg, _h, t) in CELLULES})
     nb_aveux = len(AVEUX_PEINTS)
     print(f"[P11.21-k P11.21-l] VERT — {len(PROPRIETES_JUGEES)} propriétés tenues sur "
           f"{nb_aveux} aveux, dans les {len(CELLULES)} cellules "
-          f"({' · '.join(nom for (nom, _l, _lg, _h) in CELLULES)} : {len(gabarits)} gabarits × "
-          f"{len(langues)} langues). L'INSTRUMENT A ÉTÉ VALIDÉ DANS LES DEUX SENS AVANT CE VERDICT : "
+          f"({' · '.join(nom for (nom, _l, _lg, _h, _t) in CELLULES)} : {len(gabarits)} gabarits × "
+          f"{len(langues)} langues × {len(themes)} thèmes). L'INSTRUMENT A ÉTÉ VALIDÉ DANS LES DEUX SENS AVANT CE VERDICT : "
           f"{len(liste)} mutations de style ont été vues rouges là où elles devaient l'être (dont des "
           "masquages venus d'un ANCÊTRE en `:has()`/`@media` par une propriété qui NE S'HÉRITE PAS, "
           "des ordres PEINTS inversés à rang de document INCHANGÉ, un rognage de fin de ligne qui "
@@ -2633,9 +3605,15 @@ def main() -> int:
           "NOMME un rognage par une FORME, sur le canal du REFUS ; et "
           f"{len(liste_r)} recouvrements injectés ont fait rougir la propriété 8 exactement sur les "
           "aveux attendus — nappes opaques que le pointeur traverse ou non, frère à `z-index` "
-          "supérieur, recouvrement partiel sous le plancher, nappes translucides à 0,7 et 0,9 dont "
-          "presque chaque pixel change encore — pendant qu'une nappe translucide à 0,3 et la même "
-          f"nappe hors de sa condition de largeur restaient VERTES ; {len(PAIRES_TRUQUEES)} paires "
+          "supérieur, recouvrement partiel sous le plancher, nappes opaques sur le TIERS, le QUART "
+          "ou UN SEUL MOT d'un aveu de texte (tranches), le même mot sous un voile à 0,7 ou sur sa seule MOITIÉ BASSE, un voile "
+          "à 0,3 qui fait passer le texte sous la norme, une encre pâlie à 0,75, une encre pâle dont "
+          "une minorité garde son contraste (la médiane, pas le maximum), le signe pâli à 0,3 "
+          "que seul son plancher juge, les aveux de texte écrasés que leur plancher juge seul dans une "
+          "partie des cellules, une nappe opaque animée qui s'efface après la mesure, nappes "
+          "translucides à 0,7 et 0,9 dont presque chaque pixel change encore — pendant qu'un voile "
+          "à 0,03, la même nappe hors de sa condition de largeur et la nappe propre au second "
+          f"thème sous le premier restaient VERTES ; {len(PAIRES_TRUQUEES)} paires "
           "truquées ont fait parler chacune son contrôle, et les juges ont été éprouvés sur des "
           f"mesures fabriquées. Sans elles, `{moteur}` peint les {nb_aveux} aveux visibles, opaques, encrés, de "
           "rectangle non vide et dans le document, dans chaque cellule : celui de la matrice ATT&CK "
@@ -2644,7 +3622,11 @@ def main() -> int:
           "et la marque du COMPTE INCOMPLET collée à son nombre, non rognée, au-dessus de la "
           "première ligne — ET L'ENCRE DE CHACUN ATTEINT L'ÉCRAN : dans sa région, la masse de "
           "contraste qui disparaît quand son seul texte perd son encre atteint au moins son plancher, "
-          "et rien d'autre ne change à l'écran. CE QUE CE VERT NE DIT PAS : les balisages sont DÉRIVÉS de `web/attack.js` et "
+          "chaque tranche de chaque ligne garde au moins la moitié de l'encre qu'elle porte quand "
+          "l'aveu est peint SEUL, le texte garde un pixel à 4,5:1 (la norme) dans chaque tranche dont "
+          f"la référence en montre un à {PORTE_DE_CONTRASTE:.2f}:1, et le pixel le plus net de ses tranches "
+          "de référence atteint 4,5:1 en médiane, "
+          "et rien d'autre ne change à l'écran — sous CHAQUE thème. CE QUE CE VERT NE DIT PAS : les balisages sont DÉRIVÉS de `web/attack.js` et "
           "de `web/alerts.js`, non produits par `loadAttackMatrix` ni `dessinerLaListePlate` — ce "
           "qui est jugé est la FEUILLE DE STYLE et la chaîne d'ANCÊTRES sur la forme que les "
           "modules déclarent émettre, et pour les alertes AUCUN autre banc ne fait exister ces deux "
@@ -2655,16 +3637,19 @@ def main() -> int:
           f"d'un rognage à corriger ; seules les largeurs {' et '.join(str(g) for g in gabarits)} "
           "sont rendues ; l'encre est jugée à UNE position de défilement par vue (l'aveu centré) et "
           "en temps réel — un recouvrement qui ne couvrirait qu'ailleurs n'est pas vu, un "
-          "recouvrement ANIMÉ fait refuser ; aucun RAPPORT DE CONTRASTE n'est imposé : la masse "
-          "d'encre est jugée contre la moitié de la mesure saine épinglée, pas contre un seuil de la "
-          "norme — un recouvrement PARTIEL qui en laisse plus de la moitié reste donc vert ; seul le "
-          "thème SOMBRE est rendu (une règle propre au thème clair n'est pas vue) ; et le signe « au "
-          "moins » est peint par une police du SYSTÈME, sa masse saine dépend de la machine.")
+          "recouvrement animé SANS FIN fait refuser ; une nappe plus étroite que la moitié d'une "
+          "demi-hauteur de ligne n'est pas vue ; le rendu de référence ne neutralise ni un `mask`, "
+          "un `filter` ou un `outline` à décalage négatif posé sur l'aveu lui-même ou sur un ancêtre "
+          "(une part de l'aveu ainsi éteinte n'est vue par aucune tranche), ni une règle `!important` "
+          "plus spécifique que l'isolement ; et le signe « au moins » est peint par une police du SYSTÈME, sa masse "
+          "saine dépend de la machine et son contraste est SOUS la norme sous les deux thèmes — il "
+          "n'est pas soumis au seuil, c'est un défaut de `web/` que cette garde nomme sans le tenir.")
     print(f"[coût] {rendus} rendus sous `--dump-dom` ({len(liste)} mutations + 1 sonde de forme + "
           f"1 témoin vert), chacun peignant les {len(CELLULES)} cellules dans UN seul passage du "
           f"moteur ; puis {len(liste_r) + 1} scénarios de la propriété 8 (dont l'arbre sain) dans "
-          f"UN SEUL moteur piloté, {len(VUES_PEINTES)} vues et 3 captures par vue et par cellule, plus "
-          f"{len(PAIRES_TRUQUEES)} paires truquées.")
+          f"UN SEUL moteur piloté, {len(VUES_PEINTES)} vues par cellule, 3 captures entières par vue et "
+          "2 captures rognées par aveu (le rendu de référence), plus une capture d'étalonnage par cellule, "
+          f"et {len(PAIRES_TRUQUEES)} paires truquées.")
     return CODE_OK
 
 

@@ -1807,33 +1807,52 @@ jobs:
       # surface depuis un ANCÊTRE sans jamais nommer l'aveu. La garde ne lit AUCUNE propriété CSS :
       # elle sert la VRAIE page et la VRAIE feuille sur une origine HTTP locale, y peint des balisages
       # DÉRIVÉS de `web/attack.js` et de `web/alerts.js` (ordre des nœuds lu dans la source), dans
-      # plusieurs cellules — gabarits de fenêtre × langues —, et demande au moteur ce qui est PEINT :
+      # plusieurs cellules — gabarits de fenêtre × langues × les deux thèmes de la console, dérivés de
+      # la bascule de `web/app.js` —, et demande au moteur ce qui est PEINT :
       # ni masqué, ni transparent, ni sans encre, ni hors du document, ni inversé, ni rogné, ET NI
       # RECOUVERT. Le recouvrement se mesure en PIXELS : deux captures du même document, avec et sans
       # l'encre du seul aveu (un surlignage à encre transparente), donnent dans sa région le pixel
       # composé et le fond réel sous lui ; la somme des logarithmes de leurs rapports de contraste —
       # l'AMPLEUR de l'encre, pas son existence — doit atteindre un plancher épinglé, dérivé de la
-      # mesure saine ; hors des régions les deux captures doivent être identiques, sinon la garde
-      # refuse. Un nœud peint par-dessus — opaque ou translucide, que le pointeur le traverse ou non —
-      # fait tomber cette masse, ce que `elementFromPoint` ne voit pas.
+      # mesure saine, par aveu ET par thème ; hors des régions les deux captures doivent être
+      # identiques, sinon la garde refuse. Chaque ligne de l'aveu est découpée en TRANCHES verticales
+      # (largeur dérivée de la hauteur de ligne), et chaque tranche doit garder la moitié de l'encre
+      # qu'elle porte quand l'aveu est peint SEUL ; les aveux de texte doivent garder un pixel à 4,5:1
+      # (la norme) dans chaque tranche dont le rendu seul en montre un à 5:1, et le pixel le plus net
+      # de leurs tranches peintes seules doit atteindre 4,5:1 en médiane ; un pixel encré que la ligne
+      # rendue de sa rangée ne contient pas fait refuser. Un nœud peint par-dessus — opaque ou
+      # translucide, sur tout l'aveu ou sur un seul mot — fait tomber cette encre, ce que
+      # `elementFromPoint` ne voit pas.
       # L'INSTRUMENT SE VALIDE AVANT TOUT VERDICT, DANS LES DEUX SENS : des mutations de style et des
       # recouvrements injectés doivent rougir là où ils le doivent (dont des nappes translucides dont
-      # presque chaque pixel change encore), une nappe faiblement translucide et une règle hors de sa
-      # condition de largeur doivent rester vertes, des paires truquées doivent faire parler chacune
-      # son contrôle et les juges sont éprouvés sur des mesures fabriquées, sinon la garde REFUSE
-      # (code 2) sans rien conclure. Les NOMBRES — propriétés, aveux, cellules, mutations, recouvrements, rendus
+      # presque chaque pixel change encore, un tiers, un quart, un seul mot ou sa moitié basse
+      # couverts, un voile à 0,3, le signe pâli que seul son plancher juge, des aveux de texte écrasés
+      # ou masqués par leur propre style que seul leur plancher juge, une encre pâle dont une minorité
+      # garde son contraste que seule la médiane juge, une nappe animée qui
+      # s'efface après la mesure, une nappe propre au thème clair), un voile à 0,03, une règle hors de
+      # sa condition de largeur et une règle du thème clair sous le thème sombre doivent rester vertes,
+      # des paires truquées doivent faire parler chacune son contrôle et les juges sont éprouvés sur
+      # des mesures fabriquées, sinon la garde REFUSE (code 2) sans rien conclure. Les NOMBRES — propriétés, aveux, cellules, mutations, recouvrements, rendus
       # — sont imprimés par la garde elle-même dans sa ligne `VERT` et sa ligne `[coût]`, pas recopiés
-      # ici. Ce qu'elle ne tient pas (seuil de contraste de la norme, recouvrement partiel sous la moitié,
-      # thème clair non rendu, police système du signe, largeurs non rendues, encre jugée à une seule
-      # position de défilement, chemins des modules non rendus) est écrit dans son en-tête et dans son
-      # verdict.
+      # ici. Ce qu'elle ne tient pas (police système du signe, dont le contraste est sous la norme et
+      # n'est pas imposé ; nappe plus étroite que la moitié d'une tranche ; limites du rendu de
+      # référence ; largeurs non rendues ; encre jugée à une seule position de défilement ; chemins des
+      # modules non rendus) est écrit dans son en-tête et dans son verdict.
       # LE MOTEUR EST LÀ : zéro installation. Un Chrome sans tête suffit — `--dump-dom` pour les
       # propriétés de style, son protocole de débogage sur un TUYAU pour les captures d'écran, décodées
       # par la bibliothèque standard de Python ; l'image `ubuntu-24.04` — sur laquelle TOUS les jobs
       # d'ici tournent, épinglée — publie Google Chrome installé PAR DÉFAUT. Le refus de conclure
       # (moteur absent, capture impossible) n'est donc pas un bruit permanent : c'est le canal du jour
       # où le moteur quitterait l'image. Le coût de la mesure par pixels est dit dans l'en-tête de la
-      # garde.
+      # garde. SON POIDS DANS CE JOB, PESÉ LE 2026-12-06 sur deux exécutions de `main` : le job y prend de
+      # l'ordre d'un quart d'heure, dont de l'ordre de quarante secondes pour cette garde. Les thèmes, les
+      # tranches, le seuil et leurs témoins la multiplient par plus de quatre, et les scénarios qui
+      # épinglent les planchers et la médiane, avec le contrôle des lignes rendues, par de l'ordre de 1,1
+      # encore (mesurés sur le calculateur de construction, avant et après à charge égale) : de l'ordre
+      # de trois à quatre minutes ici, soit de l'ordre du septième des 25 minutes du job, qui passerait de
+      # l'ordre de seize à vingt minutes. La marge restante est de l'ordre de cinq minutes au pire : si
+      # elle descend sous ce que le job varie d'une exécution à l'autre (de l'ordre de quelques minutes),
+      # sortir cette garde dans son propre job plutôt qu'élargir le budget (voir `timeout-minutes`).
       - { name: "Un aveu est PEINT là où il est lu — moteur de rendu, ni masqué ni transparent ni inversé ni rogné ni recouvert, sur la matrice ATT&CK ET les deux aveux de la liste d'alertes (P11.21-k, P11.21-l)", run: python3 .github/scripts/check_an_admission_is_painted_where_it_is_read.py, id: garde_20, continue-on-error: true }
 
       # `P11.21-n` — LA LANGUE DÉCLARÉE EST CELLE QUI EST RENDUE, ET C'EST LA GARDE VOISINE QUI A NOMMÉ

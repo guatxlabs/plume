@@ -1825,8 +1825,9 @@ jobs:
       # `elementFromPoint` ne voit pas.
       # L'INSTRUMENT SE VALIDE AVANT TOUT VERDICT, DANS LES DEUX SENS : des mutations de style et des
       # recouvrements injectés doivent rougir là où ils le doivent (dont des nappes translucides dont
-      # presque chaque pixel change encore, un tiers, un quart, un seul mot ou sa moitié basse
-      # couverts, un voile à 0,3, le signe pâli que seul son plancher juge, des aveux de texte écrasés
+      # presque chaque pixel change encore, un tiers, un quart ou un seul mot couverts, le bas d'une
+      # fenêtre sous une nappe taillée sur l'encre de référence, dont la prémisse est vérifiée avant
+      # de juger, un voile à 0,3, le signe pâli que seul son plancher juge, des aveux de texte écrasés
       # ou masqués par leur propre style que seul leur plancher juge, une encre pâle dont une minorité
       # garde son contraste que seule la médiane juge, une nappe animée qui
       # s'efface après la mesure, une nappe propre au thème clair), un voile à 0,03, une règle hors de

@@ -155,8 +155,17 @@ jambe bâtie dessus serait verte sur la forme la plus courante du défaut. La me
     peint par-dessus — « sa propre masse saine », sans épinglage, dans la cellule même. Une tranche
     qui en garde moins de la moitié est RECOUVERTE (`PART_DE_TRANCHE`) : une nappe opaque sur un
     quart, un tiers, ou le mot le plus court de la première ligne rougit, là où la masse entière
-    restait au-dessus du plancher — et la moitié basse de ce mot aussi, qui laisse des pixels nets
-    que le seuil de lisibilité ne voit pas. Sur l'arbre sain, chaque tranche garde toute sa masse de
+    restait au-dessus du plancher — et une nappe TAILLÉE sur l'encre de référence de la cellule, qui
+    ôte par le bas de l'ordre des deux tiers de chaque colonne d'une fenêtre d'une demi-hauteur de
+    ligne, aussi : le haut de la fenêtre reste celui de la référence (la fenêtre est choisie DE
+    PRÉFÉRENCE telle que le seuil de lisibilité n'y voie rien manquer ; cette netteté n'est qu'un
+    critère de choix, ni exigée ni vérifiée). Sa prémisse — la fenêtre garde, PRÉVU sur la
+    référence, moins de la moitié de son encre et plus du quart, et le rendu réel en garde cette part
+    prévue à `ECART_ADMIS_A_LA_POSE` près — est VÉRIFIÉE avant de juger, sous toute police et tout
+    rendu : non tenue, la garde refuse en nommant la cause (`tailler_la_nappe`,
+    `premisses_de_la_nappe_taillee`). Cette prémisse a son témoin truqué, joué à chaque passage (la
+    nappe posée un pixel plus bas doit la faire tomber, pour cette seule cause), et la taille comme la
+    prémisse sont éprouvées sur des mesures fabriquées. Sur l'arbre sain, chaque tranche garde toute sa masse de
     référence (part minimale 1,000 sur les huit cellules, mesuré le 2026-12-06) : la marge contre la
     moitié est entière. Les captures de référence sont rognées à la région, élargies d'une bande de
     contrôle qui doit rester identique ; leur repère est étalonné à chaque cellule contre une
@@ -185,7 +194,8 @@ jambe bâtie dessus serait verte sur la forme la plus courante du défaut. La me
     d'un thème à l'autre) : la cellule rejouerait l'autre thème sous son nom.
   · LES JUGES SONT ÉPROUVÉS AVANT TOUT VERDICT, sur des mesures FABRIQUÉES (encre nulle, encre
     pleine, une tranche trouée, une tranche voilée sous le seuil, un texte pâle) : un aveu attendu vert devenu rouge, un aveu attendu rouge resté vert, et une encre
-    nulle dans le verdict d'une cellule doivent chacun être relevés. Les scénarios réels
+    nulle dans le verdict d'une cellule doivent chacun être relevés ; la prémisse de la nappe taillée
+    et sa taille le sont aussi (plans et paires synthétiques, `eprouver_la_nappe_taillee`). Les scénarios réels
     n'exercent qu'un sens de chaque branche ; sans cette épreuve, en retirer une laissait la
     garde verte.
   · LE MOTEUR EST PILOTÉ PAR SON PROTOCOLE SUR UN TUYAU (`--remote-debugging-pipe`) : aucun
@@ -615,6 +625,10 @@ REGLE_D_ISOLEMENT = (
 )
 # Le décalage du mot le plus court de la première ligne de chaque aveu de texte, posé par la page.
 PREFIXE_DU_MOT = "--p11-21-k-mot-"
+# La place et le fond de la NAPPE TAILLÉE (voir `tailler_la_nappe`), posés par le pilote en propriétés
+# personnalisées de la racine, après les captures de référence : inertes partout ailleurs. Une feuille qui
+# les lit est un scénario dont la nappe se taille sur l'encre mesurée, et dont la prémisse est vérifiée.
+PREFIXE_DE_LA_NAPPE_TAILLEE = "--p11-21-k-taille-"
 
 # LES QUATRE AVEUX JUGÉS PAR LA PROPRIÉTÉ 8, et la VUE où chacun se lit : les deux de la matrice
 # se lisent ensemble (l'aveu, puis le signe dans la première cellule), les deux des alertes aussi.
@@ -681,10 +695,11 @@ BANDE_DE_CONTROLE = 6
 
 # LA LARGEUR D'UNE TRANCHE = LA MOITIÉ DE LA HAUTEUR DE SA LIGNE — dérivée de la ligne peinte, donc de la
 # taille du texte, jamais une largeur en pixels. La moitié de la hauteur d'une ligne de texte est de l'ordre
-# de la chasse d'UN caractère : un mot de deux lettres recouvre donc, quel que soit son calage sur la grille,
-# plus de la moitié d'au moins une tranche. ÉPINGLÉE PAR LE HAUT, mutations jouées le 2026-12-06 : portée à
-# une hauteur de ligne entière, la moitié basse du mot le plus court passe VERTE (la garde refuse) ; portée à
-# deux, le mot entier passe VERT aussi. PAR LE BAS, RIEN NE LA CONTRAINT, et c'est mesuré : ramenée à 0,1 (des
+# de la chasse d'UN caractère : un mot de deux lettres, plus large qu'une tranche dans la police que la console
+# sert, recouvre donc, quel que soit son calage sur la grille, plus de la moitié d'au moins une tranche.
+# ÉPINGLÉE PAR LE HAUT, mutations jouées le 2026-12-09 : portée à une hauteur de ligne entière, la nappe taillée
+# (voir `FENETRE_DE_LA_NAPPE_TAILLEE`) passe VERTE (la garde refuse) ; portée à deux, le mot entier passe VERT
+# aussi (2026-12-06). PAR LE BAS, RIEN NE LA CONTRAINT, et c'est mesuré : ramenée à 0,1 (des
 # tranches de deux pixels), la garde reste VERTE — la référence étant mesurée dans le même document, une
 # tranche saine garde toute sa masse quelle que soit sa largeur. Une fraction plus fine ne coûterait que du
 # temps et des tranches de bord plus pâles ; aucun témoin ne la distingue de celle-ci, et c'est ce qui reste.
@@ -693,13 +708,48 @@ FRACTION_DE_LIGNE_PAR_TRANCHE = 0.5
 # LA PART DE SA PROPRE MASSE QUE CHAQUE TRANCHE DOIT GARDER : la masse d'une tranche dans le rendu réel,
 # rapportée à la masse de la MÊME tranche dans le rendu de RÉFÉRENCE (voir `REGLE_D_ISOLEMENT`), doit valoir au
 # moins la moitié. Épinglée dans les deux sens par deux recouvrements injectés, et par des mutations
-# (2026-12-06) : la MOITIÉ BASSE du mot le plus court sous une nappe opaque laisse à chaque tranche touchée
-# des pixels nets et, au plus bas, de 0,26 à 0,44 de sa masse — elle doit rougir, et la part ramenée à 0,2
-# la laisse VERTE (la garde refuse) ; la nappe à 0,3 sur tout l'aveu doit laisser VERT le signe, qui n'est
+# (2026-12-09) : la NAPPE TAILLÉE (voir `FENETRE_DE_LA_NAPPE_TAILLEE`) laisse à la tranche taillée le haut de
+# ses pixels de référence et, prévu sur la référence puis mesuré dans le rendu réel, de l'ordre de 0,35 de sa
+# masse dans chaque cellule et sous chaque réglage de rendu des polices essayé — elle doit rougir, et la part ramenée à 0,2 la
+# laisse VERTE (la garde refuse) ; la nappe à 0,3 sur tout l'aveu doit laisser VERT le signe, qui n'est
 # soumis qu'aux tranches et au plancher et y garde 0,6 de sa masse sous le thème clair — la part portée à 0,7
 # le fait rougir (la garde refuse). Le recouvrement opaque d'un mot entier, lui, n'épingle pas la part : le
 # seuil de lisibilité le voit aussi (la part ramenée à 0,2 laissait la garde VERTE avant ce témoin).
 PART_DE_TRANCHE = 0.5
+
+# LA NAPPE TAILLÉE — LE RECOUVREMENT QUI ÉPINGLE LA PART PAR LE BAS, CONSTRUIT SUR L'ENCRE MESURÉE (voir
+# `tailler_la_nappe`). Une nappe posée sur une fraction de la BOÎTE d'un mot ne retire une part donnée de
+# l'encre que pour UNE police, UN rendu et UN mot : dans la police que la console sert, le milieu de la boîte
+# tombe à mi-hauteur des capitales, la moitié basse de la boîte d'un mot en capitales ne porte que la moitié
+# de son encre environ, et une rangée de pixels de plus ou de moins (un autre réglage du rendu des polices, un
+# autre moteur) décide alors du verdict. La nappe
+# est donc taillée sur la paire de RÉFÉRENCE de la cellule même, colonne par colonne, et sa prémisse est
+# VÉRIFIÉE avant tout jugement : une prémisse non tenue fait refuser, en nommant la cause.
+#   · `FENETRE_DE_LA_NAPPE_TAILLEE` : la largeur de la fenêtre taillée, en fraction de la hauteur de sa ligne,
+#     et son origine, le bord gauche de la ligne — la tranche que la garde PROMET (de l'ordre d'un caractère).
+#     Écrite À PART de `FRACTION_DE_LIGNE_PAR_TRANCHE`, et c'est ce qui épingle cette dernière par le haut :
+#     des tranches plus larges ne coïncident plus avec la fenêtre, chacune la mêle à une fenêtre voisine encrée,
+#     et le recouvrement s'y dilue sous la moitié ;
+#   · `PERTE_VISEE_PAR_COLONNE` : la part de son encre de référence que la nappe vise à ôter à CHAQUE colonne de
+#     pixels de la fenêtre, par le bas (la coupe entre deux rangées la plus proche) — les pixels du haut restent
+#     ceux de la référence ; qu'il en reste un au seuil de lisibilité n'est qu'une préférence du choix de la
+#     fenêtre, ni exigée ni vérifiée ;
+#   · `GARDE_PREVUE` : la part de son encre que la fenêtre doit garder, PRÉVUE sur la référence — sous la
+#     moitié, pour que la part exigée la voie, et au-dessus du quart, pour qu'une part ramenée au cinquième ne
+#     la voie plus : c'est l'épinglage par le bas. La part MESURÉE dans le rendu réel n'est tenue qu'à
+#     `ECART_ADMIS_A_LA_POSE` de la prévue, et peut donc passer d'autant sous le quart ou au-dessus de 0,45 ;
+#   · `ENCRE_DES_VOISINES` : chacune des deux fenêtres voisines porte au moins cette part de l'encre de la
+#     fenêtre taillée — une tranche deux fois plus large qui la contient perd alors moins de la moitié ;
+#   · `ECART_ADMIS_A_LA_POSE` : la part de l'encre de la fenêtre dont le rendu réel peut s'écarter de la
+#     prévision ; au-delà, la nappe n'est pas tombée où elle a été taillée, et la garde refuse.
+# Chaque borne a son témoin sur des paires synthétiques, chacune épinglée des deux côtés, et l'écart admis
+# aussi sur des plans fabriqués (`eprouver_la_nappe_taillee`) ; la prémisse a de plus son témoin dans le rendu
+# réel (`TRUQUAGE_DE_LA_NAPPE`).
+FENETRE_DE_LA_NAPPE_TAILLEE = 0.5
+PERTE_VISEE_PAR_COLONNE = 0.65
+GARDE_PREVUE = (0.25, 0.45)
+ENCRE_DES_VOISINES = 0.6
+ECART_ADMIS_A_LA_POSE = 0.02
 
 # LE SEUIL DE LISIBILITÉ — LE RAPPORT DE CONTRASTE DE LA NORME POUR UN TEXTE COURANT (WCAG 2, niveau AA :
 # 4,5:1), LU AU PIXEL ET TRANCHE PAR TRANCHE, POUR LES TROIS AVEUX DE TEXTE. Le pixel le plus net d'une tranche
@@ -1113,7 +1163,7 @@ def batir_le_document(j: dict, ja: dict, langue: str, cellule: str, theme: str, 
         # LE THÈME, POSÉ PAR LE GESTE DE LA CONSOLE (`initTheme`) : `document.documentElement.dataset.<clé>`.
         "theme": theme, "cleTheme": jt["cle"],
         "isole": ATTRIBUT_ISOLE, "idIsolement": ID_D_ISOLEMENT, "idPoint": ID_DU_POINT, "regleIsolement": REGLE_D_ISOLEMENT,
-        "prefixeMot": PREFIXE_DU_MOT,
+        "prefixeMot": PREFIXE_DU_MOT, "prefixeTaille": PREFIXE_DE_LA_NAPPE_TAILLEE,
         "hote": j["hote"],
         "tagAveu": j["tag_aveu"], "classeAveu": j["classe_aveu"], "phrase": j["phrases"][langue],
         "classeMatrice": j["classe_matrice"], "classeColonne": j["classe_colonne"],
@@ -1521,6 +1571,24 @@ def batir_le_document(j: dict, ja: dict, langue: str, cellule: str, theme: str, 
           porteurs.forEach((p) => p.removeAttribute(D.isole));
         }
         await finDesTransitions();
+        await deuxTrames(); return true;
+      },
+      // `tailler` — LA NAPPE TAILLÉE (voir `tailler_la_nappe`) : `colonnes` = [x, haut, bas[ en pixels ENTIERS de
+      // la fenêtre, un par colonne couverte. Posée en décalage du porteur de l'aveu (l'ancre de la feuille), un
+      // fond opaque d'un pixel de large par colonne : ses bords tombent sur la grille des pixels, rien n'y est
+      // lissé. Rend faux s'il n'y a rien à poser.
+      tailler: async (nom, colonnes) => {
+        if (!plages[nom] || !colonnes || !colonnes.length) return false;
+        const p = porteurDe(plages[nom]).getBoundingClientRect();
+        const x0 = Math.min(...colonnes.map((c) => c[0])), x1 = Math.max(...colonnes.map((c) => c[0])) + 1;
+        const y0 = Math.min(...colonnes.map((c) => c[1])), y1 = Math.max(...colonnes.map((c) => c[2]));
+        const s = document.documentElement.style, q = D.prefixeTaille + nom;
+        s.setProperty(q + '-x', (x0 - p.left) + 'px');
+        s.setProperty(q + '-y', (y0 - p.top) + 'px');
+        s.setProperty(q + '-l', (x1 - x0) + 'px');
+        s.setProperty(q + '-h', (y1 - y0) + 'px');
+        s.setProperty(q + '-fond', colonnes.map((c) => 'linear-gradient(var(--card), var(--card)) '
+          + (c[0] - x0) + 'px ' + (c[1] - y0) + 'px / 1px ' + (c[2] - c[1]) + 'px no-repeat').join(', '));
         await deuxTrames(); return true;
       },
       // `truquage` — LES TÉMOINS DES DEUX CONTRÔLES, et rien d'autre ne les demande : 'paire' décale la
@@ -2255,6 +2323,101 @@ def encre_par_tranche(ia: tuple, ib: tuple, region, lignes: list, origine: tuple
 _MASSE_D_UNE_PAIRE = {}
 
 
+def encre_des_pixels(ia: tuple, ib: tuple, region, rangs: list, origine: tuple = (0, 0)) -> dict:
+    """L'encre de CHAQUE pixel encré des rangées `rangs` de la région, en (x, y) de la fenêtre : le même
+    logarithme du rapport de contraste que `encre_par_tranche`, pixel par pixel."""
+    _l, _h, c, la = ia
+    lb = ib[3]
+    ox, oy = origine
+    x0, _y0, x1, _y1 = region
+    lin, deja, pixels = LUMINANCE_LINEAIRE, _MASSE_D_UNE_PAIRE, {}
+    for y in rangs:
+        ra, rb = la[y - oy], lb[y - oy]
+        for k in range((x0 - ox) * c, (x1 - ox) * c, c):
+            pa, pb = ra[k:k + 3], rb[k:k + 3]
+            if pa == pb:
+                continue
+            v = deja.get(pa + pb)
+            if v is None:
+                l1 = 0.2126 * lin[pa[0]] + 0.7152 * lin[pa[1]] + 0.0722 * lin[pa[2]]
+                l2 = 0.2126 * lin[pb[0]] + 0.7152 * lin[pb[1]] + 0.0722 * lin[pb[2]]
+                v = deja[pa + pb] = abs(math.log((l1 + 0.05) / (l2 + 0.05)))
+            pixels[(k // c + ox, y)] = v
+    return pixels
+
+
+def tailler_la_nappe(paire_de_reference: tuple, region, lignes: list) -> dict:
+    """LA NAPPE TAILLÉE SUR L'ENCRE DE RÉFÉRENCE (voir `FENETRE_DE_LA_NAPPE_TAILLEE`). La première ligne de
+    l'aveu est découpée en fenêtres d'une demi-hauteur de ligne depuis son bord gauche ; parmi celles dont les
+    deux voisines portent chacune au moins `ENCRE_DES_VOISINES` de son encre, la nappe se taille sur l'une :
+    dans CHAQUE colonne de pixels de la fenêtre, elle couvre par le bas les rangées qui portent
+    `PERTE_VISEE_PAR_COLONNE` de l'encre de la colonne (la coupe la plus proche de cette part). La fenêtre
+    retenue garde, prévu sur la référence, une part de son encre dans `GARDE_PREVUE` ; parmi celles-là, d'abord
+    une fenêtre dont la part restante garde un pixel au seuil de lisibilité quand sa référence atteint la porte
+    (« nette » : une PRÉFÉRENCE, jamais une exigence — sans fenêtre nette, une autre est retenue et la ligne
+    `[nappe taillée]` le dit), puis la plus proche du milieu de `GARDE_PREVUE`. Rend le plan (colonnes à couvrir, encre et part
+    prévue), ou `refus` : la raison pour laquelle AUCUNE fenêtre ne tient la prémisse."""
+    if region is None or not lignes:
+        return {"refus": "aucune région ou aucune ligne rendue : rien à tailler"}
+    ra, rb, origine = paire_de_reference
+    g, h, d, b = lignes[0]
+    largeur = (b - h) * FENETRE_DE_LA_NAPPE_TAILLEE
+    nombre = max(1, math.ceil((d - g) / largeur))
+    rangees, _geometrie = decoupe_en_tranches(lignes, region)
+    rangs = [y for y in range(region[1], region[3]) if rangees[y] == 0]
+
+    def fenetre_de(x: int) -> int:
+        return min(nombre - 1, max(0, int((x + 0.5 - g) // largeur)))
+    encre, colonnes = {}, {}
+    for (x, y), v in encre_des_pixels(ra, rb, region, rangs, origine).items():
+        k = fenetre_de(x)
+        encre[k] = encre.get(k, 0.0) + v
+        colonnes.setdefault(k, {}).setdefault(x, {})[y] = v
+    porte, seuil = math.log(PORTE_DE_CONTRASTE), math.log(SEUIL_DE_CONTRASTE)
+    milieu = sum(GARDE_PREVUE) / 2
+    encadrees, plans = 0, []
+    for k in range(1, nombre - 1):
+        e_k = encre.get(k, 0.0)
+        if e_k <= 0 or min(encre.get(k - 1, 0.0), encre.get(k + 1, 0.0)) < ENCRE_DES_VOISINES * e_k:
+            continue
+        encadrees += 1
+        coupes, couverte, net_reste = [], 0.0, 0.0
+        for x, colonne in sorted(colonnes[k].items()):
+            ys = sorted(colonne)
+            visee = PERTE_VISEE_PAR_COLONNE * sum(colonne.values())
+            options, cumul = [(0.0, len(ys))], 0.0
+            for i in range(len(ys) - 1, -1, -1):
+                cumul += colonne[ys[i]]
+                options.append((cumul, i))
+            part, i = min(options, key=lambda o: (abs(o[0] - visee), -o[1]))
+            if i < len(ys):
+                coupes.append((x, ys[i], ys[-1] + 1))
+                couverte += part
+            net_reste = max([net_reste] + [colonne[y] for y in ys[:i]])
+        garde = 1 - couverte / e_k
+        net_ref = max(v for colonne in colonnes[k].values() for v in colonne.values())
+        net = net_ref < porte or net_reste >= seuil
+        if coupes and GARDE_PREVUE[0] <= garde <= GARDE_PREVUE[1]:
+            plans.append(((not net, abs(garde - milieu), k), {
+                "refus": None, "fenetre": k, "x": (math.floor(g + k * largeur), math.ceil(g + (k + 1) * largeur)),
+                "encre": e_k, "voisines": (encre.get(k - 1, 0.0), encre.get(k + 1, 0.0)),
+                "garde_prevue": garde, "net": net, "colonnes": coupes, "rangs": rangs,
+                "colonnes_de_la_fenetre": [x for x in range(region[0], region[2]) if fenetre_de(x) == k]}))
+    if plans:
+        return min(plans, key=lambda p: p[0])[1]
+    return {"refus": (f"sur {max(0, nombre - 2)} fenêtre(s) intérieure(s) de la première ligne, {encadrees} encadrée(s) "
+                      f"de deux voisines portant chacune au moins {ENCRE_DES_VOISINES:g} de son encre, et AUCUNE dont "
+                      f"la nappe taillée laisse une part prévue dans [{GARDE_PREVUE[0]:g}, {GARDE_PREVUE[1]:g}]")}
+
+
+def encre_gardee_sous_la_nappe(ia: tuple, ib: tuple, region, plan: dict) -> float:
+    """La part de son encre de référence que la fenêtre taillée garde dans le rendu RÉEL : la vérification
+    que la nappe est tombée où elle a été taillée, et que le reste de la fenêtre est celui de la référence."""
+    xs = set(plan["colonnes_de_la_fenetre"])
+    reel = sum(v for (x, _y), v in encre_des_pixels(ia, ib, region, plan["rangs"]).items() if x in xs)
+    return reel / plan["encre"]
+
+
 def attendre_le_verdict(nav: Navigateur, cellule: str) -> dict:
     fin = time.monotonic() + DELAI_DU_PILOTE
     lire = f"(document.getElementById({json.dumps(ID_VERDICT)}) || {{}}).textContent || null"
@@ -2331,7 +2494,7 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
                         nav.commande("Page.navigate", {"url": f"http://127.0.0.1:{port}{chemin_de_cellule(nc)}"})
                         verdict = attendre_le_verdict(nav, nc)
                         anciens = juger(verdict, nc)
-                        encre, defauts = {}, set()
+                        encre, defauts, taille = {}, set(), {}
                         for vue in (VUES_PEINTES[:1] if truquage else VUES_PEINTES):
                             quoi = f"[{nc}] « {nom_s} » vue {'+'.join(vue)}"
                             r = nav.evaluer(f"{sonde} ? {sonde}.vue({json.dumps(list(vue))}) "
@@ -2356,11 +2519,13 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
                             # qu'aucune géométrie ne bouge — une paire réelle prise avant l'isolement ne se
                             # retrouvait plus à la reprise. Prise après, elle se juge sur une page qui ne bouge
                             # plus ; chaque référence ne lit que son rectangle, et son contrôle la tient.
-                            references = {}
+                            references, paires_de_reference = {}, {}
                             # Un témoin des contrôles de la RÉFÉRENCE ne truque que le premier aveu de la vue ;
                             # un témoin de la paire RÉELLE ne prend aucune référence (il n'en éprouve aucune).
+                            # Le témoin de la prémisse prend les références sans les truquer : la nappe s'y taille.
                             ref_truquee = truquage in TRUQUAGES_DE_REFERENCE
-                            for n in (vue if (truquage is None or ref_truquee) else ()):
+                            avec_references = truquage in (None, TRUQUAGE_DE_LA_NAPPE) or ref_truquee
+                            for n in (vue if avec_references else ()):
                                 if not regions[n]:
                                     continue
                                 x0, y0, x1, y1 = regions[n]
@@ -2435,9 +2600,27 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
                                             "l'encre.")
                                 references[n] = encre_par_tranche(ra, rb, regions[n], r["lignes"][n],
                                                                   (cadre_r[0], cadre_r[1]))
+                                paires_de_reference[n] = (ra, rb, (cadre_r[0], cadre_r[1]))
                                 if not dehors:
                                     lignes_partielles(quoi + " (référence)", n, references[n],
                                                       r["lignes"][n], truquage, defauts)
+                            # LA NAPPE TAILLÉE, ENTRE LES RÉFÉRENCES ET LA PAIRE RÉELLE : taillée sur la référence de
+                            # chaque aveu de texte de la vue, puis posée (la page ne défile pas entre les deux). Son
+                            # témoin (`TRUQUAGE_DE_LA_NAPPE`) la taille de même, et la fait poser un pixel plus BAS.
+                            if truquage in (None, TRUQUAGE_DE_LA_NAPPE) and PREFIXE_DE_LA_NAPPE_TAILLEE in feuille:
+                                for n in vue:
+                                    if n not in AVEUX_DE_TEXTE:
+                                        continue
+                                    plan = tailler_la_nappe(paires_de_reference.get(n, (None, None, None)),
+                                                            regions[n] if n in paires_de_reference else None,
+                                                            r["lignes"][n])
+                                    colonnes = plan.get("colonnes")
+                                    if plan["refus"] is None and truquage == TRUQUAGE_DE_LA_NAPPE:
+                                        colonnes = [[x, haut + 1, bas + 1] for (x, haut, bas) in colonnes]
+                                    if plan["refus"] is None and not nav.evaluer(
+                                            f"{sonde}.tailler({json.dumps(n)}, {json.dumps(colonnes)})"):
+                                        plan = {"refus": "la page n'a pas posé la nappe taillée"}
+                                    taille[n] = plan
                             avec = nav.capturer()
                             t = json.dumps(None if ref_truquee else truquage)
                             if not nav.evaluer(f"{sonde}.sansEncre({noms}, {t})"):
@@ -2460,6 +2643,8 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
                                 defauts.add(genre)
                             for n in vue:
                                 mesure = encre_par_tranche(ia, ib, regions[n], r["lignes"][n])
+                                if taille.get(n, {}).get("refus", True) is None:
+                                    taille[n]["garde_reelle"] = encre_gardee_sous_la_nappe(ia, ib, regions[n], taille[n])
                                 # Une paire qui a bougé n'a plus de rangées encrées qui se lisent : son propre
                                 # contrôle l'a déjà relevée, et lui seul doit parler.
                                 if not defauts_paire:
@@ -2483,7 +2668,7 @@ def mesurer_l_encre(moteur: str, documents: dict, scenarios: list) -> dict:
                                             "plancher": PLANCHERS_D_ENCRE[theme][n], "fond": fond,
                                             "lignes": r["lignes"][n],
                                             "region": regions[n], "defilement": r["defilement"]}
-                        par_cellule[nc] = {"anciens": anciens, "encre": encre, "defauts": defauts}
+                        par_cellule[nc] = {"anciens": anciens, "encre": encre, "defauts": defauts, "taille": taille}
             finally:
                 nav.fermer()
     finally:
@@ -2619,10 +2804,135 @@ def ecarts_de_scenario(nom: str, cellule: str, encre: dict, attendus: set, deja_
     return ecarts
 
 
+def premisses_de_la_nappe_taillee(nom: str, cellule: str, taille: dict, aveux: tuple = AVEUX_DE_TEXTE) -> list:
+    """LA PRÉMISSE D'UN SCÉNARIO À NAPPE TAILLÉE, VÉRIFIÉE AVANT DE LE JUGER : pour chaque aveu de texte, une
+    fenêtre a été taillée sur la référence (voir `tailler_la_nappe`) — elle y garde, PRÉVU, moins de la moitié de
+    son encre et plus du quart (`GARDE_PREVUE`) — et le rendu RÉEL en garde la part prévue, à
+    `ECART_ADMIS_A_LA_POSE` près : la nappe est tombée où elle a été taillée, et le reste de la fenêtre est celui
+    de la référence. La part MESURÉE n'est donc tenue qu'à cet écart près de la prévue, pas aux bornes. Une
+    prémisse non tenue est un REFUS qui nomme sa cause, jamais un passage : le scénario n'aurait rien jugé.
+    Liste vide = la prémisse est tenue. `aveux` : ceux dont la prémisse est exigée — tous les aveux de texte
+    pour un scénario ; ceux de la seule vue jouée pour le témoin de la prémisse (voir `PAIRES_TRUQUEES`). Ses
+    branches sont éprouvées sur des mesures fabriquées (voir `eprouver_la_nappe_taillee`)."""
+    manques = []
+    for n in aveux:
+        plan = taille.get(n) or {"refus": "aucune nappe n'a été taillée pour cet aveu"}
+        if plan["refus"] is not None:
+            cause = plan["refus"]
+        elif "garde_reelle" not in plan:
+            cause = "le rendu réel n'a pas été mesuré sous la nappe taillée"
+        elif abs(plan["garde_reelle"] - plan["garde_prevue"]) > ECART_ADMIS_A_LA_POSE:
+            cause = (f"la nappe n'est pas tombée où elle a été taillée — la fenêtre x[{plan['x'][0]}..{plan['x'][1]}] "
+                     f"garde {plan['garde_reelle']:.3f} de son encre dans le rendu réel, {plan['garde_prevue']:.3f} "
+                     f"prévu sur la référence (écart admis {ECART_ADMIS_A_LA_POSE:g})")
+        else:
+            continue
+        manques.append(
+            f"« {nom} » — PRÉMISSE NON TENUE DANS LA CELLULE `{cellule}`, {AVEUX_PEINTS[n]} ({n}) : {cause}. Ni un "
+            "vert ni un rouge n'y prouverait rien : la nappe ne retire pas, par construction, plus de la moitié de "
+            "l'encre d'une fenêtre en laissant le reste intact.")
+    return manques
+
+
 def manquements_de_cellule(verdict: dict, encre: dict, cellule: str) -> list:
     """LE VERDICT D'UNE CELLULE : propriétés 1 à 7 sur ce que le moteur a peint, PUIS la 8 sur son
     encre. Éprouvé par `eprouver_les_juges` : sans la 8, une encre nulle n'y serait pas accusée."""
     return juger(verdict, cellule) + juger_l_encre(encre, cellule)
+
+
+def eprouver_la_nappe_taillee() -> list:
+    """LA PRÉMISSE ET LA TAILLE DE LA NAPPE, ÉPROUVÉES SUR DES MESURES FABRIQUÉES. Le rendu réel n'exerce que le
+    sens « prémisse tenue » de `premisses_de_la_nappe_taillee` (son témoin, dans `PAIRES_TRUQUEES`, n'exerce que
+    la nappe tombée ailleurs) et n'offre à `tailler_la_nappe` que des fenêtres déjà admissibles : une branche
+    retirée, ou une borne déplacée, y laisserait la garde verte. Rend la liste des défauts. Les parts, les écarts
+    et les textes attendus sont écrits ICI, en dur — jamais dérivés des constantes jugées.
+
+    LA PRÉMISSE, sur des plans fabriqués d'une part prévue de 0,35 : un plan refusé, un rendu réel non mesuré, un
+    écart de 0,0205 au-dessus puis au-dessous de la prévue donnent chacun une ligne qui nomme sa cause ; un écart
+    de 0,0195, d'un côté comme de l'autre, n'en donne aucune.
+
+    LA TAILLE, sur des paires synthétiques : une ligne de 50 x 20 px, donc cinq fenêtres de 10 px (trois
+    intérieures), encre noire sur fond blanc, chaque pixel encré portant la même encre. Dans une colonne de n
+    pixels encrés, la coupe la plus proche des 0,65 couvre 13 pixels sur 20, 1 sur 2, 1 sur 1, 2 sur 5, 5 sur 7 :
+    une fenêtre composée de ces colonnes garde une part prévue qu'on lit d'avance, en fraction exacte.
+      (i)   toutes les colonnes à 20 pixels : chaque fenêtre garde 7/20 ; la première intérieure est retenue ;
+      (ii)  seule la fenêtre du milieu encrée : aucune n'a deux voisines encrées, refus dit ;
+      (iii) la fenêtre du milieu à 20 pixels par colonne, ses voisines portant 116 puis 124 pixels pour ses 200 :
+            0,58 de son encre fait refuser, 0,62 la fait retenir — `ENCRE_DES_VOISINES` épinglée des deux côtés ;
+      (iv)  part prévue 8/34 (6 colonnes d'un pixel, 4 de 7) : refus ; 12/46 (4 d'un pixel, 6 de 7) : retenue ;
+            12/26 (8 colonnes de 2, 2 de 5) : refus ; 14/32 (6 de 2, 4 de 5) : retenue — chaque borne de
+            `GARDE_PREVUE` épinglée des deux côtés, à quelques centièmes."""
+    defauts = []
+    # --- LA PRÉMISSE.
+    def plan(**champs) -> dict:
+        return dict({"refus": None, "x": (10, 20), "garde_prevue": 0.35}, **champs)
+    for quoi, fabrique, cause in (
+            ("un plan refusé", plan(refus="cause fabriquée du refus"), "cause fabriquée du refus"),
+            ("un rendu réel non mesuré", plan(), "le rendu réel n'a pas été mesuré sous la nappe taillée"),
+            ("un écart de 0,0205 au-dessus de la prévue", plan(garde_reelle=0.3705),
+             "la nappe n'est pas tombée où elle a été taillée"),
+            ("un écart de 0,0205 au-dessous de la prévue", plan(garde_reelle=0.3295),
+             "la nappe n'est pas tombée où elle a été taillée")):
+        lignes = premisses_de_la_nappe_taillee("épreuve", "épreuve", {n: fabrique for n in AVEUX_DE_TEXTE})
+        if len(lignes) != len(AVEUX_DE_TEXTE) or not all(
+                "PRÉMISSE NON TENUE" in ligne and cause in ligne for ligne in lignes):
+            defauts.append(f"la prémisse de la nappe taillée rend {len(lignes)} ligne(s) sur {len(AVEUX_DE_TEXTE)} "
+                           f"attendues pour {quoi}, ou n'y nomme pas la cause « {cause} »")
+    for reelle in (0.3695, 0.3305):
+        lignes = premisses_de_la_nappe_taillee("épreuve", "épreuve",
+                                               {n: plan(garde_reelle=reelle) for n in AVEUX_DE_TEXTE})
+        if lignes:
+            defauts.append(f"la prémisse de la nappe taillée refuse un écart de 0,0195 (part réelle {reelle}, prévue "
+                           "0,35), qu'elle doit admettre")
+    # --- LA TAILLE, SUR DES PAIRES SYNTHÉTIQUES.
+    largeur, hauteur = 50, 20
+    def paire(colonnes: list) -> tuple:
+        """`colonnes` : le nombre de pixels encrés de chaque colonne, depuis le haut de la ligne."""
+        encree = [bytearray(b"\xff" * (largeur * 3)) for _ in range(hauteur)]
+        for x, n in enumerate(colonnes):
+            for y in range(n):
+                encree[y][x * 3:x * 3 + 3] = b"\x00\x00\x00"
+        fond = tuple(bytes(b"\xff" * (largeur * 3)) for _ in range(hauteur))
+        return ((largeur, hauteur, 3, tuple(bytes(r) for r in encree)), (largeur, hauteur, 3, fond), (0, 0))
+    def fenetre(*parts) -> list:
+        """Une fenêtre de 10 colonnes : `parts` = (nombre de colonnes, pixels par colonne), dans l'ordre."""
+        cols = [n for (nb, n) in parts for _ in range(nb)]
+        assert len(cols) == 10
+        return cols
+    def voisine(pixels: int) -> list:
+        """Une fenêtre voisine portant `pixels` pixels encrés, colonne après colonne."""
+        return [min(hauteur, max(0, pixels - 20 * i)) for i in range(10)]
+    vide, pleine = [0] * 10, fenetre((10, 20))
+    lignes_synth, region = [(0, 0, largeur, hauteur)], (0, 0, largeur, hauteur)
+    for quoi, colonnes, attendu in (
+            ("(i) toutes les colonnes à 20 pixels", pleine * 5, (1, 7 / 20)),
+            ("(ii) seule la fenêtre du milieu encrée", vide * 2 + pleine + vide * 2,
+             "3 fenêtre(s) intérieure(s) de la première ligne, 0 encadrée(s)"),
+            ("(iii) voisines à 0,58 de l'encre de la fenêtre du milieu",
+             vide + voisine(116) + pleine + voisine(116) + vide,
+             "3 fenêtre(s) intérieure(s) de la première ligne, 0 encadrée(s)"),
+            ("(iii) voisines à 0,62 de l'encre de la fenêtre du milieu",
+             vide + voisine(124) + pleine + voisine(124) + vide, (2, 7 / 20)),
+            ("(iv) part prévue 8/34, sous la borne basse", fenetre((6, 1), (4, 7)) * 5,
+             "3 fenêtre(s) intérieure(s) de la première ligne, 3 encadrée(s)"),
+            ("(iv) part prévue 12/46, au-dessus de la borne basse", fenetre((4, 1), (6, 7)) * 5, (1, 12 / 46)),
+            ("(iv) part prévue 12/26, au-dessus de la borne haute", fenetre((8, 2), (2, 5)) * 5,
+             "3 fenêtre(s) intérieure(s) de la première ligne, 3 encadrée(s)"),
+            ("(iv) part prévue 14/32, sous la borne haute", fenetre((6, 2), (4, 5)) * 5, (1, 14 / 32))):
+        rendu = tailler_la_nappe(paire(colonnes), region, lignes_synth)
+        if isinstance(attendu, str):
+            if rendu["refus"] is None or attendu not in rendu["refus"]:
+                defauts.append(f"la taille de la nappe {quoi} devait refuser en disant « {attendu} », et rend "
+                               + (f"la fenêtre {rendu['fenetre']} (part prévue {rendu['garde_prevue']:.4f})"
+                                  if rendu["refus"] is None else f"« {rendu['refus']} »"))
+        elif (rendu["refus"] is not None or rendu["fenetre"] != attendu[0]
+              or abs(rendu["garde_prevue"] - attendu[1]) > 1e-9 or len(rendu["colonnes"]) != 10):
+            defauts.append(f"la taille de la nappe {quoi} devait retenir la fenêtre {attendu[0]} (part prévue "
+                           f"{attendu[1]:.4f}, 10 colonnes couvertes), et rend "
+                           + (f"« {rendu['refus']} »" if rendu["refus"] is not None else
+                              f"la fenêtre {rendu['fenetre']} (part prévue {rendu['garde_prevue']:.4f}, "
+                              f"{len(rendu['colonnes'])} colonnes)"))
+    return defauts
 
 
 def eprouver_les_juges(verdict_sain: dict, cellule: str) -> list:
@@ -2675,6 +2985,7 @@ def eprouver_les_juges(verdict_sain: dict, cellule: str) -> list:
             defauts.append(f"le verdict d'une cellule accuse {len({m.split(' — ')[0] for m in huit})} aveu(x) "
                            f"par la propriété 8 sur les {len(attendus)} attendus quand leur encre est {nom_m} : "
                            "la propriété 8 ne compterait pas dans le verdict")
+    defauts.extend(eprouver_la_nappe_taillee())
     return [f"JUGE PRIS EN DÉFAUT — {d}." for d in defauts]
 
 
@@ -3053,10 +3364,16 @@ SCENARIO_SAIN = "SAIN · aucune mutation"
 # les trois suivants, la paire de RÉFÉRENCE — la bande de contrôle autour de la région, l'étalonnage du repère
 # des captures rognées contre une capture entière, et le refus d'une référence sans encre là où le rendu réel
 # en montre. Sans eux, retirer l'un de ces trois contrôles ne changeait aucun verdict de l'arbre sain. Le
-# dernier éprouve le contrôle des LIGNES RENDUES (`lignes_partielles`) : sous une première lettre posée sur l'aveu,
+# sixième éprouve le contrôle des LIGNES RENDUES (`lignes_partielles`) : sous une première lettre posée sur l'aveu,
 # la première ligne est rendue en deux fragments et ses pixels ne tombent plus dans le fragment auquel leur rangée
-# est rattachée — ce contrôle doit le relever, lui seul.
+# est rattachée — ce contrôle doit le relever, lui seul. Le DERNIER éprouve la PRÉMISSE DE LA NAPPE TAILLÉE
+# (`premisses_de_la_nappe_taillee`) par le rendu réel : la nappe est taillée sur la référence comme dans son
+# scénario, puis la page la pose UN PIXEL PLUS BAS. La fenêtre garde alors, dans le rendu réel, une autre part
+# de son encre que la part prévue, et la prémisse doit le nommer, pour cette cause et elle seule ; sans ce
+# témoin, une prémisse désarmée (toujours tenue, sans écart admis, ou une part réelle recopiée de la prévue)
+# ne changeait aucun verdict de l'arbre sain.
 TRUQUAGES_DE_REFERENCE = ("ref-bande", "ref-etalonnage", "ref-eteinte")
+TRUQUAGE_DE_LA_NAPPE = "nappe-decalee"
 PAIRES_TRUQUEES = (
     ("TRUQUAGE · la page décalée d'un pixel pendant la seule capture sans encre", "paire", "hors-region"),
     ("TRUQUAGE · la page laissée décalée d'un pixel après avoir rendu l'encre", "reprise", "reprise"),
@@ -3067,15 +3384,46 @@ PAIRES_TRUQUEES = (
     ("TRUQUAGE · le porteur de l'aveu caché pendant sa paire de référence", "ref-eteinte", "ref-eteinte"),
     ("TRUQUAGE · une première lettre (`::first-letter`) posée sur l'aveu de la matrice : le moteur rend sa "
      "première ligne en deux fragments", "lignes", "hors-ligne"),
+    ("TRUQUAGE · la nappe taillée sur la référence de l'aveu de la matrice, posée par la page un pixel plus BAS "
+     "que là où elle a été taillée", TRUQUAGE_DE_LA_NAPPE, "premisse-pose"),
 )
 
 
-def feuille_de_truquage(truquage: str, j: dict) -> str:
+def feuille_de_truquage(truquage: str, j: dict, recouvrements: list = ()) -> str:
     """La feuille sous laquelle une paire truquée se joue : aucune, sauf pour le témoin des lignes rendues, dont le
-    truquage EST une règle de feuille — la cause réelle mesurée, pas une liste de lignes retouchée par le pilote."""
+    truquage EST une règle de feuille — la cause réelle mesurée, pas une liste de lignes retouchée par le pilote —
+    et pour le témoin de la prémisse, qui se joue sous la feuille MÊME du scénario à nappe taillée (lue dans
+    `recouvrements`, jamais recopiée)."""
     if truquage == "lignes":
         return f"#{j['hote']} > .{j['classe_aveu'].strip().split()[0]}::first-letter {{ color: inherit; }}\n"
+    if truquage == TRUQUAGE_DE_LA_NAPPE:
+        taillees = [r for (_n, r, _a) in recouvrements if PREFIXE_DE_LA_NAPPE_TAILLEE in r]
+        if len(taillees) != 1:
+            refuser(f"le témoin de la prémisse de la nappe taillée se joue sous la feuille du scénario à nappe "
+                    f"taillée, et {len(taillees)} scénario(s) en lisent les propriétés au lieu d'un seul.")
+        return taillees[0]
     return "/* aucune mutation */"
+
+
+def defauts_du_temoin_de_la_nappe(nom: str, cellule: str, taille: dict) -> set:
+    """CE QUE LE TÉMOIN DE LA PRÉMISSE FAIT DIRE À `premisses_de_la_nappe_taillee`, réduit à des défauts : la nappe
+    posée un pixel plus bas doit faire nommer, pour CHAQUE aveu taillé de la vue jouée, la cause « la nappe n'est
+    pas tombée où elle a été taillée » — `premisse-pose` — et rien d'autre. Une autre cause (`premisse-autre`),
+    un aveu taillé que la prémisse tait (`premisse-muette`) ou aucun aveu taillé (`premisse-sans-sujet`) sont
+    autant de défauts en trop : le témoin n'aurait pas éprouvé ce qu'il dit. Les textes cherchés sont écrits ICI,
+    en dur, et non lus dans le code jugé."""
+    if not taille:
+        return {"premisse-sans-sujet"}
+    lignes = premisses_de_la_nappe_taillee(nom, cellule, taille, tuple(sorted(taille)))
+    defauts = set()
+    for ligne in lignes:
+        if "PRÉMISSE NON TENUE" in ligne and "la nappe n'est pas tombée où elle a été taillée" in ligne:
+            defauts.add("premisse-pose")
+        else:
+            defauts.add("premisse-autre")
+    if len(lignes) != len(taille):
+        defauts.add("premisse-muette")
+    return defauts
 
 # LES PROPRIÉTÉS TENUES, NOMMÉES UNE FOIS : la phrase du verdict en tire leur NOMBRE au lieu de le recopier.
 PROPRIETES_JUGEES = (
@@ -3150,14 +3498,17 @@ def mutations_de_recouvrement(j: dict, ja: dict, jt: dict) -> list:
             f"z-index: 2147483647; background: {fond}; pointer-events: none; }}\n"
             for n in AVEUX_DE_TEXTE)
 
-    # LA MOITIÉ BASSE DU MÊME MOT : la même nappe, réduite à la moitié inférieure de la boîte du mot.
-    def nappe_du_bas_du_mot(fond: str) -> str:
+    # LA NAPPE TAILLÉE : un pseudo-élément par aveu de texte, en décalage de son porteur, dont la place et le
+    # fond (opaque, de la couleur des cartes, une colonne de pixels à la fois) sont posés par le pilote après
+    # les captures de référence (voir `tailler_la_nappe`). Tant qu'il ne les a pas posés, il est vide et nul.
+    def nappe_taillee() -> str:
         return css_ancres + "".join(
             f"{hotes_de_nappe[n]} {{ content: ''; position: fixed; position-anchor: {ancres[n][1]}; "
-            f"top: calc(anchor(top) + var({PREFIXE_DU_MOT}{n}-y) + var({PREFIXE_DU_MOT}{n}-h) / 2); "
-            f"left: calc(anchor(left) + var({PREFIXE_DU_MOT}{n}-x)); "
-            f"width: var({PREFIXE_DU_MOT}{n}-l); height: calc(var({PREFIXE_DU_MOT}{n}-h) / 2); "
-            f"z-index: 2147483647; background: {fond}; pointer-events: none; }}\n"
+            f"top: calc(anchor(top) + var({PREFIXE_DE_LA_NAPPE_TAILLEE}{n}-y, 0px)); "
+            f"left: calc(anchor(left) + var({PREFIXE_DE_LA_NAPPE_TAILLEE}{n}-x, 0px)); "
+            f"width: var({PREFIXE_DE_LA_NAPPE_TAILLEE}{n}-l, 0px); height: var({PREFIXE_DE_LA_NAPPE_TAILLEE}{n}-h, 0px); "
+            f"z-index: 2147483647; background: var({PREFIXE_DE_LA_NAPPE_TAILLEE}{n}-fond, none); "
+            "pointer-events: none; }\n"
             for n in AVEUX_DE_TEXTE)
 
     # LES FRÈRES : pour chaque aveu, un nœud VOISIN du même parent, sorti du flux et posé sur lui à
@@ -3280,14 +3631,24 @@ def mutations_de_recouvrement(j: dict, ja: dict, jt: dict) -> list:
         # rougit par la part de tranche ET par le seuil de lisibilité — il n'épingle donc pas la part seule.
         ("RECOUVREMENT PARTIEL · le même mot sous une nappe TRANSLUCIDE à 0,7 — sa masse tombe sous la "
          "part exigée de chaque tranche", nappe_du_mot(voile(70)), attente_d_encre(*AVEUX_DE_TEXTE)),
-        # LA PART DE TRANCHE, ÉPINGLÉE PAR LE BAS, ET ELLE SEULE : la MOITIÉ BASSE du même mot sous une nappe
-        # opaque. Chaque tranche touchée garde ses pixels du haut INTACTS (le seuil ne la voit pas) et, au plus
-        # bas de chaque aveu et de chaque cellule, de 0,26 à 0,44 de sa masse de référence (mesuré le
-        # 2026-12-06) : elle rougit sous la moitié exigée. Mutation à 0,2 : ce scénario passe VERT dans les
-        # cellules sombres, et la garde REFUSE.
-        ("RECOUVREMENT PARTIEL · la MOITIÉ BASSE du même mot sous une nappe OPAQUE — les pixels qui restent "
-         "sont nets, seule la part de chaque tranche manque", nappe_du_bas_du_mot(opaque),
-         attente_d_encre(*AVEUX_DE_TEXTE)),
+        # LA PART DE TRANCHE, ÉPINGLÉE PAR LE BAS, ET ELLE SEULE : une nappe opaque TAILLÉE sur l'encre de
+        # référence de la cellule (voir `tailler_la_nappe`) ôte par le bas, colonne par colonne, de l'ordre des
+        # deux tiers de l'encre d'UNE fenêtre d'une demi-hauteur de ligne de la première ligne de chaque aveu de
+        # texte ; les pixels du haut restent ceux de la référence (la fenêtre est choisie de préférence telle que le
+        # seuil de lisibilité n'y voie rien manquer, ce qui n'est ni exigé ni vérifié : mesuré le 2026-12-09, c'est
+        # le cas de toutes les fenêtres retenues). Sa prémisse est vérifiée avant de juger (`premisses_de_la_nappe_taillee`) : la
+        # fenêtre garde, PRÉVU sur la référence, moins de la moitié de son encre et plus du quart, et le rendu réel
+        # en garde la part prévue à `ECART_ADMIS_A_LA_POSE` près. SOUS TOUTE POLICE ET TOUT RENDU où cette prémisse
+        # tient, la part mesurée reste sous la moitié, et elle rougit donc sous la part exigée (là où la prémisse
+        # ne tient pas, la garde refuse en le nommant) ; une part ramenée au cinquième la laisse VERTE, et la
+        # garde REFUSE. Elle remplace la MOITIÉ BASSE DE LA BOÎTE du mot le
+        # plus court, dont la part ôtée dépendait de la police et du mot : sur un mot en capitales, la moitié
+        # basse de la boîte ne porte que la moitié de l'encre environ, et une rangée de pixels décidait du
+        # verdict (mesuré le 2026-12-09 : ce scénario ne voyait plus rien dans deux cellules sous un autre
+        # réglage du rendu des polices, le hinting, sans qu'aucune autre police ne soit en jeu).
+        ("RECOUVREMENT PARTIEL · le BAS d'une fenêtre de la première ligne sous une nappe OPAQUE TAILLÉE sur "
+         "l'encre de référence — le haut de la fenêtre reste celui de la référence, la part de la tranche manque",
+         nappe_taillee(), attente_d_encre(*AVEUX_DE_TEXTE)),
         # (4) LA NAPPE LÉGÈRE : un voile à 0,3 garde à chaque aveu de l'ordre des deux tiers de sa masse — au-
         # dessus du plancher et de la part de chaque tranche —, mais son pixel le plus net tombe sous le seuil
         # de la norme (3,81:1 pour l'aveu de matrice sous le thème sombre, mesuré le 2026-12-06) : les trois
@@ -3485,14 +3846,20 @@ def main() -> int:
     mesures = mesurer_l_encre(moteur, documents,
                               [(SCENARIO_SAIN, "/* aucune mutation */", None)]
                               + [(n, f, None) for (n, f, _a) in liste_r]
-                              + [(n, feuille_de_truquage(t, j), t) for (n, t, _d) in PAIRES_TRUQUEES])
+                              + [(n, feuille_de_truquage(t, j, liste_r), t) for (n, t, _d) in PAIRES_TRUQUEES])
     duree_pixels = time.monotonic() - t_pixels
     sain = mesures[SCENARIO_SAIN]
     deja_sans_encre = {nc: set(aveux_sans_encre(sain[nc]["encre"])) for nc in sain}
     for nom, regle, attentes in liste_r:
         avant, resume, anciens_vus = len(aveugles), [], {}
+        taillee = PREFIXE_DE_LA_NAPPE_TAILLEE in regle
         for (nc, _l, _lg, _h, _t) in CELLULES:
             m = mesures[nom][nc]
+            # UNE NAPPE TAILLÉE SE JUGE SUR SA PRÉMISSE D'ABORD : non tenue, la cellule REFUSE, et rien n'y est jugé.
+            premisses = premisses_de_la_nappe_taillee(nom, nc, m["taille"]) if taillee else []
+            if premisses:
+                aveugles.extend(premisses)
+                continue
             vus = set(aveux_sans_encre(m["encre"]))
             aveugles.extend(ecarts_de_scenario(nom, nc, m["encre"], set(attentes[nc]), deja_sans_encre[nc]))
             resume.append(f"{nc}:" + (",".join(
@@ -3506,16 +3873,36 @@ def main() -> int:
                          + " ; ".join(f"{p} dans {', '.join(sorted(set(c)))}"
                                       for p, c in sorted(anciens_vus.items())))
             print(f"[recouvrement vu] {nom} -> " + " ".join(resume) + f" | {anciennes}")
+            if taillee:
+                print(f"[nappe taillée] {nom[:60]}… -> " + " ".join(
+                    f"{nc}:" + ",".join(
+                        f"{n}=fenêtre x[{p['x'][0]}..{p['x'][1]}] garde {p['garde_prevue']:.3f}/{p['garde_reelle']:.3f}"
+                        f"{'' if p['net'] else ' (reste sous le seuil)'}"
+                        for n, p in sorted(mesures[nom][nc]["taille"].items()))
+                    for (nc, _l, _lg, _h, _t) in CELLULES)
+                    + " (part de son encre gardée par la fenêtre : prévue sur la référence / mesurée dans le rendu réel)")
     # LES TÉMOINS DES CONTRÔLES : chaque paire truquée doit faire parler SON contrôle, et lui seul.
     for nom, truquage, attendu in PAIRES_TRUQUEES:
         (nc, m), = mesures[nom].items()
-        if m["defauts"] != {attendu}:
+        defauts_releves = set(m["defauts"])
+        if truquage == TRUQUAGE_DE_LA_NAPPE:
+            defauts_releves |= defauts_du_temoin_de_la_nappe(nom, nc, m["taille"])
+        if defauts_releves != {attendu} and truquage == TRUQUAGE_DE_LA_NAPPE:
+            aveugles.append(
+                f"« {nom} » DANS LA CELLULE `{nc}` — la prémisse de la nappe taillée devait la refuser (« {attendu} »), "
+                f"et pour cette seule cause ; la garde y relève {sorted(defauts_releves) or 'AUCUN défaut'}. Une "
+                "prémisse qui ne voit pas une nappe tombée ailleurs que là où elle a été taillée laisserait juger un "
+                "scénario qui n'ôte pas la part qu'il prétend ôter.")
+        elif defauts_releves != {attendu}:
             aveugles.append(
                 f"« {nom} » DANS LA CELLULE `{nc}` — le contrôle « {attendu} » devait la refuser, et lui "
-                f"seul ; la garde y relève {sorted(m['defauts']) or 'AUCUN défaut'}. Une paire qui bouge "
+                f"seul ; la garde y relève {sorted(defauts_releves) or 'AUCUN défaut'}. Une paire qui bouge "
                 "pendant la mesure serait comptée comme de l'encre — ou comme un recouvrement.")
         else:
-            print(f"[contrôle vu] {nom} -> {nc}: « {attendu} » relevé, et lui seul")
+            poses = "".join(
+                f" · {n} : fenêtre x[{p['x'][0]}..{p['x'][1]}] garde {p['garde_reelle']:.3f} réel / "
+                f"{p['garde_prevue']:.3f} prévu" for n, p in sorted(m["taille"].items()))
+            print(f"[contrôle vu] {nom} -> {nc}: « {attendu} » relevé, et lui seul{poses}")
     # LE SECOND THÈME EST-IL PEINT AUTREMENT QUE LE PREMIER ? Sous chaque aveu, le fond réel (la capture
     # sans encre de sa région) d'une cellule du second thème doit différer de celui de la cellule de même
     # gabarit et de même langue du premier. Identiques À L'OCTET : la feuille ne peint plus le thème que la
@@ -3606,7 +3993,9 @@ def main() -> int:
           f"{len(liste_r)} recouvrements injectés ont fait rougir la propriété 8 exactement sur les "
           "aveux attendus — nappes opaques que le pointeur traverse ou non, frère à `z-index` "
           "supérieur, recouvrement partiel sous le plancher, nappes opaques sur le TIERS, le QUART "
-          "ou UN SEUL MOT d'un aveu de texte (tranches), le même mot sous un voile à 0,7 ou sur sa seule MOITIÉ BASSE, un voile "
+          "ou UN SEUL MOT d'un aveu de texte (tranches), le même mot sous un voile à 0,7, le BAS d'une fenêtre sous une "
+          "nappe TAILLÉE sur l'encre de référence, dont la prémisse (part prévue, puis part réelle à l'écart "
+          "admis près) est vérifiée avant de juger, un voile "
           "à 0,3 qui fait passer le texte sous la norme, une encre pâlie à 0,75, une encre pâle dont "
           "une minorité garde son contraste (la médiane, pas le maximum), le signe pâli à 0,3 "
           "que seul son plancher juge, les aveux de texte écrasés que leur plancher juge seul dans une "
@@ -3614,8 +4003,9 @@ def main() -> int:
           "translucides à 0,7 et 0,9 dont presque chaque pixel change encore — pendant qu'un voile "
           "à 0,03, la même nappe hors de sa condition de largeur et la nappe propre au second "
           f"thème sous le premier restaient VERTES ; {len(PAIRES_TRUQUEES)} paires "
-          "truquées ont fait parler chacune son contrôle, et les juges ont été éprouvés sur des "
-          f"mesures fabriquées. Sans elles, `{moteur}` peint les {nb_aveux} aveux visibles, opaques, encrés, de "
+          "truquées ont fait parler chacune son contrôle (dont la nappe taillée posée un pixel plus bas, "
+          "que sa prémisse a refusée), et les juges, la prémisse et la taille de la nappe ont été éprouvés sur "
+          f"des mesures fabriquées. Sans elles, `{moteur}` peint les {nb_aveux} aveux visibles, opaques, encrés, de "
           "rectangle non vide et dans le document, dans chaque cellule : celui de la matrice ATT&CK "
           "AU-DESSUS de la première cellule avec sa marque de sous-compte non rognée, celui de la "
           "PAGE INCOMPLÈTE des alertes AU-DESSUS du compte qu'il qualifie ET de la première ligne, "

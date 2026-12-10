@@ -610,12 +610,30 @@ function summaryPills(feeds, releveIncomplet) {
   ]);
 }
 
+// `P11.21-j` — LE COMPTE DES FLUX PORTEURS D'ALERTES EST UN SOUS-COMPTE SOUS DEUX LECTURES COUPÉES, ET IL LE DIT.
+// Il est dérivé de `active_alerts` flux par flux : il manque donc un flux porteur dès que le PARTAGE des alertes
+// actives n'est pas allé au bout (`imputation_des_alertes.error` : une source dont aucune alerte n'a été lue porte 0)
+// ou dès que la LISTE des flux qui portent une cloche est un préfixe — le parcours des flux d'événements ou celui des
+// flux d'instantanés coupé (`laListeDesFluxEstUnPrefixe`, ci-dessous). La cause de racine seule ne suffit PAS : elle
+// réunit aussi des lignes non lues (un flux listé avec son aveu, sa cloche comprise) et le parcours des séries (qui
+// vivent sous le flux des métriques et ne portent pas de cloche) — le compte y est exact, et le mot y serait faux.
+// Même geste que la rangée de tête (`motDuComptePartielDesFlux`) : le mot est collé DANS la vignette, et rien n'est
+// rendu sur deux lectures entières — la zone y est celle d'avant, à l'octet.
+function motDuComptePartielDesFluxPorteurs() {
+  return LANG === 'en'
+    ? 'INCOMPLETE READ: this number counts the feeds read with an alert counted, not all those that carry one'
+    : "LECTURE INCOMPLÈTE : ce nombre compte les flux lus dont une alerte a été comptée, pas tous ceux qui en portent";
+}
 // LA ZONE DES ALERTES — tous les nombres d'alertes de cette vue, et eux seuls. Le filet et le nom sont
 // la séparation ; le renvoi dit où ces nombres vivent. `bloc` est la répartition servie par le démon,
-// rendue seulement quand elle a quelque chose à répartir.
-function zoneDesAlertes(sc, bloc) {
+// rendue seulement quand elle a quelque chose à répartir. `sousCompte` dit qu'une des deux lectures dont
+// le compte dérive — le partage, ou la liste des flux — a été coupée (voir ci-dessus).
+function zoneDesAlertes(sc, bloc, sousCompte) {
+  const aveuDuCompte = sousCompte
+    ? '<span class="muted">' + esc(' · ' + motDuComptePartielDesFluxPorteurs()) + '</span>'
+    : '';
   const compte = rangeeDeChiffres([
-    { famille: 'recoupement', valeur: sc.alertes, cloche: true,
+    { famille: 'recoupement', valeur: sc.alertes, cloche: true, suite: aveuDuCompte,
       libelle: LANG === 'en' ? 'with active alerts' : 'avec alertes actives',
       titre: LANG === 'en' ? 'Number of feeds listed above to which at least one unacknowledged alert is attributed, all dates, cases included. Each of them carries a bell on its line, which opens exactly those alerts.' : 'Nombre de flux listés ci-dessus auxquels au moins une alerte non acquittée est imputée, toutes dates, cases comprises. Chacun porte une cloche sur sa ligne, qui ouvre exactement ces alertes.' },
   ]);
@@ -725,6 +743,29 @@ function motDuRelevePartiel(cause) {
 // Le bandeau, dans le registre de l'aveu. Vide — donc byte-neutre — sur une lecture entière.
 function bandeauDeReleveIncomplet(etat) {
   return etat.incomplet ? '<div class="bad">' + esc(motDuRelevePartiel(etat.cause)) + '</div>' : '';
+}
+// `P11.21-j` — LA LISTE DES FLUX À CLOCHE EST-ELLE UN PRÉFIXE ? La réponse est dans la cause de racine, et dans sa
+// SEULE partie que le démon écrit avec des libellés fixes (`daemon/src/handlers/freshness.rs`) : `error` y est
+// `aveux.join(" — ")`, où le premier aveu, s'il existe, est `CAUSE_FRAICHEUR_INCOMPLETE` suivie de « Incomplet : »
+// et des parcours coupés, `{libellé} ({phrase de la fin})` séparés par « ; » ; le second, s'il existe, ouvre par
+// `CAUSE_LIGNES_DE_FRAICHEUR_NON_LUES` et porte des textes du moteur et des NOMS DE SOURCE. Le décideur ne lit donc
+// que l'intervalle entre « Incomplet : » et l'ouverture du second aveu : une source nommée comme un parcours ne peut
+// pas le tromper. Il reconnaît les deux parcours qui LISTENT des flux à cloche — les flux d'événements et ceux
+// d'instantanés, interrompus (préfixe) ou non commencés (famille entière absente) — et rien d'autre : ni le partage
+// des alertes (décidé par sa propre cause, `causeDuPartage`), ni les séries de métriques, ni une ligne non lue. Même
+// précédent que `OUVERTURE_DE_LA_SANTE_DU_PIPELINE_NON_LUE` : les libellés sont écrits ici en littéral, et le
+// harnais (témoins 202-instrument et 203e) les confronte à ceux que le démon note, dans les deux sens.
+const OUVERTURE_DU_RELEVE_DE_FRAICHEUR_INCOMPLET = /^RELEVÉ DE FRAÎCHEUR INCOMPLET :/;
+const DEBUT_DES_PARCOURS_COUPES = /Incomplet : /;
+const OUVERTURE_DES_LIGNES_NON_LUES = / — LECTURES NON FAITES DANS CE RELEVÉ/;
+const PARCOURS_DE_LA_LISTE_DES_FLUX = /^les flux d'(?:événements|instantanés) \(/;
+function laListeDesFluxEstUnPrefixe(etat) {
+  if (!etat.incomplet || !OUVERTURE_DU_RELEVE_DE_FRAICHEUR_INCOMPLET.test(etat.cause)) return false;
+  const debut = etat.cause.match(DEBUT_DES_PARCOURS_COUPES);
+  if (!debut) return false;
+  const reste = etat.cause.slice(debut.index + debut[0].length);
+  const fin = reste.search(OUVERTURE_DES_LIGNES_NON_LUES);
+  return (fin < 0 ? reste : reste.slice(0, fin)).split(' ; ').some(p => PARCOURS_DE_LA_LISTE_DES_FLUX.test(p.trim()));
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -873,6 +914,19 @@ function renderFreshnessDetail(d) {
       : '';
     bloc = aveuDuPartage + `<div class="muted" style="margin-top:6px">${parts.join(' · ')}.</div>`;
   }
+  // `P11.21-j` — LA CLOCHE D'UNE SOURCE EST UN SOUS-COMPTE SOUS UN PARTAGE COUPÉ, ET ELLE LE DIT LÀ OÙ ELLE SE LIT.
+  // `active_alerts` vient du MÊME parcours que le partage (`lire_l_imputation_des_alertes`,
+  // `daemon/src/handlers/freshness.rs`) : coupé, il a compté moins d'alertes qu'il n'y en a, et le démon l'écrit
+  // dans la cause même (« les cloches par source qui en dérivent sont des sous-comptes »). L'aveu du partage est
+  // rendu SOUS la liste des flux, donc après les cloches : chaque cloche porte « ≥ » collé au nombre et la raison en
+  // tête de son survol. Le décideur est celui de cet aveu, `causeDuPartage`, et aucun autre ; vide sur un partage
+  // entier, la cloche y est celle d'avant à l'octet.
+  const signeDeLaCloche = causeDuPartage ? '≥' : '';
+  const raisonDeLaCloche = causeDuPartage
+    ? esc(LANG === 'en'
+      ? 'INCOMPLETE SPLIT: this count is a LOWER BOUND — the walk over active alerts did not complete, and this source may carry more.'
+      : "PARTAGE INCOMPLET : ce compte est un MINORANT — le parcours des alertes actives ne s'est pas achevé, et cette source en porte peut-être davantage.") + ' — '
+    : '';
   // une SÉRIE métrique (sous le feed agrégé déplié) : même modèle d'état que les sources (statut du démon).
   const seriesRow = s => {
     const ss = freshState(s);
@@ -974,7 +1028,7 @@ function renderFreshnessDetail(d) {
       return `<div class="fmetric${open ? '' : ' collapsed'}">${hd}${corpsDesSeries}</div>`;
     }
     const porteDesAlertes = Number(f.active_alerts) > 0;
-    const badge = porteDesAlertes ? ` <span class="fhot" role="button" tabindex="0" data-src="${esc(f.name)}" title="${esc(motDeLaLigne('cloche', { n: f.active_alerts, source: f.name }))}">${ic('bell')} ${f.active_alerts}</span>` : '';
+    const badge = porteDesAlertes ? ` <span class="fhot" role="button" tabindex="0" data-src="${esc(f.name)}" title="${raisonDeLaCloche}${esc(motDeLaLigne('cloche', { n: f.active_alerts, source: f.name }))}">${ic('bell')} ${signeDeLaCloche}${f.active_alerts}</span>` : '';
     // « en retard » : la raison est DITE sur la ligne (cadence déclarée, sonde, silence), pas seulement coloriée.
     const reason = st === 'en_retard'
       ? motDeLaLigne('en_retard', { age: age(f.age_s), cadence: age(f.cadence_interval_s || 0), sonde: f.cadence_capteur || '?' })
@@ -1026,7 +1080,7 @@ function renderFreshnessDetail(d) {
       // est une propriété de la vue, pas un pari.
       `<div class="fgbody" id="fgbody-${esc(cat)}">${arr.map(rowOf).join('')}</div></div>`;
   }
-  html += zoneDesAlertes(countStates(feeds), bloc);
+  html += zoneDesAlertes(countStates(feeds), bloc, !!causeDuPartage || laListeDesFluxEstUnPrefixe(etatServi));
   html += `<div class="flegend"><span class="fdot frais"></span>frais (donnée &lt; 15 min) · <span class="fdot calme"></span>calme (collecte saine, source peu active) · <span class="fdot warn"></span>en retard (cadence déclarée dépassée) · <span class="fdot attente"></span>en attente (déclaré, pas de donnée) · <span class="fdot muet"></span>muet (plus rien n'arrive, toutes sources confondues)` +
     // `P10.20-b` (rang 2) — LE SIXIÈME MOT EST NOMMÉ DANS SON PROPRE NŒUD, et la rangée de pastilles
     // ci-dessus n'est pas touchée : elle énumère les CINQ états de collecte, et `non_lu` n'en est pas un.

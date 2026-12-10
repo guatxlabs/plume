@@ -795,7 +795,8 @@ function questionDuGesteGlobal(m, loaded) {
 //   loaded.count / loaded.countLabel  — le compte affiché et sa portée en toutes lettres ;
 //   loaded.ackableIds                 — les ids ACTIFS chargés (vue plate) ; vide en vue groupée ;
 //   loaded.sourceSpan                 — {from,to} des alertes listées sous une facette source (P11.1-c) ;
-//   loaded.total                      — la population DÉCLARÉE par le démon, ou absente (P11.1-g).
+//   loaded.total                      — la population DÉCLARÉE par le démon, ou absente (P11.1-g) ;
+//   loaded.compteMinore               — le compte est tiré des lignes d'une lecture incomplète (P11.21-j).
 // Rendu PUR (chaîne HTML) : le harnais ESM le juge sur des objets fabriqués.
 function alertActionBarHtml(m, loaded) {
   loaded = loaded || {};
@@ -819,9 +820,22 @@ function alertActionBarHtml(m, loaded) {
   if (m.source) {
     const span = loaded.sourceSpan && loaded.sourceSpan.from ? ` (du ${fmtTs(loaded.sourceSpan.from)} au ${fmtTs(loaded.sourceSpan.to)})` : '';
     const n = typeof loaded.count === 'number' ? loaded.count : 0;
+    // `P11.21-j` — UN SOUS-COMPTE SE DIT LÀ OÙ IL SE LIT. `loaded.compteMinore` est posé par l'appelant quand le
+    // compte est tiré des lignes d'une lecture incomplète (l'aveu de la vue, `etat.incomplet`) et non d'un total
+    // compté à part par le démon : le nombre porte alors « ≥ » et la raison au survol du même nœud, bilingue par
+    // construction. Absent ou faux, la facette est celle d'avant à l'octet.
+    const signe = loaded.compteMinore ? '≥' : '';
+    const raison = LANG === 'en'
+      ? 'INCOMPLETE READ: this number is a LOWER BOUND — it counts what was read, not what exists.'
+      : "LECTURE INCOMPLÈTE : ce nombre est un MINORANT — il compte ce qui a été lu, pas ce qui existe.";
     // L'objet compté suit le tri et la portée : alertes en vue plate, groupes sinon ; actives ou tous statuts.
-    const objet = m.view ? `${n} groupe(s) d'alertes ${m.scopeAll ? '(tous statuts)' : 'actives'}` : `${n} alerte(s) ${m.scopeAll ? '(tous statuts)' : 'active(s)'}`;
-    facets.push(`<span class="mitrefilter" title="Le compteur de la cloche d'une source compte ses alertes non acquittées, cases comprises, sans fenêtre de temps — il ne dépend pas de la fraîcheur de la source.">Source : <span class="mitrechip">${esc(m.source)}</span> <span class="muted">${objet} imputée(s) à cette source, toutes dates${span} — sans lien avec sa fraîcheur</span><button type="button" data-act="clear-source" title="Retirer le filtre source">${ic('x')}</button></span>`);
+    const objet = m.view ? `${signe}${n} groupe(s) d'alertes ${m.scopeAll ? '(tous statuts)' : 'actives'}` : `${signe}${n} alerte(s) ${m.scopeAll ? '(tous statuts)' : 'active(s)'}`;
+    const compteDeLaFacette = `${objet} imputée(s) à cette source, toutes dates${span} — sans lien avec sa fraîcheur`;
+    // DEUX BALISES ENTIÈRES plutôt qu'un attribut interpolé dans la balise : la valeur du survol reste entre guillemets.
+    const noeudDuCompte = loaded.compteMinore
+      ? `<span class="muted" title="${esc(raison)}">${compteDeLaFacette}</span>`
+      : `<span class="muted">${compteDeLaFacette}</span>`;
+    facets.push(`<span class="mitrefilter" title="Le compteur de la cloche d'une source compte ses alertes non acquittées, cases comprises, sans fenêtre de temps — il ne dépend pas de la fraîcheur de la source.">Source : <span class="mitrechip">${esc(m.source)}</span> ${noeudDuCompte}<button type="button" data-act="clear-source" title="Retirer le filtre source">${ic('x')}</button></span>`);
   }
   // ACQUITTER — même bouton partout, sémantique DÉRIVÉE : sans facette et sur les actives, l'acquittement
   // GLOBAL (/alerts/ack-all acquitte TOUTE alerte active, y compris hors de la page) ; sinon, les alertes
@@ -1133,9 +1147,13 @@ function dessinerLaListePlate(b, m, alerts, alertTotal, etat) {
   // la portée « tous statuts ») est affichée à côté du chip.
   let sourceSpan = null;
   if (m.source && affichees.length) { const ts = affichees.map(a => a.ts).filter(Boolean); sourceSpan = { from: Math.min(...ts), to: Math.max(...ts) }; }
-  const count = (m.scopeAll && typeof alertTotal === 'number') ? alertTotal : alerts.length;
+  const compteDuTotal = m.scopeAll && typeof alertTotal === 'number';
+  const count = compteDuTotal ? alertTotal : alerts.length;
   const loaded = {
     count,
+    // `P11.21-j` — le compte est un MINORANT quand il est tiré des lignes d'une lecture incomplète ; le total compté à
+    // part par le démon (portée « tous statuts ») est un fait, que la coupe du parcours des lignes ne touche pas.
+    compteMinore: etat.incomplet && !compteDuTotal,
     countLabel: `${count} alerte(s) · ${portee}${m.mitre ? ' · technique ' + m.mitre : ''}${m.source ? ' · source ' + m.source : ''}${etat.incomplet ? motDuCompteIncomplet() : ''}`,
     ackableIds: affichees.filter(a => a.status === 'new').map(a => a.id),
     sourceSpan,
@@ -1244,7 +1262,9 @@ async function renderAlertGroups(loading) {
   const portee = porteeEnMots(m);
   // `total` = nombre de GROUPES déclaré par le démon ; `ackableIds` est vide en vue groupée (rien n'est
   // acquittable depuis la liste de groupes), la phrase de P11.1-g ne sert donc ici qu'au bouton inerte.
-  const loaded = { count, countLabel: `${count} groupe(s) · par ${axisLabel} · ${portee}${m.mitre ? ' · technique ' + m.mitre : ''}${m.source ? ' · source ' + m.source : ''}${etat.incomplet ? motDuCompteIncomplet() : ''}`, ackableIds: [], total };
+  const loaded = { count, countLabel: `${count} groupe(s) · par ${axisLabel} · ${portee}${m.mitre ? ' · technique ' + m.mitre : ''}${m.source ? ' · source ' + m.source : ''}${etat.incomplet ? motDuCompteIncomplet() : ''}`, ackableIds: [], total,
+    // `P11.21-j` — même règle que la vue plate : minorant seulement quand le compte est tiré des groupes lus.
+    compteMinore: etat.incomplet && typeof total !== 'number' };
   const bar = aveuDesGroupes + alertActionBarHtml(m, loaded);
   // `P10.24-z` — même défaut que la liste plate, mesuré de même : page 2 des groupes, vide, total servi 3 —
   // « Aucune alerte active à trier » sous « 3 groupe(s) », sans pager.

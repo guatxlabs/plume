@@ -23829,7 +23829,9 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
       // infobulle de vignette de la fraîcheur), l'infobulle du bouton d'un groupe, l'infobulle de la colonne Cadence.
       "freshness.js › MOTS_DU_LIBELLE_LONG_D_ETAT", "freshness.js › MOTS_DE_L_EN_TETE_DE_GROUPE", "sources.js › MOTS_DE_L_INFOBULLE_DE_CADENCE",
       // `P11.25-a` (console) — la table que les témoins 193 et 194 posent : le ban manuel (issues, refus, liste des bans).
-      "detection_admin.js › MOTS_DU_BAN_MANUEL"];
+      "detection_admin.js › MOTS_DU_BAN_MANUEL",
+      // `P11.21-j` (console) — la table que les témoins 199 et 205 posent : la ligne d'une technique de la couverture.
+      "detection_admin.js › MOTS_DE_LA_LIGNE_DE_COUVERTURE"];
     const tablesLues119 = [], pairesFautives119 = [];
     const placeholders119 = (t) => [...String(t).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
     const jugerLesPaires119 = (ou, texte) => {
@@ -35614,11 +35616,13 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
 // MUTANTS (posés dans le module jugé, joués seuls, vus rouges, remis) : le signe jamais posé ; le signe posé sur toute
 // lecture servie (plus large) ; le signe réservé aux lectures de plus de deux techniques, puis de plus d'une (plus
 // étroits) ; le décideur du signe, puis celui de la raison, lus sur la cause brute, blancs compris (plus larges) ; la raison retirée ; la raison anglaise remplacée par la
-// française ; la valeur par défaut `= true` rétablie dans `porteDeLaTechnique`.
-// CE QU'ILS NE TIENNENT PAS : la mise en page, un navigateur réel, le français du reste de la ligne (« détection(s) »,
-// « depuis », « 1re détection », « Voir les alertes »), qui n'a pas changé et reste français sous les deux langues ;
-// une valeur par défaut rétablie qui dépendrait de la technique (de son compte d'alertes, par exemple) : (200) ne joue
-// qu'une technique couverte sans alerte, et le seul appelant de production passe toujours l'état de la lecture.
+// française ; la valeur par défaut `= true` rétablie dans `porteDeLaTechnique`, puis une valeur par défaut qui dépend
+// de la technique (`= !!(t && t.alert_count)`) : (200b) joue une technique couverte AVEC des alertes.
+// LE RESTE DE LA LIGNE (« détection(s) », « depuis », « 1re détection ») est rendu dans la langue de l'instance
+// depuis (205) : les balises attendues de l'instance anglaise sont écrites ici en anglais.
+// CE QU'ILS NE TIENNENT PAS : la mise en page, un navigateur réel ; une valeur par défaut fausse sur les deux formes
+// jouées et vraie ailleurs (par exemple vraie au-delà d'un seuil de compte d'alertes que (200b) n'atteint pas) : (200)
+// ne joue que deux techniques, et le seul appelant de production passe toujours l'état de la lecture.
 // ---------------------------------------------------------------------------------------------
 {
   const echecsAvant199 = echecs.length;
@@ -35653,7 +35657,9 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   exiger([FR_E, FR_I, EN_E, EN_I].every((h) => comptes199(h).length === 2) && FR_I.includes(CAUSE_199) && EN_I.includes(CAUSE_199)
     && EN_I.includes("ATT&amp;CK coverage PARTIALLY READ") && FR_I.includes("Couverture ATT&amp;CK PARTIELLEMENT LUE"),
     `(199-instrument) le rendu réel de la couverture ne porte pas deux comptes dans les quatre cas, ou l'aveu de tête n'est pas dans la langue de son instance : ce témoin REFUSE DE CONCLURE (« ${EN_I.slice(0, 160)} »)`);
-  const balise199 = (ts, raison, signe, n, t) => `<b title="${raison ? raison + " — " : ""}1re détection ${ts(t)}">${signe}${n} détection(s) <span class="muted">· depuis ${ts(t)}</span></b>`;
+  const balise199 = (ts, raison, signe, n, t) => ts === tsEN199
+    ? `<b title="${raison ? raison + " — " : ""}first detection ${ts(t)}">${signe}${n} detection(s) <span class="muted">· since ${ts(t)}</span></b>`
+    : `<b title="${raison ? raison + " — " : ""}1re détection ${ts(t)}">${signe}${n} détection(s) <span class="muted">· depuis ${ts(t)}</span></b>`;
   const attendu199 = (ts, raison, signe) => [balise199(ts, raison, signe, 3, TS1_199), balise199(ts, raison, signe, 1, TS2_199)];
   // ══ (199a) LECTURE INCOMPLÈTE, FRANÇAIS ══
   exiger(JSON.stringify(comptes199(FR_I)) === JSON.stringify(attendu199(tsFR199, RAISON_FR_199, "≥")),
@@ -35667,7 +35673,7 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   exiger(JSON.stringify(comptes199(EN_E)) === JSON.stringify(attendu199(tsEN199, "", "")) && !EN_E.includes("≥") && !EN_E.includes("LOWER BOUND"),
     `(199c) LANG='en', lecture entière : la ligne de couverture n'est plus celle d'avant. Rendu : ${JSON.stringify(comptes199(EN_E))}`);
   if (echecs.length !== echecsAvant199) console.log(`(199) EN ÉCHEC — ${echecs.length - echecsAvant199} écart(s), dits ci-dessus`);
-  else console.log("(199) OK — `P11.21-j` (console) : sous une couverture par détections partiellement lue, chaque compte de technique porte « ≥ » collé au nombre et la raison (minorant, 1re détection = la plus ancienne lue) en tête du survol du même nœud, en français et en anglais ; sur une lecture entière, la balise du compte est celle d'avant à l'octet dans les deux instances. Ce qu'il NE tient PAS : la mise en page, le français du reste de la ligne.");
+  else console.log("(199) OK — `P11.21-j` (console) : sous une couverture par détections partiellement lue, chaque compte de technique porte « ≥ » collé au nombre et la raison (minorant, 1re détection = la plus ancienne lue) en tête du survol du même nœud, en français et en anglais ; sur une lecture entière, la balise du compte est celle d'avant à l'octet en français et sa face anglaise sous l'instance anglaise. Ce qu'il NE tient PAS : la mise en page.");
 
   // ══ (200) LA FICHE, TROISIÈME ARGUMENT ABSENT ═══════════════════════════════════════════════════════════════════
   const echecsAvant200 = echecs.length;
@@ -35683,8 +35689,18 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
     `(200-instrument) la fiche ne distingue pas une lecture incomplète d'une lecture entière : ce témoin REFUSE DE CONCLURE (« ${vrai200.slice(0, 200)} »)`);
   exiger(absent200 === faux200,
     `(200a) LA FICHE D'UNE TECHNIQUE, APPELÉE SANS L'ÉTAT DE LA LECTURE, N'EST PAS CELLE D'UNE LECTURE ENTIÈRE : un argument absent y est lu comme une lecture incomplète (${absent200 === vrai200 ? "empreinte de l'argument vrai" : "empreinte inconnue"}). Rendu : « ${absent200.slice(0, 240)} »`);
+  // (200b) UNE TECHNIQUE COUVERTE AVEC DES ALERTES : une valeur par défaut qui dépendrait du compte d'alertes resterait
+  // invisible sur (200a), dont la technique n'en porte aucune.
+  const T200b = { tid: "T1110", name: "Brute Force", covered: true, rule_count: 3, alert_count: 4 };
+  const absent200b = empreinte200(porte200({ ...T200b }, ferme200));
+  const faux200b = empreinte200(porte200({ ...T200b }, ferme200, false));
+  const vrai200b = empreinte200(porte200({ ...T200b }, ferme200, true));
+  exiger(faux200b !== vrai200b && vrai200b.includes("≥4 alerte(s)") && faux200b.includes("3 règle(s) la couvrent · 4 alerte(s)"),
+    `(200b-instrument) la fiche d'une technique couverte avec des alertes ne distingue pas une lecture incomplète d'une lecture entière : ce témoin REFUSE DE CONCLURE (« ${vrai200b.slice(0, 200)} »)`);
+  exiger(absent200b === faux200b,
+    `(200b) LA FICHE D'UNE TECHNIQUE COUVERTE AVEC DES ALERTES, APPELÉE SANS L'ÉTAT DE LA LECTURE, N'EST PAS CELLE D'UNE LECTURE ENTIÈRE (${absent200b === vrai200b ? "empreinte de l'argument vrai" : "empreinte inconnue"}). Rendu : « ${absent200b.slice(0, 240)} »`);
   if (echecs.length !== echecsAvant200) console.log(`(200) EN ÉCHEC — ${echecs.length - echecsAvant200} écart(s), dits ci-dessus`);
-  else console.log("(200) OK — `P11.21-j` (console) : appelée sans l'état de la lecture, la fiche de `porteDeLaTechnique` est celle de l'argument faux, à l'empreinte près, et différente de celle de l'argument vrai.");
+  else console.log("(200) OK — `P11.21-j` (console) : appelée sans l'état de la lecture, la fiche de `porteDeLaTechnique` est celle de l'argument faux, à l'empreinte près, et différente de celle de l'argument vrai, pour une technique couverte sans alerte comme pour une technique couverte avec des alertes.");
 
   // ══ (201) LE SIGNE SUIT L'AVEU DE TÊTE, DANS LES DEUX SENS ══════════════════════════════════════════════════════
   const echecsAvant201 = echecs.length;
@@ -35709,6 +35725,379 @@ const CAUSES_DU_DEMON_A_EFFET_PARTIEL = Object.freeze(["CAUSE_ENVOI_DU_PUITS_CUR
   }
   if (echecs.length !== echecsAvant201) console.log(`(201) EN ÉCHEC — ${echecs.length - echecsAvant201} écart(s), dits ci-dessus`);
   else console.log("(201) OK — `P11.21-j` (console) : le signe d'un compte de couverture et la raison de son survol suivent l'aveu de tête et lui seul : une cause faite de blancs ne pose ni l'un ni l'autre, chaque ligne d'une lecture partielle porte les deux, y compris quand elle ne sert qu'une technique ; le refus et le vide ne rendent aucun compte.");
+}
+
+// ---------------------------------------------------------------------------------------------
+// (202) (203) (204) (205) `P11.21-j` (console, vague CZ) — UN SOUS-COMPTE SE DIT LÀ OÙ IL SE LIT : LA CLOCHE D'UNE
+//       SOURCE ET LE COMPTE DES FLUX PORTEURS D'ALERTES (fraîcheur), LE COMPTE DE LA FACETTE SOURCE (alertes) ; LE
+//       RESTE DE LA LIGNE DE COUVERTURE DANS LA LANGUE DE L'ÉCRAN.
+//
+// CE QUI ÉTAIT FAUX : (1) `renderFreshnessDetail` (`web/freshness.js`) rendait la cloche d'une source « N » sans signe
+// alors que `active_alerts` vient du parcours des alertes actives (`lire_l_imputation_des_alertes`,
+// `daemon/src/handlers/freshness.rs`) et que le démon, ce parcours coupé, écrit dans `imputation_des_alertes.error`
+// que « les cloches par source qui en dérivent sont des sous-comptes » ; l'aveu du partage n'est rendu qu'APRÈS la
+// liste des flux. (2) Le compte des flux porteurs d'alertes de la zone des alertes, dérivé des mêmes cloches ET de la
+// liste des flux, ne disait rien non plus sous un partage coupé ni sous une liste des flux coupée. (3) La facette
+// source de `alertActionBarHtml` (`web/alerts.js`) rendait « N alerte(s) active(s) imputée(s) » sans signe sous une
+// lecture incomplète, alors que N y est tiré des lignes lues (le `countLabel` voisin portait le mot). (4) La ligne de
+// couverture (`renderCoverage`, `web/detection_admin.js`) restait française sous l'instance anglaise.
+//
+// CE QU'ILS JUGENT, sur le RENDU RÉEL (réponse du démon simulée, instance française et instance anglaise) :
+//   LA FORME SERVIE EST CELLE DU DÉMON : les causes de racine sont COMPOSÉES ici comme `daemon/src/handlers/freshness.rs`
+//   les compose (phrases et libellés de parcours LUS dans l'arbre du démon, format épinglé) — un partage coupé y porte
+//   sa cause dans `imputation_des_alertes` ET la reprend à la racine ; si l'une de ces pièces cesse d'être lisible, le
+//   témoin REFUSE DE CONCLURE.
+//   (202) chaque cloche porte « ≥ » collé au nombre et la raison en tête de son survol, dans la langue de
+//         l'instance, sous un partage coupé (forme servie, et forme ancienne sans reprise à la racine) — et sous lui
+//         seul : un partage entier, une cause faite de blancs, une liste des flux coupée sur un partage entier, un
+//         partage entier qui compte des alertes sans imputation et sans source nommée laissent la cloche celle
+//         d'avant, à l'octet ; un partage coupé qui ne compte qu'une alerte la marque aussi ;
+//   (203) le compte des flux porteurs porte le mot de la lecture incomplète sous un partage coupé OU une liste des
+//         flux à cloche coupée (parcours des flux d'événements ou d'instantanés, interrompu ou non commencé), y
+//         compris à zéro flux porteur et quand les séries de métriques sont coupées avec elle, et sous aucune autre
+//         issue : lignes non lues seules (dont une source nommée avec l'ouverture du relevé, « Incomplet : » et un
+//         parcours de liste, la zone restant alors celle d'une lecture entière, à l'octet), séries de métriques seules
+//         ou suivies de lignes non lues qui nomment une source comme un parcours de liste, partage entier avec des
+//         alertes sans imputation et sans source nommée, causes faites de blancs ; dans les deux langues ; (203e)
+//         chaque parcours que le démon note est rendu avec chaque phrase de fin, et le mot ne suit que les deux
+//         parcours de liste et le partage ;
+//   (204) par `renderAlerts` (vue plate et vue groupée) : le compte de la facette porte « ≥ » et la raison au survol
+//         de son nœud quand il est tiré des lignes d'une lecture incomplète, y compris d'UNE alerte et d'UN groupe ;
+//         un total compté à part par le démon (portée « tous statuts », groupes) n'en porte aucun, même sous une
+//         lecture incomplète ; une lecture entière, une recherche active sur une lecture entière ou une cause faite
+//         de blancs rendent la facette d'avant ; le refus d'une lecture groupée rend une facette sans signe ni raison ;
+//   (205) le chip d'une technique de la couverture se survole dans la langue de l'instance, celui de l'instance
+//         française est celui d'avant, à l'octet.
+// LES PHRASES ATTENDUES SONT ÉCRITES ICI EN DUR, jamais lues dans le module jugé ; `fmtTs` est pris dans l'instance de
+// `core.js` de la même langue, il n'est pas jugé ici.
+// MUTANTS (posés dans le module jugé, joués seuls, vus rouges, remis) : signe de la cloche jamais posé ; signe et
+// raison de la cloche décidés sur la cause brute (plus large) ; sur l'aveu de racine aussi (plus large) ; réservés aux
+// partages de plus d'une alerte (plus étroit) ; raison de la cloche retirée ; raison anglaise de la cloche remplacée
+// par la française ; signe et raison de la cloche décidés sur la cause du partage SANS reprise à la racine, sur le
+// partage OU des alertes sans imputation ; mot du compte des flux porteurs jamais posé, décidé sur le seul partage, sur
+// la seule liste (plus étroits), sur la cause brute du partage, sur toute cause de racine, sur le partage OU des
+// alertes sans imputation (plus larges), sur le partage différent de la racine ; décideur de la liste privé du parcours
+// des instantanés (plus étroit), étendu aux séries de métriques, lisant au-delà de l'ouverture des lignes non lues
+// (plus larges), exigeant que tous les parcours lus soient de liste (plus étroit), sans contrôle de l'ouverture du
+// relevé ou avec cette ouverture non ancrée (plus larges) ; et, dans le texte du démon que ce témoin lit, un parcours
+// neuf noté par une constante ou avec une autre variable de fin ; signe de la facette jamais posé ; facette minorée sur
+// toute lecture incomplète, en vue plate puis en vue groupée, sur une recherche active, sur un état de minoration
+// absent (plus larges) ; facette minorée hors de la portée « tous statuts » seulement, puis jamais en vue groupée, puis
+// réservée à plus d'une ligne ou d'un groupe (plus étroits) ; raison de la facette retirée ; raison anglaise de la
+// facette remplacée par la française ; chaque face anglaise de la ligne de couverture remplacée par la française ; une
+// face française de la ligne changée.
+// CE QU'ILS NE TIENNENT PAS : la mise en page, un navigateur réel ; le reste de la facette source et de la barre des
+// alertes, qui reste en français sous l'instance anglaise ; un compte servi sans total établi (`total_error`), que la
+// vue ne lit pas ; un nom de parcours que le démon changerait sans changer `freshness.js` : le témoin le voit (il
+// refuse de conclure ou rougit), le décideur seul ne le verrait pas. La phrase de fin d'un parcours n'est pas lue par
+// le décideur, qui ne lit que le libellé qui la précède : un changement de cette phrase côté démon ne fait pas
+// rougir, à raison — (203e) la rejoue telle que le démon l'écrit, et le mot suit toujours le libellé.
+// ---------------------------------------------------------------------------------------------
+{
+  // ══ (202) LA CLOCHE D'UNE SOURCE ═══════════════════════════════════════════════════════════════════════════════
+  const echecsAvant202 = echecs.length;
+  const T202 = 1800000000;
+  const CAUSE_202 = "CAUSE-OF-A-CUT-SPLIT-MADE-UP-BY-THIS-BENCH-202";
+  const RAISON_FR_202 = "PARTAGE INCOMPLET : ce compte est un MINORANT — le parcours des alertes actives ne s'est pas achevé, et cette source en porte peut-être davantage.";
+  const RAISON_EN_202 = "INCOMPLETE SPLIT: this count is a LOWER BOUND — the walk over active alerts did not complete, and this source may carry more.";
+  const SURVOL_FR_202 = (n, src) => `${n} alerte(s) non acquittée(s) imputée(s) à ${src}, toutes dates (cases comprises) · cliquer pour les ouvrir dans Alertes`;
+  const SURVOL_EN_202 = (n, src) => `${n} unacknowledged alert(s) attributed to ${src}, all dates (cases included) · click to open them in Alerts`;
+  const flux202 = (name, n) => ({ kind: "event", name, status: "frais", age_s: 30, last_seen: T202, n_24h: 100, active_alerts: n, cadence_declaree: "non_declaree", cadence_interval_s: null, cadence_capteur: null, observed_interval_s: 60 });
+  const FLUX_202 = () => [flux202("cloudflare", 2), flux202("ufw", 1), flux202("mail", 0)];
+  const releve202 = ({ coupe = null, racine = null, feeds = FLUX_202(), actives = 3, orphelines = 0, muettes = 0 } = {}) => {
+    const imp = { actives: actives + orphelines + muettes, avec_cloche: actives, sans_source_nommee: orphelines, sans_imputation: muettes, jeton_sans_source: "(source indéterminée)" };
+    if (coupe !== null) imp.error = coupe;
+    const d = { ts: T202, pipeline_fresh: true, imputation_des_alertes: imp, feeds };
+    if (racine !== null) d.error = racine;
+    return d;
+  };
+  // ── LA FORME SERVIE, COMPOSÉE COMME LE DÉMON LA COMPOSE ──────────────────────────────────────────────────────────
+  // Phrases et libellés LUS dans l'arbre du démon ; le format (`{libellé} ({fin})` joints par « ; », aveu des parcours
+  // puis aveu des lignes non lues joints par « — », cause du partage reprise à la racine) est épinglé sur sa source.
+  const rs202 = (f) => readFileSync(path.join(RACINE, "daemon", "src", "handlers", f), "utf8");
+  const srcFraicheur202 = rs202("freshness.rs"), srcAlertes202 = rs202("alerts.rs");
+  const litteral202 = (src, nom) => {
+    const m = src.match(new RegExp('\\b' + nom + ': &str =\\s*"([\\s\\S]*?)";'));
+    return m ? m[1].replace(/\\\r?\n\s*/g, "") : "";
+  };
+  const instrument202 = (vrai, quoi) => exiger(vrai, `(202-instrument) ${quoi} : la forme servie que ce témoin compose n'existe plus côté démon, il REFUSE DE CONCLURE`);
+  const CAUSE_RELEVE202 = litteral202(srcFraicheur202, "CAUSE_FRAICHEUR_INCOMPLETE");
+  const CAUSE_PARTAGE202 = litteral202(srcFraicheur202, "CAUSE_IMPUTATION_NON_ETABLIE");
+  const CAUSE_LIGNES202 = litteral202(srcFraicheur202, "CAUSE_LIGNES_DE_FRAICHEUR_NON_LUES");
+  const PARCOURS_PARTAGE202 = litteral202(srcFraicheur202, "PARCOURS_IMPUTATION");
+  const FINS202 = [litteral202(srcAlertes202, "FIN_DE_PARCOURS_INTERROMPUE"), litteral202(srcAlertes202, "FIN_DE_PARCOURS_REFUSEE_PAR_LA_BASE")];
+  instrument202(CAUSE_RELEVE202.startsWith("RELEVÉ DE FRAÎCHEUR INCOMPLET : ") && CAUSE_RELEVE202.endsWith("Incomplet : "),
+    "`CAUSE_FRAICHEUR_INCOMPLETE` n'est plus lisible, ou n'ouvre plus / ne ferme plus comme avant, dans daemon/src/handlers/freshness.rs");
+  instrument202(CAUSE_PARTAGE202.startsWith("PARTAGE DES ALERTES NON ÉTABLI") && CAUSE_LIGNES202.startsWith("LECTURES NON FAITES DANS CE RELEVÉ"),
+    "`CAUSE_IMPUTATION_NON_ETABLIE` ou `CAUSE_LIGNES_DE_FRAICHEUR_NON_LUES` n'est plus lisible dans daemon/src/handlers/freshness.rs");
+  instrument202(FINS202.every((f) => f.length > 10 && !f.includes(" ; ")),
+    "les deux phrases de fin de parcours ne sont plus lisibles dans daemon/src/handlers/alerts.rs, ou l'une porte le séparateur « ; »");
+  instrument202(/format!\("\{quoi\} \(\{cause\}\)"\)/.test(srcFraicheur202) && /format!\("\{CAUSE_FRAICHEUR_INCOMPLETE\}\{\}", liste\.join\(" ; "\)\)/.test(srcFraicheur202)
+    && /format!\("\{CAUSE_LIGNES_DE_FRAICHEUR_NON_LUES\}\{\}", lignes_non_lues\.join\(" ; "\)\)/.test(srcFraicheur202)
+    && /corps\["error"\] = json!\(aveux\.join\(" — "\)\);/.test(srcFraicheur202)
+    && /corps\["imputation_des_alertes"\]\["error"\] = json!\(format!\("\{CAUSE_IMPUTATION_NON_ETABLIE\}\{cause\}"\)\);/.test(srcFraicheur202)
+    && srcFraicheur202.indexOf("aveux.push(phrase);") >= 0 && srcFraicheur202.indexOf("aveux.push(phrase);") < srcFraicheur202.indexOf("aveux.push(format!(\"{CAUSE_LIGNES_DE_FRAICHEUR_NON_LUES}"),
+    "le format de la cause de racine de `/api/freshness` (libellé et fin, séparateurs, ordre des deux aveux, reprise du partage) n'est plus celui que ce témoin compose (daemon/src/handlers/freshness.rs)");
+  // LES PARCOURS NOTÉS, ET LEUR CLASSE ÉCRITE ICI : deux listent des flux à cloche, un compte les séries (sous le flux
+  // des métriques, sans cloche), un est le partage. CHAQUE appel `noter(` de daemon/src/handlers/freshness.rs est lu,
+  // quelle que soit la forme de ses arguments : le premier est un littéral, ou une constante `&str` du même fichier
+  // résolue vers son littéral ; le second (la fin, quelle que soit sa variable) n'est pas lu. Un appel dont le premier
+  // argument n'a aucune de ces deux formes, ou un libellé que ce témoin ne classe pas (un parcours de plus côté
+  // démon), fait refuser de conclure : il faut le classer, ici ET dans le décideur de `web/freshness.js`. Un parcours
+  // retiré ou renommé fait aussi refuser.
+  const LISTES202 = ["les flux d'événements", "les flux d'instantanés"];
+  const AUTRES202 = ["les séries de métriques"];
+  const PARTAGE202 = "le partage des alertes actives";
+  const CLASSES202 = [...LISTES202, ...AUTRES202, PARTAGE202];
+  const appels202 = [], illisibles202 = [];
+  for (const m of srcFraicheur202.matchAll(/(?<!fn\s+)\bnoter\s*\(/g)) {
+    // Arguments découpés au niveau zéro : chaînes (échappements compris) et parenthèses, crochets, accolades imbriqués.
+    let i = m.index + m[0].length, prof = 0, chaine = false, ferme = false, courant = "";
+    const args = [];
+    for (; i < srcFraicheur202.length; i++) {
+      const c = srcFraicheur202[i];
+      if (chaine) { courant += c; if (c === "\\") courant += srcFraicheur202[++i] ?? ""; else if (c === '"') chaine = false; continue; }
+      if (c === '"') { chaine = true; courant += c; continue; }
+      if ("([{".includes(c)) prof++;
+      if (")]}".includes(c)) { if (prof === 0) { ferme = true; break; } prof--; }
+      if (c === "," && prof === 0) { args.push(courant.trim()); courant = ""; continue; }
+      courant += c;
+    }
+    if (courant.trim()) args.push(courant.trim());
+    const premier = args[0] || "";
+    const litteral = premier.match(/^"([^"\\]*)"$/);
+    const constante = /^[A-Z][A-Z0-9_]*$/.test(premier);
+    const libelle = !ferme || args.length !== 2 || !args[1] ? "" : litteral ? litteral[1] : constante ? litteral202(srcFraicheur202, premier) : "";
+    if (libelle) appels202.push(libelle);
+    else illisibles202.push(srcFraicheur202.slice(m.index, Math.min(i + 1, m.index + 160)).replace(/\s+/g, " "));
+  }
+  instrument202(illisibles202.length === 0,
+    `un appel \`noter(\` de daemon/src/handlers/freshness.rs n'a pas la forme que ce témoin sait lire (deux arguments, le premier littéral ou constante \`&str\` du même fichier) : ${JSON.stringify(illisibles202)}`);
+  instrument202(appels202.every((q) => CLASSES202.includes(q)),
+    `un parcours que \`/api/freshness\` note n'est pas classé par ce témoin ni par le décideur de web/freshness.js : ${JSON.stringify(appels202.filter((q) => !CLASSES202.includes(q)))}`);
+  instrument202(PARCOURS_PARTAGE202 === PARTAGE202 && JSON.stringify([...appels202].sort()) === JSON.stringify([...CLASSES202].sort()),
+    `les parcours que \`/api/freshness\` note ne sont plus ceux que ce témoin classe — notés : ${JSON.stringify(appels202)}`);
+  const notes202 = appels202.filter((q) => q !== PARCOURS_PARTAGE202);
+  const racine202 = ({ parcours = [], lignes = [] } = {}) => {
+    const aveux = [];
+    if (parcours.length) aveux.push(CAUSE_RELEVE202 + parcours.map(([quoi, fin]) => `${quoi} (${fin})`).join(" ; "));
+    if (lignes.length) aveux.push(CAUSE_LIGNES202 + lignes.join(" ; "));
+    return aveux.length ? aveux.join(" — ") : null;
+  };
+  // Un partage coupé, tel que le démon le sert : la cause dans le sous-objet ET reprise à la racine.
+  const partageCoupe202 = (autres = [], lignes = []) => ({ coupe: CAUSE_PARTAGE202 + FINS202[0], racine: racine202({ parcours: [[PARCOURS_PARTAGE202, FINS202[0]], ...autres], lignes }) });
+  const listeCoupee202 = (quoi = LISTES202[0], fin = FINS202[0]) => ({ racine: racine202({ parcours: [[quoi, fin]] }) });
+  const frF202 = await import(pathToFileURL(path.join(WEB, "freshness.js")).href);
+  const langueAvant202 = localStorage.getItem("soc_lang");
+  localStorage.setItem("soc_lang", "en");
+  const enF202 = await import(adresseSousLaLangue("freshness.js"));
+  if (langueAvant202 === null) localStorage.removeItem("soc_lang"); else localStorage.setItem("soc_lang", langueAvant202);
+  const cloches202 = (html) => [...String(html).matchAll(/<span class="fhot" role="button" tabindex="0" data-src="([^"]*)" title="([^"]*)"><svg[^>]*>[\s\S]*?<\/svg> ([^<]*)<\/span>/g)]
+    .map((m) => ({ src: m[1], titre: m[2], texte: m[3] }));
+  const attendu202 = (survol, raison, signe, lignes = [["cloudflare", 2], ["ufw", 1]]) =>
+    lignes.map(([src, n]) => ({ src, titre: (raison ? raison + " — " : "") + survol(n, src), texte: `${signe}${n}` }));
+  const voir202 = (x) => JSON.stringify(x);
+  const FR_E202 = frF202.renderFreshnessDetail(releve202());
+  const EN_E202 = enF202.renderFreshnessDetail(releve202());
+  const FR_I202 = frF202.renderFreshnessDetail(releve202(partageCoupe202()));
+  const EN_I202 = enF202.renderFreshnessDetail(releve202(partageCoupe202()));
+  // INSTRUMENT : deux cloches dans les quatre rendus, la coupe est avouée par le bloc du partage (déjà bilingue), et
+  // l'instance anglaise est anglaise (sa légende en sert de sonde).
+  exiger([FR_E202, EN_E202, FR_I202, EN_I202].every((h) => cloches202(h).length === 2)
+    && FR_I202.includes("Partage des alertes actives PARTIELLEMENT LU") && EN_I202.includes("Active-alert split PARTIALLY READ")
+    && EN_E202.includes("A sixth word can appear"),
+    `(202-instrument) le rendu réel de la fraîcheur ne porte pas deux cloches dans les quatre cas, ou l'aveu du partage n'est pas dans la langue de son instance : ce témoin REFUSE DE CONCLURE (${cloches202(EN_I202).length} cloche(s))`);
+  exiger(voir202(cloches202(FR_I202)) === voir202(attendu202(SURVOL_FR_202, RAISON_FR_202, "≥")),
+    `(202a) SOUS UN PARTAGE COUPÉ, LA CLOCHE D'UNE SOURCE SE LIT COMME UN COMPTE : elle doit porter « ≥ » collé au nombre et la raison en tête de son survol. Rendu : ${voir202(cloches202(FR_I202))}`);
+  exiger(voir202(cloches202(EN_I202)) === voir202(attendu202(SURVOL_EN_202, RAISON_EN_202, "≥")),
+    `(202b) LANG='en' : sous un partage coupé, la cloche ne porte pas « ≥ » et la raison ANGLAISE en tête de son survol. Rendu : ${voir202(cloches202(EN_I202))}`);
+  exiger(voir202(cloches202(FR_E202)) === voir202(attendu202(SURVOL_FR_202, "", "")) && voir202(cloches202(EN_E202)) === voir202(attendu202(SURVOL_EN_202, "", "")),
+    `(202c) SUR UN PARTAGE ENTIER, LA CLOCHE N'EST PLUS CELLE D'AVANT : ${voir202(cloches202(FR_E202))} / ${voir202(cloches202(EN_E202))}`);
+  // (202d) LE DÉCIDEUR EST L'AVEU DU PARTAGE ET LUI SEUL, DANS LES DEUX SENS.
+  const cas202 = [
+    { nom: "cause du partage faite de blancs", d: releve202({ coupe: "   " }), signe: false, lignes: [["cloudflare", 2], ["ufw", 1]] },
+    { nom: "liste des flux coupée, partage entier", d: releve202(listeCoupee202()), signe: false, lignes: [["cloudflare", 2], ["ufw", 1]] },
+    { nom: "cause de racine fabriquée, partage entier", d: releve202({ racine: CAUSE_202 }), signe: false, lignes: [["cloudflare", 2], ["ufw", 1]] },
+    { nom: "partage coupé qui ne compte qu'une alerte", d: releve202({ ...partageCoupe202(), feeds: [flux202("ufw", 1), flux202("mail", 0)], actives: 1 }), signe: true, lignes: [["ufw", 1]] },
+    { nom: "partage coupé, forme ancienne sans reprise à la racine", d: releve202({ coupe: CAUSE_202 }), signe: true, lignes: [["cloudflare", 2], ["ufw", 1]] },
+    { nom: "partage coupé et liste des flux coupée", d: releve202(partageCoupe202([[LISTES202[1], FINS202[1]]])), signe: true, lignes: [["cloudflare", 2], ["ufw", 1]] },
+    { nom: "partage entier avec des alertes sans imputation et sans source nommée", d: releve202({ orphelines: 2, muettes: 4 }), signe: false, lignes: [["cloudflare", 2], ["ufw", 1]] },
+  ];
+  for (const c of cas202) {
+    const rendu = cloches202(frF202.renderFreshnessDetail(c.d));
+    const attendu = attendu202(SURVOL_FR_202, c.signe ? RAISON_FR_202 : "", c.signe ? "≥" : "", c.lignes);
+    exiger(voir202(rendu) === voir202(attendu),
+      `(202d) ${c.nom.toUpperCase()} : LE SIGNE ET LA RAISON DE LA CLOCHE NE SUIVENT PAS L'AVEU DU PARTAGE — attendu ${c.signe ? "marquée" : "celle d'avant"}. Rendu : ${voir202(rendu)}`);
+  }
+  if (echecs.length !== echecsAvant202) console.log(`(202) EN ÉCHEC — ${echecs.length - echecsAvant202} écart(s), dits ci-dessus`);
+  else console.log("(202) OK — `P11.21-j` (console) : sous un partage des alertes actives coupé, chaque cloche de source porte « ≥ » collé au nombre et la raison en tête de son survol, en français et en anglais, sur la forme que le démon sert (cause du partage reprise à la racine) comme sur la forme ancienne ; un partage entier, une cause faite de blancs, une liste des flux coupée sur un partage entier ou un partage entier qui compte des alertes sans imputation et sans source nommée la laissent celle d'avant ; un partage coupé qui ne compte qu'une alerte la marque aussi.");
+
+  // ══ (203) LE COMPTE DES FLUX PORTEURS D'ALERTES ═════════════════════════════════════════════════════════════════
+  const echecsAvant203 = echecs.length;
+  const MOT_FR_203 = " · LECTURE INCOMPLÈTE : ce nombre compte les flux lus dont une alerte a été comptée, pas tous ceux qui en portent";
+  const MOT_EN_203 = " · INCOMPLETE READ: this number counts the feeds read with an alert counted, not all those that carry one";
+  const zone203 = (html) => {
+    const i = String(html).indexOf('<div class="fimput"');
+    const m = i < 0 ? null : String(html).slice(i).match(/<span class="capsum-pill"[^>]*><span class="fhot"><svg[^>]*>[\s\S]*?<\/svg> (\d+)<\/span> ([^<]*)(?:<span class="muted">([^<]*)<\/span>)?<\/span>/);
+    return m ? { n: m[1], libelle: m[2], mot: m[3] === undefined ? null : m[3] } : null;
+  };
+  const SANS_ALERTE_203 = () => [flux202("cloudflare", 0), flux202("ufw", 0), flux202("mail", 0)];
+  const cas203 = [
+    { nom: "deux lectures entières", d: releve202(), mot: false },
+    { nom: "partage coupé", d: releve202(partageCoupe202()), mot: true },
+    { nom: "partage coupé, forme ancienne sans reprise à la racine", d: releve202({ coupe: CAUSE_202 }), mot: true },
+    { nom: "partage coupé et liste des flux coupée", d: releve202(partageCoupe202([[LISTES202[0], FINS202[0]]])), mot: true },
+    { nom: "liste des flux coupée", d: releve202(listeCoupee202()), mot: true },
+    { nom: "liste des flux coupée, partage entier, aucune alerte active", d: releve202({ ...listeCoupee202(), feeds: SANS_ALERTE_203(), actives: 0 }), mot: true, n: "0" },
+    { nom: "liste des flux coupée suivie de lignes non lues", d: releve202({ racine: racine202({ parcours: [[LISTES202[1], FINS202[1]]], lignes: ["le flux des métriques : base occupée"] }) }), mot: true },
+    { nom: "lignes non lues seules", d: releve202({ racine: racine202({ lignes: ["la dernière collecte de « cloudflare » : base occupée", "le flux des métriques : base occupée"] }) }), mot: false },
+    { nom: "séries de métriques seules", d: releve202({ racine: racine202({ parcours: [[AUTRES202[0], FINS202[0]]] }) }), mot: false },
+    { nom: "séries de métriques et lignes non lues qui nomment une source comme un parcours de liste",
+      d: releve202({ racine: racine202({ parcours: [[AUTRES202[0], FINS202[0]]], lignes: [`la dernière collecte de « x ; ${LISTES202[0]} (${FINS202[0]}) » : base occupée`] }) }), mot: false },
+    // Lignes non lues SEULES (aucun parcours coupé) dont un nom de source porte l'ouverture du relevé, « Incomplet : » et
+    // le libellé d'un parcours de liste : seul le contrôle de l'ouverture, ancrée en tête de la cause, l'écarte.
+    { nom: "lignes non lues seules dont une source porte l'ouverture du relevé, « Incomplet : » et un parcours de liste",
+      d: releve202({ racine: racine202({ lignes: [`la dernière collecte de « RELEVÉ DE FRAÎCHEUR INCOMPLET : Incomplet : ${LISTES202[0]} (${FINS202[0]}) » : base occupée`] }) }), mot: false, zoneEntiere: true },
+    // Un parcours de liste coupé AVEC les séries de métriques coupées, partage entier : un seul parcours de liste suffit.
+    ...LISTES202.map((quoi, k) => ({ nom: `liste des flux coupée (« ${quoi} ») et séries de métriques coupées, partage entier`,
+      d: releve202({ racine: racine202({ parcours: [[quoi, FINS202[k]], [AUTRES202[0], FINS202[1 - k]]] }) }), mot: true })),
+    { nom: "cause de racine fabriquée", d: releve202({ racine: CAUSE_202 }), mot: false },
+    { nom: "partage entier avec des alertes sans imputation et sans source nommée", d: releve202({ orphelines: 2, muettes: 4 }), mot: false },
+    { nom: "cause du partage faite de blancs", d: releve202({ coupe: "   " }), mot: false },
+    { nom: "cause de racine faite de blancs", d: releve202({ racine: "   " }), mot: false },
+  ];
+  // (203e) CHAQUE PARCOURS QUE LE DÉMON NOTE, AVEC CHAQUE PHRASE DE FIN : le mot ne suit que les deux parcours de liste
+  // et le partage (forme servie). Les libellés viennent de l'arbre du démon, pas de ce témoin.
+  for (const quoi of [...notes202, PARCOURS_PARTAGE202]) {
+    for (const fin of FINS202) {
+      const partage = quoi === PARCOURS_PARTAGE202;
+      cas203.push({ nom: `(203e) parcours « ${quoi} » (${fin})`, d: releve202(partage ? { coupe: CAUSE_PARTAGE202 + fin, racine: racine202({ parcours: [[quoi, fin]] }) } : listeCoupee202(quoi, fin)),
+        mot: partage || LISTES202.includes(quoi) });
+    }
+  }
+  // La zone entière (de son ouverture à la légende), pour les cas où elle doit être, à l'octet, celle d'une lecture
+  // entière — c'est-à-dire celle d'avant ce lot, qui ne posait aucun mot sous des lignes non lues.
+  const zoneHtml203 = (html) => {
+    const h = String(html), i = h.indexOf('<div class="fimput"'), j = i < 0 ? -1 : h.indexOf('<div class="flegend"', i);
+    return j < 0 ? null : h.slice(i, j);
+  };
+  for (const c of cas203) {
+    for (const [langue, mod, libelle, mot] of [["fr", frF202, "avec alertes actives", MOT_FR_203], ["en", enF202, "with active alerts", MOT_EN_203]]) {
+      if (c.zoneEntiere) {
+        const avant = zoneHtml203(mod.renderFreshnessDetail(releve202())), ici = zoneHtml203(mod.renderFreshnessDetail(c.d));
+        exiger(avant !== null && ici === avant,
+          `(203) ${c.nom.toUpperCase()} (${langue}) : LA ZONE DES ALERTES N'EST PLUS, À L'OCTET, CELLE D'UNE LECTURE ENTIÈRE — rendue : ${voir202(ici)}`);
+      }
+      const z = zone203(mod.renderFreshnessDetail(c.d));
+      const n = c.n || "2";
+      exiger(!!z && z.n === n && z.libelle === libelle,
+        `(203-instrument) ${c.nom} (${langue}) : la zone des alertes ne rend pas le compte des flux porteurs (${n}, « ${libelle} ») : ce témoin REFUSE DE CONCLURE (${voir202(z)})`);
+      exiger(!!z && z.mot === (c.mot ? mot : null),
+        `(203) ${c.nom.toUpperCase()} (${langue}) : LE COMPTE DES FLUX PORTEURS D'ALERTES ${c.mot ? "SE LIT COMME UNE POPULATION ALORS QU'UNE DES LECTURES DONT IL DÉRIVE A ÉTÉ COUPÉE" : "AVOUE UNE COUPE QU'AUCUNE LECTURE N'A SUBIE"} — mot rendu : ${voir202(z && z.mot)}`);
+    }
+  }
+  if (echecs.length !== echecsAvant203) console.log(`(203) EN ÉCHEC — ${echecs.length - echecsAvant203} écart(s), dits ci-dessus`);
+  else console.log("(203) OK — `P11.21-j` (console) : le compte des flux porteurs d'alertes porte le mot de la lecture incomplète sous un partage coupé ou une liste des flux à cloche coupée (flux d'événements ou d'instantanés, chaque phrase de fin du démon), zéro flux porteur et séries de métriques coupées avec elle compris, en français et en anglais, et aucun sous deux lectures entières, des lignes non lues seules (une source nommée avec l'ouverture du relevé comprise, zone alors celle d'une lecture entière), les séries de métriques seules, des alertes sans imputation ni des causes faites de blancs.");
+
+  // ══ (204) LE COMPTE DE LA FACETTE SOURCE ════════════════════════════════════════════════════════════════════════
+  const echecsAvant204 = echecs.length;
+  const CAUSE_204 = "CAUSE-OF-A-CUT-ALERT-READ-MADE-UP-BY-THIS-BENCH-204";
+  const RAISON_FR_204 = "LECTURE INCOMPLÈTE : ce nombre est un MINORANT — il compte ce qui a été lu, pas ce qui existe.";
+  const RAISON_EN_204 = "INCOMPLETE READ: this number is a LOWER BOUND — it counts what was read, not what exists.";
+  const alerte204 = (id, ts) => ({ id, ts, rule: "rule." + id, severity: 3, title: "Alerte " + id, status: "new", detail: "search source=k8s", mitre: "", sources: "k8s", case_id: null, acked_at: 0, acked_by: "" });
+  const LOT_204 = () => [alerte204(1, T202), alerte204(2, T202 - 600), alerte204(3, T202 - 1200)];
+  const groupe204 = (k) => ({ gkey: k, n: 2, open_n: 2, severity: 3, sample_title: "Alerte " + k, last_ts: T202, mitre: "" });
+  const GROUPES_204 = () => [groupe204("rule.1"), groupe204("rule.2")];
+  const frA204 = await import(pathToFileURL(path.join(WEB, "alerts.js")).href);
+  const { S: frS204 } = await import(pathToFileURL(path.join(WEB, "state.js")).href);
+  const { fmtTs: frTs204 } = await import(pathToFileURL(path.join(WEB, "core.js")).href);
+  localStorage.setItem("soc_lang", "en");
+  const enA204 = await import(adresseSousLaLangue("alerts.js"));
+  const { S: enS204 } = await import(adresseSousLaLangue("state.js"));
+  const { fmtTs: enTs204 } = await import(adresseSousLaLangue("core.js"));
+  if (langueAvant202 === null) localStorage.removeItem("soc_lang"); else localStorage.setItem("soc_lang", langueAvant202);
+  const rendre204 = async (mod, Se, vue, tous, corps, requete = "") => {
+    const hote = new Element("div");
+    const qs = document.querySelector, fx = globalThis.fetch;
+    const cles = ["AUTH", "alertGroupBy", "alertGroupAll", "alertUncased", "alertSourceFilter", "alertMitreFilter", "alertHistPage", "alertGroupPage"];
+    const avant = Object.fromEntries(cles.map((k) => [k, Se[k]]));
+    document.querySelector = (s) => (s === "#alerts .body" ? hote : new Element("div"));
+    globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(corps) });
+    // Le rendu est relevé AVANT de vider une recherche posée : la vider redessine le dernier lot dans le même hôte.
+    let rendu = "";
+    try {
+      Object.assign(Se, { AUTH: { user: "root", role: "admin" }, alertGroupBy: vue, alertGroupAll: tous, alertUncased: false, alertSourceFilter: "k8s", alertMitreFilter: "", alertHistPage: 0, alertGroupPage: 0 });
+      mod.poserLaRechercheDesAlertes(requete);
+      await mod.renderAlerts();
+      rendu = String(hote.innerHTML);
+    } finally { if (requete) mod.poserLaRechercheDesAlertes(""); document.querySelector = qs; globalThis.fetch = fx; Object.assign(Se, avant); }
+    return rendu;
+  };
+  const facette204 = (html) => {
+    const m = html.match(/<span class="mitrefilter" title="Le compteur[^"]*">Source : <span class="mitrechip">k8s<\/span> <span class="muted"(?: title="([^"]*)")?>([^<]*)<\/span>/);
+    return m ? { titre: m[1] === undefined ? null : m[1], texte: m[2] } : null;
+  };
+  const etendue204 = (ts, de = T202 - 1200) => ` (du ${ts(de)} au ${ts(T202)})`;
+  const SUITE_204 = " imputée(s) à cette source, toutes dates";
+  const FIN_204 = " — sans lien avec sa fraîcheur";
+  const cas204 = [
+    { nom: "vue plate, actives, lecture incomplète", vue: "", tous: false, corps: { alerts: LOT_204(), error: CAUSE_204 }, objet: "≥3 alerte(s) active(s)", raison: true, plate: true },
+    { nom: "vue plate, actives, lecture entière", vue: "", tous: false, corps: { alerts: LOT_204() }, objet: "3 alerte(s) active(s)", raison: false, plate: true },
+    { nom: "vue plate, actives, cause faite de blancs", vue: "", tous: false, corps: { alerts: LOT_204(), error: "   " }, objet: "3 alerte(s) active(s)", raison: false, plate: true },
+    { nom: "vue plate, tous statuts, total compté, lecture incomplète", vue: "", tous: true, corps: { alerts: LOT_204(), total: 137, error: CAUSE_204 }, objet: "137 alerte(s) (tous statuts)", raison: false, plate: true },
+    { nom: "vue plate, tous statuts, sans total, lecture incomplète", vue: "", tous: true, corps: { alerts: LOT_204(), error: CAUSE_204 }, objet: "≥3 alerte(s) (tous statuts)", raison: true, plate: true },
+    { nom: "vue groupée, sans total, lecture incomplète", vue: "rule", tous: false, corps: { groups: GROUPES_204(), group: "rule", error: CAUSE_204 }, objet: "≥2 groupe(s) d'alertes actives", raison: true, plate: false },
+    { nom: "vue groupée, total compté, lecture incomplète", vue: "rule", tous: false, corps: { groups: GROUPES_204(), group: "rule", total: 9, error: CAUSE_204 }, objet: "9 groupe(s) d'alertes actives", raison: false, plate: false },
+    { nom: "vue groupée, sans total, lecture entière", vue: "rule", tous: false, corps: { groups: GROUPES_204(), group: "rule" }, objet: "2 groupe(s) d'alertes actives", raison: false, plate: false },
+    { nom: "vue plate, actives, lecture incomplète d'une seule alerte", vue: "", tous: false, corps: { alerts: LOT_204().slice(0, 1), error: CAUSE_204 }, objet: "≥1 alerte(s) active(s)", raison: true, plate: true, de: T202 },
+    { nom: "vue groupée, sans total, lecture incomplète d'un seul groupe", vue: "rule", tous: false, corps: { groups: GROUPES_204().slice(0, 1), group: "rule", error: CAUSE_204 }, objet: "≥1 groupe(s) d'alertes actives", raison: true, plate: false },
+    { nom: "vue plate, actives, recherche active sur une lecture entière", vue: "", tous: false, corps: { alerts: LOT_204() }, requete: "Alerte", objet: "3 alerte(s) active(s)", raison: false, plate: true },
+  ];
+  for (const c of cas204) {
+    for (const [langue, mod, Se, ts, raison] of [["fr", frA204, frS204, frTs204, RAISON_FR_204], ["en", enA204, enS204, enTs204, RAISON_EN_204]]) {
+      const f = facette204(await rendre204(mod, Se, c.vue, c.tous, c.corps, c.requete || ""));
+      exiger(!!f, `(204-instrument) ${c.nom} (${langue}) : le rendu réel de la liste ne porte pas la facette source : ce témoin REFUSE DE CONCLURE`);
+      const attendu = { titre: c.raison ? raison : null, texte: c.objet + SUITE_204 + (c.plate ? etendue204(ts, c.de) : "") + FIN_204 };
+      exiger(!!f && voir202(f) === voir202(attendu),
+        `(204) ${c.nom.toUpperCase()} (${langue}) : ${c.raison ? "LE COMPTE DE LA FACETTE, TIRÉ DES LIGNES D'UNE LECTURE INCOMPLÈTE, SE LIT COMME UN COMPTE (« ≥ » et la raison au survol attendus)" : "LA FACETTE N'EST PLUS CELLE D'AVANT : aucun signe ni raison n'y est attendu"}. Attendu ${voir202(attendu)}, rendu ${voir202(f)}`);
+    }
+  }
+  // (204) LE REFUS D'UNE LECTURE GROUPÉE : la barre y est rendue sans état de minoration ; la facette ne porte ni signe
+  // ni raison. Ce cas ne juge QUE cela — le « 0 » qu'elle affiche sous un refus n'est pas un compte établi, et il n'est
+  // pas épinglé ici.
+  for (const [langue, mod, Se] of [["fr", frA204, frS204], ["en", enA204, enS204]]) {
+    const f = facette204(await rendre204(mod, Se, "rule", false, { groups: [], group: "rule", error: CAUSE_204 }));
+    exiger(!!f, `(204-instrument) vue groupée refusée (${langue}) : le rendu réel ne porte pas la facette source : ce témoin REFUSE DE CONCLURE`);
+    exiger(!!f && f.titre === null && !f.texte.includes("≥"),
+      `(204) VUE GROUPÉE REFUSÉE (${langue}) : LA FACETTE PORTE UN SIGNE OU UNE RAISON QU'AUCUNE LECTURE INCOMPLÈTE NE DÉCIDE — rendu ${voir202(f)}`);
+  }
+  if (echecs.length !== echecsAvant204) console.log(`(204) EN ÉCHEC — ${echecs.length - echecsAvant204} écart(s), dits ci-dessus`);
+  else console.log("(204) OK — `P11.21-j` (console) : par le rendu réel de la liste des alertes, plate et groupée, le compte de la facette source porte « ≥ » et la raison au survol de son nœud, en français et en anglais, quand il est tiré des lignes d'une lecture incomplète, une seule alerte ou un seul groupe compris, et seulement alors : un total compté à part, une lecture entière, une recherche active sur une lecture entière ou une cause faite de blancs rendent la facette d'avant, et le refus d'une lecture groupée une facette sans signe ni raison.");
+
+  // ══ (205) LE CHIP DE LA LIGNE DE COUVERTURE, DANS LA LANGUE DE L'ÉCRAN ════════════════════════════════════════
+  const echecsAvant205 = echecs.length;
+  const rendre205 = async (url) => {
+    const hote = new Element("div");
+    const qs = document.querySelector, fx = globalThis.fetch;
+    document.querySelector = (s) => (s === "#cov-body" ? hote : qs(s));
+    globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ detections: [{ mitre: "T1046", count: 3, first_ts: T202 }] }) });
+    try { const m = await import(url); await m.renderCoverage(); }
+    finally { document.querySelector = qs; globalThis.fetch = fx; }
+    return String(hote.innerHTML);
+  };
+  const chip205 = (html) => (html.match(/<span class="mitrechip mitrepivot" data-m="T1046" title="([^"]*)">T1046<\/span>/) || [])[1];
+  localStorage.setItem("soc_lang", "en");
+  const urlEN205 = adresseSousLaLangue("detection_admin.js");
+  await import(urlEN205);
+  if (langueAvant202 === null) localStorage.removeItem("soc_lang"); else localStorage.setItem("soc_lang", langueAvant202);
+  const FR205 = await rendre205(pathToFileURL(path.join(WEB, "detection_admin.js")).href);
+  const EN205 = await rendre205(urlEN205);
+  exiger(chip205(FR205) === "Voir les alertes T1046",
+    `(205a) LE CHIP D'UNE TECHNIQUE DE LA COUVERTURE N'EST PLUS CELUI D'AVANT EN FRANÇAIS : « ${chip205(FR205)} »`);
+  exiger(chip205(EN205) === "Show the alerts of T1046",
+    `(205b) LANG='en' : LE CHIP D'UNE TECHNIQUE DE LA COUVERTURE SE SURVOLE EN FRANÇAIS : « ${chip205(EN205)} »`);
+  if (echecs.length !== echecsAvant205) console.log(`(205) EN ÉCHEC — ${echecs.length - echecsAvant205} écart(s), dits ci-dessus`);
+  else console.log("(205) OK — `P11.21-j` (console) : le chip d'une technique de la couverture se survole dans la langue de l'instance, celui de l'instance française est celui d'avant ; le compte, la 1re détection et « depuis » sont jugés dans les deux langues par (199).");
 }
 
 const CE_QUE_CE_VERDICT_NE_DIT_PAS = `\n\nCE QUE CE VERDICT NE DIT PAS — dérivé du simulacre par ${CAPACITES.length} sondes validées dans les deux sens, jamais recopié :\n  · ${AVEU}`;

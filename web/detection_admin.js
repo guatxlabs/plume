@@ -20,6 +20,16 @@ import { champDeRecherche, filtrerParRecherche, resumeDeRecherche, texteCherchab
 // PURPLE — panneau couverture ATT&CK (onglet Détection) : agrège alert.mitre par technique via
 // /api/coverage/detections (count + 1re détection), trié count DESC. Chaque chip pivote vers les
 // alertes filtrées par cette technique (setAlertMitreFilter). Lecture seule, idempotent.
+// `P11.21-j` — LA LIGNE D'UNE TECHNIQUE, DANS LA LANGUE DE L'ÉCRAN. Chacun de ses mots est COMPOSÉ (un nombre, une
+// date ou un identifiant s'y colle) : le lexique, qui ne traduit qu'un nœud ENTIER, ne pouvait pas les rattraper, et
+// la ligne restait française sous l'instance anglaise. Les faces sont rangées ici côte à côte ; le français est celui
+// d'avant, à l'octet.
+const MOTS_DE_LA_LIGNE_DE_COUVERTURE = {
+  voir: { fr: 'Voir les alertes {tid}', en: 'Show the alerts of {tid}' },
+  premiere: { fr: '1re détection {date}', en: 'first detection {date}' },
+  compte: { fr: '{n} détection(s)', en: '{n} detection(s)' },
+  depuis: { fr: '· depuis {date}', en: '· since {date}' },
+};
 async function renderCoverage() {
   const b = $('#cov-body'); if (!b) return;
   // `P10.7-d` — LA RÉPONSE N'EST PLUS DÉCONSTRUITE, PARCE QUE LA DÉCONSTRUCTION JETAIT L'AVEU.
@@ -102,7 +112,8 @@ async function renderCoverage() {
   // parcours coupé saute des lignes de tag (`parcourir`, `daemon/src/query_exec.rs`) : une technique servie peut donc
   // avoir perdu une part de sa somme, et sa « 1re détection » n'être que la plus ancienne LUE. Le décideur est celui
   // de l'aveu ci-dessus, `incomplet`, et aucun autre : le signe « au moins » se colle au nombre, la raison va dans le
-  // survol du même nœud, bilingue par construction. Sur une lecture entière, la ligne est celle d'avant à l'octet.
+  // survol du même nœud, bilingue par construction. Sur une lecture entière, la ligne est celle d'avant à l'octet
+  // (en français ; le reste de la ligne passe par `MOTS_DE_LA_LIGNE_DE_COUVERTURE`).
   const signeDuCompte = incomplet ? '≥' : '';
   const raisonDuCompte = incomplet
     ? esc(LANG === 'en'
@@ -111,8 +122,9 @@ async function renderCoverage() {
     : '';
   b.innerHTML = aveuPartiel + detections.map(d => {
     const nm = nomDeTechnique(d.mitre);
-    return `<div class="kv"><span><span class="mitrechip mitrepivot" data-m="${esc(d.mitre)}" title="Voir les alertes ${esc(d.mitre)}">${esc(d.mitre)}</span> <span class="muted${nm.nom ? '' : ' attack-tname-inconnu'}">— ${esc(nm.nom || nm.motif)}</span></span>` +
-    `<b title="${raisonDuCompte}1re détection ${fmtTs(d.first_ts)}">${signeDuCompte}${d.count} détection(s) <span class="muted">· depuis ${fmtTs(d.first_ts)}</span></b></div>`;
+    const mot = (cle, valeurs) => faceDansLaLangue(MOTS_DE_LA_LIGNE_DE_COUVERTURE[cle], valeurs);
+    return `<div class="kv"><span><span class="mitrechip mitrepivot" data-m="${esc(d.mitre)}" title="${esc(mot('voir', { tid: d.mitre }))}">${esc(d.mitre)}</span> <span class="muted${nm.nom ? '' : ' attack-tname-inconnu'}">— ${esc(nm.nom || nm.motif)}</span></span>` +
+    `<b title="${raisonDuCompte}${esc(mot('premiere', { date: fmtTs(d.first_ts) }))}">${signeDuCompte}${esc(mot('compte', { n: d.count }))} <span class="muted">${esc(mot('depuis', { date: fmtTs(d.first_ts) }))}</span></b></div>`;
   }).join('');
   b.querySelectorAll('.mitrepivot').forEach(el => el.onclick = () => setAlertMitreFilter(el.dataset.m));
 }

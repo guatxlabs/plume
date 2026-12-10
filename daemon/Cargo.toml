@@ -202,6 +202,17 @@ sha2_v11 = { package = "sha2", version = "0.11", optional = true }
 # on déchiffre en flux vers un Bytes borné puis on décode row-group par row-group ; JAMAIS de plaintext DISQUE).
 bytes = { version = "1", optional = true }
 
+[dev-dependencies]
+# Garde de posture des sauvegardes (P8.26-a, daemon/src/tests/posture_de_sauvegarde_native.rs) : chaque
+# source de production est lue par un VRAI analyseur syntaxique, jamais par un découpage de texte. Tests
+# seulement : les trois caisses sont déjà au verrou (dépendances des macros procédurales), aucune n'entre
+# dans le graphe des dépendances normales, et seuls les traits utiles sont activés (analyser un fichier
+# entier, le parcourir en le modifiant, le rendre en jetons ; situer un jeton par ligne et colonne, pour
+# qu'un refus de conclure dise OÙ l'analyseur a buté).
+syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit-mut"] }
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+quote = { version = "1", default-features = false }
+
 [features]
 # OFF par défaut + EXPÉRIMENTAL. `cargo build/test` NU = SqlcipherStore SEUL (SMB / 2 Go / parité). Le tier
 # WARM DuckDB est un opt-in de COMPILATION réservé à un hôte ESN/MSSP disposant d'une `libduckdb` SYSTÈME

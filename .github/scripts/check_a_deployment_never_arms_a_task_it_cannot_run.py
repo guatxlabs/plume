@@ -181,8 +181,8 @@ def sans_commentaire_yaml(ligne):
 
 def unites_rust(src):
     """Les unités d'indentation 0 d'un fichier de production : (nom, corps sans sa ligne d'en-tête).
-    Même découpe que la garde dérivée de `posture_de_sauvegarde_native.rs` — une règle de lecture
-    écrite deux fois finirait par diverger, celle-ci est donc la MÊME."""
+    Ce n'est PAS la lecture de la garde de posture des sauvegardes (`posture_de_sauvegarde_native.rs`),
+    qui lit chaque source par un analyseur syntaxique (la caisse `syn`), pas par cette découpe."""
     out = []
     for l in src.splitlines():
         t = l.lstrip()

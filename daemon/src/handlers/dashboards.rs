@@ -2386,7 +2386,8 @@ fn memoriser_l_echec_du_rafraichissement(
 enum LigneDeCacheRatee {
     Aucune,
     Illisible,
-    /// L'identifiant de corrélation servi et écrit à la ligne de journal.
+    /// L'identifiant de corrélation servi. Il n'est écrit au journal que si la ligne sort (borne de
+    /// `dire_une_ligne_de_panneau`, nature `LigneNonLue`) : une interrogation tue le sert sans ligne à cet identifiant.
     NonLue(String),
 }
 

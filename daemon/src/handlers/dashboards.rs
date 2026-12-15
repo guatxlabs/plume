@@ -2540,11 +2540,22 @@ pub(crate) fn serve_swr(
         }
         panneau_avoue::LectureDeCache::NonLue(cause) => {
             let cid = crate::identifiant_de_correlation();
-            eprintln!(
-                "[{cid}] [panel] WARN ligne de cache NON LUE, panneau #{id}, tenant {:?} : {cause} — refus de lecture nommé \
-                 servi en 503 (sans `warming`), rafraîchissement armé si le panneau compile",
-                au.tenant
-            );
+            // `P10.32-o` — LA LIGNE EST BORNÉE (`dire_une_ligne_de_panneau`, nature `LigneNonLue` : au plus une par panneau
+            // de cette base, par classe de la cause du moteur et par durée du cache) : une base qui refuse la lecture de la
+            // ligne de cache la refuse à chaque interrogation, et un écran ouvert faisait sortir une ligne par appel. Une
+            // cause qui change de classe fait sortir la ligne une fois de plus. Le corps servi, son identifiant de
+            // corrélation et le rafraîchissement armé ne dépendent pas de cette décision : une interrogation tue sert le même
+            // 503 avec son propre identifiant, sans ligne à cet identifiant.
+            if panneau_avoue::dire_une_ligne_de_panneau(
+                &req_db(st, au).lock(), id, panneau_avoue::NatureDeLigneDite::LigneNonLue, now_s, ttl,
+            )
+            {
+                eprintln!(
+                    "[{cid}] [panel] WARN ligne de cache NON LUE, panneau #{id}, tenant {:?} : {cause} — refus de lecture nommé \
+                     servi en 503 (sans `warming`), rafraîchissement armé si le panneau compile",
+                    au.tenant
+                );
+            }
             ligne_ratee = LigneDeCacheRatee::NonLue(cid);
             None
         }

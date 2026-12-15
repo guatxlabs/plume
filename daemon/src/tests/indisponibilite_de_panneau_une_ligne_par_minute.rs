@@ -835,4 +835,204 @@ mod indisponibilite_de_panneau_une_ligne_par_minute {
             appels[3].0
         );
     }
+
+    // =================================================================================
+    // `P10.32-o` — LA LIGNE D'UNE LECTURE REFUSÉE DE LA LIGNE DE CACHE EST BORNÉE (nature `LigneNonLue`).
+    //
+    // LE DÉFAUT : la branche `LectureDeCache::NonLue` de `serve_swr` écrivait sa ligne `[<id>] [panel] WARN ligne de cache
+    // NON LUE …` à CHAQUE interrogation, alors que les lignes voisines (ligne illisible, écriture refusée) sortaient au plus
+    // une fois par panneau, par classe de cause et par durée du cache (`dire_une_ligne_de_panneau`).
+    // CE QUE CES TÉMOINS JUGENT :
+    //  (dnl-1) la lecture refusée note la classe de sa cause dans sa propre famille (`LectureRefusee`), jamais dans celle
+    //          de la ligne illisible ;
+    //  (dnl-2) par la ROUTE `panel_data`, mode 1, sous un autorisateur qui refuse la lecture de `panel_cache.payload` :
+    //          la première interrogation écrit la ligne ENTIÈRE (texte écrit ici, la cause du moteur relue par une sonde) ;
+    //          les suivantes de la durée du cache n'écrivent rien et servent le même 503 `cache_non_lu` (corps égal hors
+    //          identifiant et instants), chacune avec son identifiant, rafraîchissement armé à chacune ; une fenêtre
+    //          ouverte depuis moins d'une durée du cache (horloge réelle) reste tue, depuis plus d'une durée elle écrit ;
+    //          une cause de classe neuve (table renommée : « no such table ») écrit aussitôt, puis se tait ;
+    //  (dnl-3) deux panneaux d'une même base, et deux tenants au même numéro de panneau : chacun sa fenêtre.
+    // MUTANTS (variable de mutation sous `cfg!(test)`, retirés avant le commit) : DNL_SANS_BORNE, DNL_TU_SERT_CHAUFFE, DNL_TU_SANS_RAFRAICHISSEMENT,
+    // DNL_TTL_INFINI, DNL_SANS_CLASSE, DNL_PANNEAU_ZERO, DNL_BASE_PRINCIPALE, DNL_LIGNE_CITE_REQUETE.
+    // CE QU'ILS NE TIENNENT PAS : aucun compte des interrogations tues n'est écrit (l'identifiant d'une interrogation tue
+    // n'a pas de ligne) ; le registre est perdu au redémarrage.
+    // =================================================================================
+    const DNL_ENFANT: &str = "DNL_ENFANT_LIGNE_NON_LUE_BORNEE";
+    const DNL_REFUS_AUTORISATEUR: &str = "access to panel_cache.payload is prohibited [code étendu 23]";
+    const DNL_ATTENDU: &str = "DNL-ATTENDU:";
+    const DNL_FILTRE: &str = "] [panel] WARN ligne de cache NON LUE, panneau #";
+
+    #[test]
+    fn dnl_lecture_refusee_note_la_classe_de_sa_propre_famille() {
+        use crate::handlers::panneau_avoue::FamilleDeCause;
+        let conn = Connection::open_in_memory().expect("fixture : base");
+        conn.execute_batch(
+            "CREATE TABLE panel_cache(panel_id INTEGER, range_key TEXT, query_fp TEXT, computed_at INTEGER, payload TEXT);",
+        )
+        .expect("fixture : table");
+        conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Read { table_name: "panel_cache", column_name: "payload" } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }));
+        let issue = panneau_avoue::cache_lire_dit(&conn, 41, "rk", "fp");
+        assert!(matches!(issue, panneau_avoue::LectureDeCache::NonLue(_)), "contrôle : lecture refusée");
+        assert_eq!(
+            panneau_avoue::cause_observee(&conn, 41, FamilleDeCause::LectureRefusee).as_deref(),
+            Some("code étendu 23"),
+            "la classe de la lecture refusée est notée dans sa famille"
+        );
+        assert_eq!(panneau_avoue::cause_observee(&conn, 41, FamilleDeCause::LectureIllisible), None, "rien dans la famille illisible");
+    }
+
+    /// Refuse la lecture de la charge de la ligne de cache, et l'écriture du coût mesuré (un coût connu ferait servir le
+    /// panneau en direct, hors de `serve_swr`, après le premier rafraîchissement).
+    fn dnl_refuser_la_lecture(conn: &Connection) {
+        conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Read { table_name: "panel_cache", column_name: "payload" } => Authorization::Deny,
+            AuthAction::Insert { table_name: "panel_cost" } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }));
+    }
+
+    fn dnl_refuser_le_cout_seul(conn: &Connection) {
+        conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Insert { table_name: "panel_cost" } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }));
+    }
+
+    /// La cause d'une lecture refusée, sans son rang, relue par une sonde sur la même base (la sonde compte aussi).
+    fn dnl_cause_du_moteur(conn: &Connection, id: i64, rk: &str, fp: &str) -> String {
+        match panneau_avoue::cache_lire_dit(conn, id, rk, fp) {
+            panneau_avoue::LectureDeCache::NonLue(c) => c.split(" (lecture de cache ratée n° ").next().unwrap_or("").to_string(),
+            _ => panic!("contrôle : la sonde voit une lecture refusée"),
+        }
+    }
+
+    /// La ligne attendue, ENTIÈRE, écrite ici.
+    fn dnl_ligne(cid: &str, id: i64, t: &str, cause: &str, rang: u64) -> String {
+        format!(
+            "[{cid}] [panel] WARN ligne de cache NON LUE, panneau #{id}, tenant \"{t}\" : {cause} (lecture de cache ratée n° {rang} \
+             depuis le démarrage) — refus de lecture nommé servi en 503 (sans `warming`), rafraîchissement armé si le panneau compile"
+        )
+    }
+
+    /// Une interrogation par la route : statut, identifiant, corps sans identifiant ni instants, rafraîchissement armé.
+    async fn dnl_appel(st: &AppState, t: &str, id: i64, from: i64, rk: &str) -> (u16, String, Value, bool) {
+        t3c_attendre_la_tache(st).await;
+        let (code, mut v) = t3c_json(panel_data(State(st.clone()), Extension(au_tadmin("adm", t)), Path(id), t3c_q(from)).await).await;
+        // Runtime d'un seul fil : la tâche armée n'a pas encore tourné, sa place en vol est encore prise.
+        let arme = st.panel_refresh_inflight.lock().contains(&(id, rk.to_string()));
+        let cid = v["id"].as_str().unwrap_or_default().to_string();
+        v.as_object_mut().map(|o| o.remove("id"));
+        v["stats"]["coverage"].as_object_mut().map(|o| (o.remove("calcule_a"), o.remove("horizon_ts")));
+        (code, cid, v, arme)
+    }
+
+    #[tokio::test]
+    async fn dnl_route_ligne_non_lue_une_fois_par_duree_du_cache_et_par_classe() {
+        let _env = crate::tests::VERROU_ENV_PROCESSUS.read(); // panel_data lit load_config()
+        if std::env::var(DNL_ENFANT).is_ok() {
+            let (st, _dir) = mk_mode1_state();
+            let (ta, tb) = ("dnl-alpha", "dnl-beta");
+            for t in [ta, tb] {
+                let r = tenant_create(State(st.clone()), crate::secret_des_gestes::presente_de_test(), Extension(au_super("op-dnl")), Json(json!({ "id": t, "name": t })))
+                    .await;
+                assert_eq!(r.status().as_u16(), 201, "contrôle : tenant {t} créé");
+            }
+            let from = now() - 86_400;
+            let rk = env_range_key(None, &cache_range_key(from, 0, now()));
+            let fp = query_fingerprint(CV3_SQL, false);
+            let ha = st.tenants.handle_for(ta).expect("contrôle : base alpha");
+            let hb = st.tenants.handle_for(tb).expect("contrôle : base beta");
+            let id = cv3_semer(&ha.lock());
+            let id_b = cv3_semer(&hb.lock());
+            assert_eq!(id, id_b, "contrôle : même numéro de panneau dans les deux tenants");
+            let ttl = panel_cache_ttl(&ha.lock(), id, panel_serve_cfg_de(&load_config()).0);
+            assert!(ttl > 20, "prémisse : le cache des panneaux est actif ({ttl})");
+            dnl_refuser_la_lecture(&ha.lock());
+            dnl_refuser_la_lecture(&hb.lock());
+            let cause_a = dnl_cause_du_moteur(&ha.lock(), id, &rk, &fp);
+            assert_eq!(cause_a, DNL_REFUS_AUTORISATEUR, "contrôle : cause de l'autorisateur");
+            let mut attendus: Vec<String> = Vec::new();
+            let mut tous: Vec<(String, Value)> = Vec::new();
+            let jouer = |st: &AppState, t: &'static str, id: i64, cause: &str, dite: bool, repere: &'static str| {
+                let (st, cause, rk) = (st.clone(), cause.to_string(), rk.clone());
+                async move {
+                    let rang = panneau_avoue::lectures_de_cache_refusees() + 1;
+                    let (code, cid, v, arme) = dnl_appel(&st, t, id, from, &rk).await;
+                    assert_eq!(code, 503, "{repere} : 503 : {v}");
+                    assert!(!cid.is_empty(), "{repere} : identifiant servi : {v}");
+                    assert!(arme, "{repere} : rafraîchissement armé");
+                    (cid.clone(), v, dite.then(|| dnl_ligne(&cid, id, t, &cause, rang)))
+                }
+            };
+            let mut noter = |(cid, v, l): (String, Value, Option<String>), attendus: &mut Vec<String>| {
+                attendus.extend(l);
+                tous.push((cid, v));
+            };
+            noter(jouer(&st, ta, id, &cause_a, true, "a1 première").await, &mut attendus);
+            noter(jouer(&st, ta, id, &cause_a, false, "a2 tue").await, &mut attendus);
+            noter(jouer(&st, ta, id, &cause_a, false, "a3 tue").await, &mut attendus);
+            // Fenêtre ouverte depuis MOINS d'une durée du cache (horloge réelle) : tue.
+            panneau_avoue::antidater_la_ligne_dite(&ha.lock(), id, panneau_avoue::NatureDeLigneDite::LigneNonLue, now() - ttl + 10);
+            noter(jouer(&st, ta, id, &cause_a, false, "a4 tue, fenêtre ouverte").await, &mut attendus);
+            // Fenêtre ouverte depuis PLUS d'une durée du cache : écrite.
+            panneau_avoue::antidater_la_ligne_dite(&ha.lock(), id, panneau_avoue::NatureDeLigneDite::LigneNonLue, now() - ttl - 1);
+            noter(jouer(&st, ta, id, &cause_a, true, "a5 après une durée du cache").await, &mut attendus);
+            noter(jouer(&st, ta, id, &cause_a, false, "a6 tue").await, &mut attendus);
+            // Un SECOND panneau de la même base, fenêtre du premier ouverte : sa propre première ligne, puis tu.
+            let id2 = cv3_semer(&ha.lock());
+            assert_ne!(id2, id, "contrôle : second panneau");
+            noter(jouer(&st, ta, id2, &cause_a, true, "p2 première").await, &mut attendus);
+            noter(jouer(&st, ta, id2, &cause_a, false, "p2 tue").await, &mut attendus);
+            // L'AUTRE TENANT, même numéro de panneau, fenêtre d'alpha ouverte : sa propre première ligne, puis tu.
+            noter(jouer(&st, tb, id_b, &cause_a, true, "beta première").await, &mut attendus);
+            noter(jouer(&st, tb, id_b, &cause_a, false, "beta tue").await, &mut attendus);
+            // CLASSE NEUVE sur alpha (table renommée : la lecture est refusée par le moteur, autre code) : écrite aussitôt,
+            // dans la fenêtre de la première classe, puis tue.
+            dnl_refuser_le_cout_seul(&ha.lock());
+            ha.lock().execute_batch("ALTER TABLE panel_cache RENAME TO panel_cache_dnl").expect("fixture : table renommée");
+            let cause_n = dnl_cause_du_moteur(&ha.lock(), id, &rk, &fp);
+            assert_ne!(cause_n, cause_a, "contrôle : cause neuve");
+            noter(jouer(&st, ta, id, &cause_n, true, "a7 classe neuve").await, &mut attendus);
+            noter(jouer(&st, ta, id, &cause_n, false, "a8 classe neuve revue, tue").await, &mut attendus);
+            // Le corps servi est le même à chaque interrogation, dite ou tue (hors identifiant et instants) : la cause
+            // nommée, aucune ligne, aucune chauffe, la raison `cache_non_lu` ; chaque identifiant est le sien.
+            let reference = tous[0].1.clone();
+            assert_eq!(reference["error"], json!(crate::handlers::dashboards::CAUSE_LIGNE_DE_CACHE_DU_PANNEAU_NON_LUE), "cause : {reference}");
+            assert_eq!(reference["rows"], json!([]), "aucune ligne : {reference}");
+            assert!(reference.get("warming").is_none(), "aucune chauffe : {reference}");
+            assert_eq!(reference["stats"]["coverage"]["reason"], json!("cache_non_lu"), "raison : {reference}");
+            for (i, (_, v)) in tous.iter().enumerate() {
+                assert_eq!(v, &reference, "appel {i} : le corps servi ne change pas");
+            }
+            let mut cids: Vec<&String> = tous.iter().map(|(c, _)| c).collect();
+            cids.sort();
+            cids.dedup();
+            assert_eq!(cids.len(), tous.len(), "chaque interrogation a son identifiant");
+            t3c_attendre_la_tache(&st).await;
+            for l in &attendus {
+                println!("{DNL_ATTENDU}{l}");
+            }
+            return;
+        }
+        let sortie = std::process::Command::new(std::env::current_exe().expect("binaire de test"))
+            .args([
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+                "tests::indisponibilite_de_panneau_une_ligne_par_minute::dnl_route_ligne_non_lue_une_fois_par_duree_du_cache_et_par_classe",
+            ])
+            .env(DNL_ENFANT, "1")
+            .output()
+            .expect("ré-exécution du binaire de test");
+        let (stdout, stderr) = cv3_sorties_de_l_enfant(&sortie);
+        let mut attendus: Vec<String> = stdout.lines().filter_map(|l| l.split_once(DNL_ATTENDU)).map(|(_, a)| a.to_string()).collect();
+        let mut vus: Vec<String> = stderr.lines().filter(|l| l.contains(DNL_FILTRE)).map(str::to_string).collect();
+        attendus.sort();
+        vus.sort();
+        assert_eq!(attendus.len(), 5, "contrôle : cinq lignes attendues : {stdout}");
+        assert_eq!(vus, attendus, "une ligne entière par panneau, par base, par classe et par durée du cache, aucune autre :\n{stderr}");
+    }
 }

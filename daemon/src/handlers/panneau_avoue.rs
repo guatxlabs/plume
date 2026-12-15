@@ -1170,13 +1170,15 @@ pub(crate) fn classe_de_la_cause(e: &rusqlite::Error) -> ClasseDeCause {
 }
 
 /// `P10.32-o` — LA FAMILLE D'UNE CAUSE OBSERVÉE : où le coffre l'a vue. Une ligne `[panel]` qui cite une cause cite celle
-/// de l'une de ces deux familles.
+/// de l'une de ces familles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FamilleDeCause {
     /// Le refus d'écrire une ligne de cache ([`cache_ecrire_dit`], [`cache_ecrire_l_echec_dit`]).
     EcritureDuCache,
     /// Une ligne de cache lue mais illisible ([`cache_lire_dit`], issue [`LectureDeCache::Illisible`]).
     LectureIllisible,
+    /// Une lecture de ligne de cache refusée par le moteur ([`cache_lire_dit`], issue [`LectureDeCache::NonLue`]).
+    LectureRefusee,
 }
 
 impl NatureDeLigneDite {
@@ -1187,6 +1189,7 @@ impl NatureDeLigneDite {
             NatureDeLigneDite::LigneIllisibleNonCompilable | NatureDeLigneDite::LigneIllisibleSousEcritureRefusee => {
                 Some(FamilleDeCause::LectureIllisible)
             }
+            NatureDeLigneDite::LigneNonLue => Some(FamilleDeCause::LectureRefusee),
             NatureDeLigneDite::ChargePerimeeNonCompilable | NatureDeLigneDite::CorpsDEchecPerimeNonCompilable => None,
         }
     }
@@ -1196,12 +1199,13 @@ impl NatureDeLigneDite {
 pub(crate) type CleDeCauseObservee = (String, i64, FamilleDeCause);
 
 thread_local! {
-    /// `P10.32-o` — LA DERNIÈRE CAUSE OBSERVÉE PAR CE FIL, une par famille (deux entrées au plus) : la clé de la cause
+    /// `P10.32-o` — LA DERNIÈRE CAUSE OBSERVÉE PAR CE FIL, une par famille (trois entrées au plus) : la clé de la cause
     /// (base, panneau, famille) et sa classe. Les sites de journal appellent [`dire_une_ligne_de_panneau`] sur le MÊME fil
     /// que l'observation et SANS point d'attente entre les deux (le refus d'écriture, sous le même verrou de connexion,
-    /// dans `panel_data` ; la lecture illisible, dans `serve_swr`, fonction synchrone) : la décision lit la classe de la
-    /// cause que CETTE interrogation a vue, celle que sa ligne cite. Avant, un registre de processus PARTAGÉ portait la
-    /// dernière classe observée par n'importe quelle interrogation : relu après le relâchement de son verrou, il pouvait
+    /// dans `panel_data` ; la lecture illisible et la lecture refusée, dans `serve_swr`, fonction synchrone) : la
+    /// décision lit la classe de la cause que CETTE interrogation a vue, celle que sa ligne cite. Avant, un registre de
+    /// processus PARTAGÉ portait la dernière classe observée par n'importe quelle interrogation : relu après le
+    /// relâchement de son verrou, il pouvait
     /// porter la cause d'une autre interrogation du même panneau (A voit X, B voit Y, A décide sous Y et imprime X, B
     /// décide sous Y et se tait : la ligne qui cite Y ne sortait pas pendant une durée du cache). Ici, aucune autre
     /// interrogation n'écrit l'entrée lue. Bornée par construction (une entrée par famille, remplacée par l'observation
@@ -1246,6 +1250,10 @@ pub(crate) enum NatureDeLigneDite {
     LigneIllisibleSousEcritureRefusee,
     /// Résultat servi en direct, son écriture au cache refusée.
     ResultatDirectNonEcrit,
+    /// Ligne de cache NON LUE (lecture refusée par le moteur) : le refus de lecture nommé est servi (503). La ligne porte
+    /// l'identifiant de corrélation de l'interrogation qui l'écrit ; une interrogation tue garde son identifiant et son
+    /// corps, sans ligne à son identifiant.
+    LigneNonLue,
 }
 
 /// Au-delà, l'entrée la plus ANCIENNE (instant le plus petit) est retirée avant d'en noter une neuve : la mémoire ne
@@ -1557,7 +1565,8 @@ pub(crate) enum LectureDeCache {
 /// Lit un payload SANS prédicat de fraîcheur, en QUATRE issues (`LectureDeCache`). Les deux issues ratées sont comptées
 /// (`LECTURES_DE_CACHE_REFUSEES`) ; la cause rendue nomme l'erreur (texte et code étendu du moteur : l'énoncé lu est la
 /// constante `SQL_LIRE`, jamais la requête du panneau) et le rang du compte. Une ligne illisible note aussi la classe de
-/// sa cause ([`classe_de_la_cause`], famille [`FamilleDeCause::LectureIllisible`]), que lit la borne des lignes dites.
+/// sa cause ([`classe_de_la_cause`], famille [`FamilleDeCause::LectureIllisible`]), une lecture refusée la sienne (famille
+/// [`FamilleDeCause::LectureRefusee`]), que lit la borne des lignes dites.
 /// Aucune ligne de journal ICI : chaque
 /// appelant dit, à SA ligne, ce qu'il fait réellement de l'issue (servir comme un MISS, ne rien écrire, remplacer).
 pub(crate) fn cache_lire_dit(conn: &Connection, id: i64, range_key: &str, q_fp: &str) -> LectureDeCache {
@@ -1578,7 +1587,10 @@ pub(crate) fn cache_lire_dit(conn: &Connection, id: i64, range_key: &str, q_fp: 
                     noter_la_cause_observee(conn, id, FamilleDeCause::LectureIllisible, classe_de_la_cause(&e));
                     LectureDeCache::Illisible(cause)
                 }
-                _ => LectureDeCache::NonLue(cause),
+                _ => {
+                    noter_la_cause_observee(conn, id, FamilleDeCause::LectureRefusee, classe_de_la_cause(&e));
+                    LectureDeCache::NonLue(cause)
+                }
             }
         }
     }

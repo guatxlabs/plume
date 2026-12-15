@@ -590,6 +590,7 @@ mod lignes_de_panneau_bornees_et_restes_des_tableaux {
             NatureDeLigneDite::LigneIllisibleNonCompilable,
             NatureDeLigneDite::LigneIllisibleSousEcritureRefusee,
             NatureDeLigneDite::ResultatDirectNonEcrit,
+            NatureDeLigneDite::LigneNonLue,
         ];
         for n in &toutes {
             match n {
@@ -597,7 +598,8 @@ mod lignes_de_panneau_bornees_et_restes_des_tableaux {
                 | NatureDeLigneDite::CorpsDEchecPerimeNonCompilable
                 | NatureDeLigneDite::LigneIllisibleNonCompilable
                 | NatureDeLigneDite::LigneIllisibleSousEcritureRefusee
-                | NatureDeLigneDite::ResultatDirectNonEcrit => {}
+                | NatureDeLigneDite::ResultatDirectNonEcrit
+                | NatureDeLigneDite::LigneNonLue => {}
             }
         }
         toutes
@@ -615,7 +617,7 @@ mod lignes_de_panneau_bornees_et_restes_des_tableaux {
         assert_eq!(c_detruite.path().unwrap_or(""), detruite, "contrôle : SQLite nomme la base par ce chemin");
         let t = now();
         let natures = cc3_toutes_les_natures();
-        assert_eq!(natures.len(), 5, "contrôle : cinq natures jouées");
+        assert_eq!(natures.len(), 6, "contrôle : six natures jouées");
         for conn in [&c_detruite, &c_gardee] {
             for id in [1, 2] {
                 for &n in &natures {

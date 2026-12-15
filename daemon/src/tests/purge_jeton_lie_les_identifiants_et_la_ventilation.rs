@@ -541,4 +541,150 @@ mod purge_jeton_lie_les_identifiants_et_la_ventilation {
             "message SOC"
         );
     }
+
+    // =================================================================================================================
+    // `P10.32-e` — ORDRE DES CONTRÔLES DE LA CONFIRMATION : raison (rognée) d'abord, puis forme du jeton (préfixe
+    // `plume-purge-v2:`), puis égalité au condensé ; sur la route, le jeton vide est refusé avant tout. Chaque témoin lit
+    // AVANT et APRÈS : identifiants du périmètre, toutes les lignes d'événement (message SOC compris) et tout le registre.
+    // =================================================================================================================
+
+    /// Relevé de ce qu'une purge détruit ou inscrit : identifiants semés, compte de TOUTES les lignes d'`event`, compte
+    /// de TOUT le `ledger`, compte des inscriptions de purge.
+    fn pjl_ordre_releve(c: &Connection) -> (Vec<i64>, i64, i64, i64) {
+        let tout_event: i64 = c.query_row("SELECT COUNT(*) FROM event", [], |r| r.get(0)).unwrap();
+        let tout_ledger: i64 = c.query_row("SELECT COUNT(*) FROM ledger", [], |r| r.get(0)).unwrap();
+        (pec_ids(c), tout_event, tout_ledger, pcr_registre(c))
+    }
+
+    /// Jetons SANS le préfixe courant : forme antérieure du plan courant, condensé courant sans préfixe, 64 zéros,
+    /// chaîne quelconque.
+    fn pjl_ordre_jetons_sans_prefixe() -> Vec<(&'static str, String)> {
+        let mut v = pjl_jetons_de_forme_anterieure();
+        v.push(("chaîne quelconque", "x".to_string()));
+        for (quoi, j) in &v {
+            assert!(!j.trim().starts_with("plume-purge-v2:"), "{quoi} : instrument — sans le préfixe courant");
+        }
+        v
+    }
+
+    /// E1 + E5 — RAISON VIDE ET JETON SANS LE PRÉFIXE : le refus est `ReasonRequired` (servi 400 `reason_required`),
+    /// pas `TokenFormatChanged` ; rien supprimé, rien inscrit.
+    #[test]
+    fn pjl_ordre_raison_vide_avant_la_forme_du_jeton() {
+        let c = test_db();
+        pec_semer_troue(&c);
+        let avant = pjl_ordre_releve(&c);
+        assert_eq!(avant.0, PJL_IDS.to_vec(), "instrument : base semée");
+        for (quoi, jeton) in pjl_ordre_jetons_sans_prefixe() {
+            let r = purge_confirm_and_apply(&c, pcr_scope(), &jeton, "t", "");
+            match &r {
+                Err(PurgeRefusal::ReasonRequired) => {}
+                Err(e) => panic!("{quoi} : raison vide, refus `{}` ({e:?}) au lieu de ReasonRequired", purge_refusal_code(e)),
+                Ok(recu) => panic!("{quoi} : raison vide, la purge passe : {} ligne(s)", recu.rows_deleted),
+            }
+            let e = r.err().unwrap();
+            assert_eq!(purge_refusal_code(&e), "reason_required", "{quoi} : code");
+            assert_eq!(crate::handlers::purge::statut_du_refus_de_purge(&e).as_u16(), 400, "{quoi} : statut servi");
+            assert_eq!(pjl_ordre_releve(&c), avant, "{quoi} : rien supprimé, rien inscrit");
+        }
+    }
+
+    /// E2 + E5 — RAISON FAITE SEULEMENT DE BLANCS ET JETON VALIDE DU PÉRIMÈTRE : `ReasonRequired` ; rien supprimé,
+    /// rien inscrit.
+    #[test]
+    fn pjl_ordre_raison_de_blancs_et_jeton_valide_refusee() {
+        let c = test_db();
+        pec_semer_troue(&c);
+        let avant = pjl_ordre_releve(&c);
+        let jeton = purge_plan(&c, pcr_scope()).expect("plan").digest().to_string();
+        assert_eq!(jeton, pjl_jeton_de_la_base_trouee(), "instrument : jeton valide du périmètre");
+        for blancs in [" ", "   ", "\t", "\n", " \t\r\n "] {
+            let r = purge_confirm_and_apply(&c, pcr_scope(), &jeton, "t", blancs);
+            match &r {
+                Err(PurgeRefusal::ReasonRequired) => {}
+                Err(e) => panic!("raison {blancs:?} : refus `{}` ({e:?}) au lieu de ReasonRequired", purge_refusal_code(e)),
+                Ok(recu) => panic!(
+                    "raison {blancs:?} : la purge passe : {} ligne(s) détruite(s), relevé {:?}",
+                    recu.rows_deleted,
+                    pjl_ordre_releve(&c)
+                ),
+            }
+            assert_eq!(pjl_ordre_releve(&c), avant, "raison {blancs:?} : rien supprimé, rien inscrit");
+        }
+    }
+
+    /// E3 + E5 — RAISON VALIDE ET JETON SANS LE PRÉFIXE : `TokenFormatChanged` (pas `StaleToken`) ; rien supprimé,
+    /// rien inscrit.
+    #[test]
+    fn pjl_ordre_raison_valide_et_jeton_sans_prefixe() {
+        let c = test_db();
+        pec_semer_troue(&c);
+        let avant = pjl_ordre_releve(&c);
+        for (quoi, jeton) in pjl_ordre_jetons_sans_prefixe() {
+            let r = purge_confirm_and_apply(&c, pcr_scope(), &jeton, "t", "témoin de l'ordre");
+            match &r {
+                Err(PurgeRefusal::TokenFormatChanged) => {}
+                Err(e) => panic!("{quoi} : refus `{}` ({e:?}) au lieu de TokenFormatChanged", purge_refusal_code(e)),
+                Ok(recu) => panic!("{quoi} : la purge passe : {} ligne(s)", recu.rows_deleted),
+            }
+            assert_eq!(r.err().unwrap().to_string(), PJL_PHRASE_FORMAT, "{quoi} : phrase du format changé");
+            assert_eq!(pjl_ordre_releve(&c), avant, "{quoi} : rien supprimé, rien inscrit");
+        }
+    }
+
+    /// Fixture de route : base sur disque, base trouée semée.
+    fn pjl_ordre_etat(tag: &str) -> (AppState, crate::tmp_possede::TmpDb) {
+        let path = ff_tmp_path(tag);
+        {
+            let conn = open_db(&path).unwrap();
+            conn.execute_batch(include_str!("../../../db/schema.sql")).unwrap();
+            assert!(migrate(&conn), "fixture P10.32-e : migrations complètes");
+            pec_semer_troue(&conn);
+        }
+        (ds_file_state(&path), path)
+    }
+
+    async fn pjl_ordre_apply(st: &AppState, au: &AuthUser, jeton: &str, raison: &str) -> (u16, Value) {
+        let corps = json!({ "env": "prod", "since": 0, "until": 2000, "token": jeton, "reason": raison });
+        pcr_lire(purge_apply_route(State(st.clone()), Extension(au.clone()), Json(corps)).await).await
+    }
+
+    /// E4 + E5 — PAR LA ROUTE, JETON VIDE ET RAISON VIDE : 400 « jeton de confirmation requis » (le contrôle du jeton
+    /// vide passe avant celui de la raison) ; rien supprimé, rien inscrit.
+    #[tokio::test]
+    async fn pjl_ordre_route_jeton_vide_avant_la_raison() {
+        let _ouverte = porte_de_purge_de_temoin::ouvrir();
+        let (st, _p) = pjl_ordre_etat("pjl-ordre-route-jeton-vide");
+        let au = pcr_admin();
+        let avant = with_write(&st, &au, |c| pjl_ordre_releve(c));
+        assert_eq!(avant.0, PJL_IDS.to_vec(), "instrument : base semée");
+        for (jeton, raison) in [("", ""), ("  ", ""), ("", " \t ")] {
+            let (statut, corps) = pjl_ordre_apply(&st, &au, jeton, raison).await;
+            assert_eq!(
+                (statut, corps),
+                (
+                    400,
+                    json!({ "error": "jeton de confirmation requis : simuler d'abord (POST /api/purge/plan) et rendre le \
+                                      `token` obtenu" })
+                ),
+                "jeton {jeton:?}, raison {raison:?}"
+            );
+            assert_eq!(with_write(&st, &au, |c| pjl_ordre_releve(c)), avant, "jeton {jeton:?} : rien supprimé, rien inscrit");
+        }
+    }
+
+    /// E1 + E5 PAR LA ROUTE — jeton non vide sans le préfixe et raison vide : 400 `reason_required` ; rien supprimé,
+    /// rien inscrit.
+    #[tokio::test]
+    async fn pjl_ordre_route_raison_vide_et_jeton_sans_prefixe() {
+        let _ouverte = porte_de_purge_de_temoin::ouvrir();
+        let (st, _p) = pjl_ordre_etat("pjl-ordre-route-raison-vide");
+        let au = pcr_admin();
+        let avant = with_write(&st, &au, |c| pjl_ordre_releve(c));
+        for (quoi, jeton) in pjl_ordre_jetons_sans_prefixe() {
+            let (statut, corps) = pjl_ordre_apply(&st, &au, &jeton, "").await;
+            assert_eq!((statut, corps["refusal"].clone()), (400, json!("reason_required")), "{quoi} : {corps}");
+            assert_eq!(with_write(&st, &au, |c| pjl_ordre_releve(c)), avant, "{quoi} : rien supprimé, rien inscrit");
+        }
+    }
 }

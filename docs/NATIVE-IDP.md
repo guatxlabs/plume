@@ -246,9 +246,9 @@ code nor seed.
 ## 5. SAML 2.0 SP (implemented — **`saml` feature**, SP-initiated, POST binding)
 
 `kind = 'saml'` is accepted by the providers CRUD, and SAML login is **implemented behind the
-`saml` compile feature** (like LDAP). **Without `--features saml`, the routes return 501** (samlify
+`saml` compile feature** (like LDAP). **Without `--features saml`, the routes return 501** (saml-rs
 not linked → DEFAULT build/test byte-identical, 2 GB budget preserved). XML-DSig/C14N/XSW validation is
-**delegated to `samlify`/`saml-rs`** (pure Rust, RustCrypto via `bergshamra`) — **C14N/XML-DSig is never
+**delegated to `saml-rs` 0.8** (pure Rust, RustCrypto via `bergshamra`) — **C14N/XML-DSig is never
 re-implemented here** (that is where authentication bypasses live). `samael` (C bindings) is **banned** (minimal
 image doctrine).
 
@@ -267,7 +267,7 @@ ONLY if `sign_authn_requests`) go into `secret` (write-only, like the other cred
 **Endpoints** (PUBLIC routes, exempt from the Host allowlist + `auth_route` rate-limit):
 
 1. **`GET /api/auth/saml/{name}/start`** — builds the `AuthnRequest` (HTTP-Redirect: deflate+base64+urlencode
-   via samlify), sets an **HMAC-signed** `RelayState` (`saml_relaystate_sign`, reuses the
+   via saml-rs), sets an **HMAC-signed** `RelayState` (`saml_relaystate_sign`, reuses the
    `oidc_state_sign` pattern) carrying the AuthnRequest ID, sets a `plume_saml` flow cookie (Lax, defense in
    depth — may not survive the cross-site POST → the RelayState stays authoritative), 302 to the IdP.
 2. **`POST /api/auth/saml/acs`** — the SECURITY-CRITICAL Assertion Consumer Service. `saml-rs::finish_sso`
@@ -278,9 +278,14 @@ ONLY if `sign_authn_requests`) go into `secret` (write-only, like the other cred
    `Destination`==`acs_url`; `NotBefore`/`NotOnOrAfter` (±bounded skew); `InResponseTo`==ID of the signed
    RelayState; anti-replay through a **bounded assertion ID cache** (`BoundedReplayStore`, anti-OOM like `auth_fails`);
    `Issuer`==`idp_entity_id`; `StatusCode`==Success; **IdP-initiated DISABLED** (only
-   `finish_sso` is used, never `accept_unsolicited_sso`). Upstream, an **anti-SHA-1 algorithm guard by ALLOWLIST**
-   in plume (`saml_reject_weak_sig_alg` — saml-rs/bergshamra verify SHA-1 "for compatibility" and have no algorithm
-   allowlist, so plume refuses it). ⚠️ This guard does **NOT scan the raw text** (a denylist of `#rsa-sha1`
+   `finish_sso` is used, never `accept_unsolicited_sso`: a response without `InResponseTo`, or with an empty one,
+   is refused, and so is an empty expected request ID). Signature profile `ExcludeWeakAlgorithms`: a response in
+   which ONE signature (Response or assertion) does not verify is refused, even when the other one authenticates
+   it. The username and the groups are read only from TEXT attribute values: a null (`xsi:nil`), `NameID` or
+   structured value refuses the login when it carries the username and is never read as a group. Upstream, an
+   **anti-SHA-1 algorithm guard by ALLOWLIST** in plume (`saml_reject_weak_sig_alg` — the `ExcludeWeakAlgorithms`
+   profile of saml-rs excludes only MD5 and RIPEMD-160; plume builds saml-rs without `crypto-legacy-algorithms`
+   and keeps its own allowlist). ⚠️ This guard does **NOT scan the raw text** (a denylist of `#rsa-sha1`
    substrings is **evadable** through an XML character reference — `#rsa-sha&#49;` does not contain the substring
    but bergshamra decodes it to `rsa-sha1` at verification): it **parses the XML with saml-rs's OWN parser**
    (`saml_rs::xml::dom::parse_roots`, attribute values char-ref-decoded/normalized — the SAME decoding as
@@ -296,9 +301,11 @@ ONLY if `sign_authn_requests`) go into `secret` (write-only, like the other cred
 3. **`GET /api/auth/saml/{name}/metadata`** — SP metadata (public XML) to provide to the IdP.
 4. **SLO**: deferred (not implemented).
 
-**EncryptedAssertion: OUT OF SCOPE** — the signed assertion over TLS is required (software RSA decryption
-of XML-Enc, exposed to `RUSTSEC-2023-0071`, stays **disabled by default** in saml-rs). **Crate chosen:**
-`samlify` 0.3 (re-export of `saml-rs` 0.3, pure Rust). Fitness verdict: signature verification against a
+**EncryptedAssertion: OUT OF SCOPE** — the signed assertion over TLS is required (no decryption key is
+configured, so an encrypted assertion is never read). **Crate chosen:** `saml-rs` 0.8 (pure Rust,
+`default-features = false` + `crypto-rustcrypto`). `samlify` 0.3 and `saml-rs` 0.3, used until 2026-12-15,
+were yanked from crates.io that day with every version below 0.8.0, when upstream published ten security
+advisories fixed in 0.8.1; `samlify` 0.8.3 is its last release. Fitness verdict: signature verification against a
 static cert **YES**; XSW robustness **YES** (defenses in depth + dedicated `xsw.rs`/`hardening.rs` test suite
 upstream). Adversarial test vectors (`src/tests/saml.rs`, gated `saml`): valid/unsigned/tampered/
 wrong-audience/wrong-recipient/wrong-issuer/expired/not-yet-valid/divergent-InResponseTo/replay/

@@ -147,7 +147,7 @@ fn idp_auth_mfa_routes() -> Router<AppState> {
         .route("/api/auth/oidc/{name}/start", get(oidc_start))
         .route("/api/auth/oidc/callback", get(oidc_callback))
         // SAML 2.0 SP (#44) — SP-initié, ACS HTTP-POST. Routes PUBLIQUES (auth dans le handler : assertion
-        // signée). Sans `--features saml` -> 501 (samlify non linké). CRUD providers reste /api/idp/* (admin).
+        // signée). Sans `--features saml` -> 501 (saml-rs non linké). CRUD providers reste /api/idp/* (admin).
         .route("/api/auth/saml/{name}/start", get(saml_start))
         .route("/api/auth/saml/{name}/metadata", get(saml_metadata))
         .route("/api/auth/saml/acs", post(saml_acs))

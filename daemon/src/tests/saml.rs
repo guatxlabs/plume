@@ -1,15 +1,15 @@
 // Tests SAML 2.0 SP (#44). TOUS gated `#[cfg(feature = "saml")]` -> le build/test DÉFAUT reste à un compte
-// INCHANGÉ (byte-identique, samlify non linké) ; ce compte vivant est `EXPECTED_TESTS` dans ci.yml, et il
+// INCHANGÉ (byte-identique, saml-rs non linké) ; ce compte vivant est `EXPECTED_TESTS` dans ci.yml, et il
 // n'est PAS recopié ici — cette ligne disait 600, soit 162 de moins que le réel, pendant des mois.
 // Sous `--features saml` : tests PURS (RelayState, mapping, garde
 // d'algorithme, cache anti-rejeu, parsing config) + tests ADVERSAIRES de l'ACS (fixtures signées générées
-// via le round-trip samlify IdP, puis mutées : non signé, signature altérée, mauvaise audience/recipient/
+// via le round-trip IdP de saml-rs 0.8, puis mutées : non signé, signature altérée, mauvaise audience/recipient/
 // issuer, expiré, pas-encore-valide, InResponseTo divergent, rejeu, mauvais cert, SHA-1, XSW, statut != Success).
 //
 // Inclus dans le module `tests` (voir mod.rs) -> les items de la racine du crate (SamlCfg, saml_*,
 // oidc_role_mode0, sso_test_state, now, base64…) sont en portée.
 
-// ---- clé + cert de test (vecteurs samlify, réutilisés hors-ligne ; JAMAIS de prod) ----
+// ---- clé + cert de test (vecteurs de test publics, réutilisés hors-ligne ; JAMAIS de prod) ----
 // THROWAWAY test key — vecteur de test hors-ligne, JAMAIS déployée, JAMAIS un secret de production ;
 // compilée UNIQUEMENT sous #[cfg(test)] (module `tests`) + `--features saml`.
 #[cfg(feature = "saml")]
@@ -180,18 +180,25 @@ fn saml_cfg_from_json_defaults_and_usable() {
     assert!(!SamlCfg::from_json(&json!({"idp_sso_url":"x"})).is_usable());
 }
 
-// ================================ harnais de fixtures signées (round-trip samlify) ================================
+// ================================ harnais de fixtures signées (round-trip saml-rs) ================================
 
-/// Génère un couple (SAMLResponse base64 signé, request_id) via le round-trip IdP samlify : SP émet
-/// l'AuthnRequest, l'IdP le reçoit et répond avec une assertion SIGNÉE (clé/cert de test). `now_offset_s`
-/// décale l'horloge de génération (0 = maintenant).
+/// Génère un couple (SAMLResponse base64 signé, request_id) via le round-trip IdP saml-rs : SP émet
+/// l'AuthnRequest, l'IdP le reçoit et répond avec une assertion SIGNÉE (clé/cert de test).
 #[cfg(feature = "saml")]
 fn saml_gen_signed_response() -> (String, String) {
-    use samlify::{
-        AcsEndpoint, AuthnRequest, BrowserInput, CertificatePem, Credentials, EntityId, IdpConfig,
+    saml_gen_response_with(saml_rs::RespondSso::post(), false)
+}
+
+/// Round-trip IdP saml-rs paramétré : `respond` choisit les options de la réponse (attributs, signature de la
+/// Response) ; `unsolicited` = réponse initiée par l'IdP (`initiate_sso`, AUCUN InResponseTo).
+#[cfg(feature = "saml")]
+fn saml_gen_response_with(respond: saml_rs::RespondSso, unsolicited: bool) -> (String, String) {
+    use saml_rs::{
+        AcsEndpoint, AssertionSignaturePolicy, AuthnRequest, AuthnRequestSigningPolicy,
+        AuthnRequestValidationPolicy, BrowserInput, CertificatePem, Credentials, EntityId, IdpConfig,
         IdpDescriptor, IdpValidationPolicy, MetadataTrustPolicy, NameId, PrivateKeyPem, ReplayPolicy,
-        RespondSso, Saml, SamlValidationContext, SpConfig, SpDescriptor, SpValidationPolicy,
-        SsoEndpoint, StartSso, Subject,
+        Saml, SamlValidationContext, SpConfig, SpDescriptor, SpValidationPolicy, SsoEndpoint,
+        StartSso, Subject,
     };
     use std::time::SystemTime;
 
@@ -200,12 +207,17 @@ fn saml_gen_signed_response() -> (String, String) {
         signing_certificate: Some(CertificatePem::new(SAML_TEST_CERT)),
         ..Default::default()
     };
-    // SP : signe son AuthnRequest (strict) pour que l'IdP strict l'accepte.
+    // SP : signe son AuthnRequest et exige l'assertion signée, pour que l'IdP qui exige des requêtes signées
+    // l'accepte (`strict()` n'existe plus depuis saml-rs 0.7 : on durcit le préréglage recommandé).
     let sp = Saml::sp(
         SpConfig::builder(EntityId::try_new(SAML_SP_ENTITY).unwrap())
             .acs_endpoint(AcsEndpoint::post(SAML_ACS).unwrap().mark_default())
             .credentials(creds.clone())
-            .validation(SpValidationPolicy::strict())
+            .validation(SpValidationPolicy {
+                assertions: AssertionSignaturePolicy::RequireSigned,
+                authn_requests: AuthnRequestSigningPolicy::Sign,
+                ..SpValidationPolicy::recommended()
+            })
             .build()
             .unwrap(),
     )
@@ -214,7 +226,10 @@ fn saml_gen_signed_response() -> (String, String) {
         IdpConfig::builder(EntityId::try_new(SAML_IDP_ENTITY).unwrap())
             .sso_endpoint(SsoEndpoint::post(SAML_IDP_SSO).unwrap())
             .credentials(creds)
-            .validation(IdpValidationPolicy::strict())
+            .validation(IdpValidationPolicy {
+                authn_requests: AuthnRequestValidationPolicy::RequireSigned,
+                ..IdpValidationPolicy::recommended()
+            })
             .build()
             .unwrap(),
     )
@@ -233,13 +248,17 @@ fn saml_gen_signed_response() -> (String, String) {
     .unwrap();
     let started = sp.start_sso(&idp_desc, StartSso::post()).unwrap();
     let request_id = started.pending.snapshot().id;
-    let req_input = BrowserInput::<AuthnRequest>::post(started.outbound.post_form().unwrap().fields().to_vec());
-    let received = idp
-        .receive_sso(&sp_desc, req_input, SamlValidationContext::new(SystemTime::now(), ReplayPolicy::DisabledForCompatibility))
-        .unwrap();
     // NameID sans '@' pour rester conforme à idp_name_ok côté handler.
     let subject = Subject::new(NameId::new("alice", None), Vec::new());
-    let resp = idp.respond_sso(&sp_desc, &received, subject, RespondSso::post()).unwrap();
+    let resp = if unsolicited {
+        idp.initiate_sso(&sp_desc, subject, respond).unwrap()
+    } else {
+        let req_input = BrowserInput::<AuthnRequest>::post(started.outbound.post_form().unwrap().fields().to_vec());
+        let received = idp
+            .receive_sso(&sp_desc, req_input, SamlValidationContext::new(SystemTime::now(), ReplayPolicy::DisabledForCompatibility))
+            .unwrap();
+        idp.respond_sso(&sp_desc, &received, subject, respond).unwrap()
+    };
     let b64 = resp
         .post_form()
         .unwrap()
@@ -483,3 +502,577 @@ fn saml_acs_status_not_success_rejected() {
 // cert self-signé d'un AUTRE émetteur (clé RSA différente, VALIDE) — pour le test « mauvais certificat ».
 #[cfg(feature = "saml")]
 const SAML_OTHER_CERT: &str = "-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUSkHkPVvhe/bBDRG45ixa8r+g9IswDQYJKoZIhvcNAQEL\nBQAwFDESMBAGA1UEAwwJb3RoZXItaWRwMB4XDTI2MDcxNzE2MDI0OFoXDTM2MDcx\nNDE2MDI0OFowFDESMBAGA1UEAwwJb3RoZXItaWRwMIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEA5rdA1HQD8sKgoLXkWG3Nkf7my+i5fmZIZo9i9QapoqYx\n0YqEfgn4nWoNI5klI8Bsxx2PbXFb9LO2BO+NLfxb+3j8stiiDzgFaRQyrFp3CMvw\n8GrM+m7TqzrcP00dWeilZPHZB/j7FNe4H3Le5RIV5r1crBSBNiRylVmc8V7oUh9n\nEktB3Y0dV9wUpqmO88kRW7lfAUx6iAbaORYB2vsot0SWCWaxJAPECjsHRhmkBWVL\nCGKBACH6coTMWW4bvcT7MKL+bczr9HXu2Af2BzPddyp1731TpXtVKmcanZa4UIOM\nSZbTwEzQ4kvt3F4PfdbKeO0M/XJiFi2K0ZOKfYjr9wIDAQABo1MwUTAdBgNVHQ4E\nFgQU5mGxat+q1bDaiTL/kOnVxFWfGXQwHwYDVR0jBBgwFoAU5mGxat+q1bDaiTL/\nkOnVxFWfGXQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAtVcE\nH5uLPxQWOfLN/ApVqhcIyYmfhSGrcrYEBj5o8oOASy1NFsFJMG2P6KxfMH96+XHe\nXQHZCRGZ1E6qMzevhKaGJQKkc6jPAEjCiJcdT4HyxhGIjt/+Cj+GHEmoZ8uOdhAz\nCK8h89f2Ebk88YIuzQJSsN9wN6rGIMqj428xnM1IZ8K1neE/IdxF2Xt+yNdlVmMO\nId8MKVR2a9xB8xpWvf3Cfz/28bWkntx4zViKg7E9S5Xxwe44TTri7vU33FxudMeN\n0N33qVT/K6KUr2wb4qsz80t63nS3wPlBUkwFafUHBv7JQlvEaUh7B2VGQtkG2n4O\nhK0oCxMy/kKMe28ztQ==\n-----END CERTIFICATE-----\n";
+
+// ================================ P10.34-y : passage à saml-rs 0.8 (témoins `dsm_`) ================================
+//
+// `samlify`/`saml-rs` 0.3 ont été retirées de crates.io le 2026-12-15 (toutes les versions < 0.8.0), le jour où
+// l'amont a publié dix avis corrigés en 0.8.1. Ces témoins rejouent, sur le chemin employé par plume (SP,
+// réponse en HTTP-POST, demande en HTTP-Redirect, sans chiffrement, sans déconnexion, sans métadonnée
+// distante), les entrées hostiles qui touchent ce chemin. Les fixtures sont SIGNÉES par la caisse elle-même
+// (round-trip IdP, ou `construct_saml_signature` pour re-signer un XML modifié) : aucune vérification maison.
+
+/// Décode la SAMLResponse base64 en XML.
+#[cfg(feature = "saml")]
+fn dsm_saml_xml(b64: &str) -> String {
+    String::from_utf8(base64::engine::general_purpose::STANDARD.decode(b64.trim()).unwrap()).unwrap()
+}
+
+/// Retire toutes les signatures enveloppées puis RE-SIGNE avec la clé de test : `message` = la Response
+/// entière, sinon l'assertion seule. Sert à construire une réponse signée dont le contenu a été modifié.
+#[cfg(feature = "saml")]
+fn dsm_saml_resigner(xml: &str, message: bool) -> String {
+    dsm_saml_resigner_avec(xml, message, &[])
+}
+
+/// Comme `dsm_saml_resigner`, avec une liste de transformations de référence imposée (vide = celle de la caisse).
+#[cfg(feature = "saml")]
+fn dsm_saml_resigner_avec(xml: &str, message: bool, transforms: &[String]) -> String {
+    use saml_rs::constants::signature_algorithm::RSA_SHA256;
+    use saml_rs::crypto::{construct_saml_signature, keys::load_private_key};
+    let mut reste = xml;
+    let mut nu = String::new();
+    while let Some(a) = reste.find("<ds:Signature") {
+        nu.push_str(&reste[..a]);
+        let apres = &reste[a..];
+        let b = apres.find("</ds:Signature>").expect("signature terminée");
+        reste = &apres[b + "</ds:Signature>".len()..];
+    }
+    nu.push_str(reste);
+    let cle = load_private_key(SAML_TEST_KEY, None).unwrap();
+    let signe = construct_saml_signature(&nu, message, &cle, SAML_TEST_CERT, RSA_SHA256, transforms, None).unwrap();
+    base64::engine::general_purpose::STANDARD.encode(signe.as_bytes())
+}
+
+/// Réponse signée portant trois attributs : `uid` (identité), `autre` (placé AVANT `groups`) et `groups`.
+#[cfg(feature = "saml")]
+fn dsm_saml_reponse_avec_attributs(respond: saml_rs::RespondSso) -> (String, String) {
+    use saml_rs::{Attribute, AttributeValue, Attributes};
+    let attrs = Attributes::new(vec![
+        Attribute::new("uid", None, vec![AttributeValue::new("alice")]),
+        Attribute::new("autre", None, vec![AttributeValue::new("plume-admins")]),
+        Attribute::new("groups", None, vec![AttributeValue::new("plume-viewers")]),
+    ]);
+    saml_gen_response_with(respond.attributes(attrs), false)
+}
+
+#[cfg(feature = "saml")]
+fn dsm_saml_cfg_attributs() -> SamlCfg {
+    let mut cfg = saml_base_cfg();
+    cfg.attr_username = "uid".into();
+    cfg.attr_groups = "groups".into();
+    cfg
+}
+
+// E4 — mode initié par l'IdP désactivé : une réponse SANS InResponseTo (produite par `initiate_sso`, signée
+// et valide en tout le reste) est refusée, que le request_id attendu soit réel ou vide ; un InResponseTo VIDE
+// posé sur une réponse sollicitée est refusé aussi.
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_reponse_sans_inresponseto_refusee() {
+    let (b64, _req) = saml_gen_response_with(saml_rs::RespondSso::post(), true);
+    assert!(!dsm_saml_xml(&b64).contains("InResponseTo"), "la fixture initiée par l'IdP ne porte aucun InResponseTo");
+    let mut store = BoundedReplayStore::new(16);
+    assert!(
+        saml_verify_and_extract(&saml_base_cfg(), &b64, "_une-requete-attendue", now(), &mut store).is_err(),
+        "réponse sans InResponseTo acceptée alors qu'une requête est attendue"
+    );
+    let mut store = BoundedReplayStore::new(16);
+    let e = saml_verify_and_extract(&saml_base_cfg(), &b64, "", now(), &mut store)
+        .expect_err("réponse sans InResponseTo acceptée avec un request_id attendu vide (IdP-initié rouvert)");
+    assert!(e.contains("InResponseTo"), "refus attendu au titre de la corrélation : {e}");
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&saml_base_cfg(), &b64, "   ", now(), &mut store).is_err());
+    // InResponseTo VIDE sur la Response (hors assertion signée) d'une réponse sollicitée.
+    let (b64, req) = saml_gen_signed_response();
+    let vide = saml_mutate(&b64, |xml| {
+        let a = xml.find("InResponseTo=\"").expect("InResponseTo présent") + "InResponseTo=\"".len();
+        let b = a + xml[a..].find('"').unwrap();
+        let mut out = xml.clone();
+        out.replace_range(a..b, "");
+        out
+    });
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&saml_base_cfg(), &vide, &req, now(), &mut store).is_err());
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&saml_base_cfg(), &vide, "", now(), &mut store).is_err());
+}
+
+// E5 — assertion correctement signée MAIS signature de message (Response) qui ne vérifie pas : refusée.
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_signature_de_message_invalide_refusee() {
+    let (b64, req) = saml_gen_response_with(saml_rs::RespondSso::post().sign_response(), false);
+    let xml = dsm_saml_xml(&b64);
+    assert_eq!(xml.matches("<ds:SignatureValue>").count(), 2, "Response ET assertion signées");
+    let sig_reponse = xml.find("<ds:Signature").unwrap();
+    assert!(sig_reponse < xml.find("<saml:Assertion").unwrap(), "la 1re signature est celle de la Response");
+    // Témoin positif : la même réponse, intacte, est acceptée.
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&saml_base_cfg(), &b64, &req, now(), &mut store).is_ok(), "réponse doublement signée intacte refusée");
+    // Altère la SignatureValue de la Response seule (la 1re) ; celle de l'assertion reste valide.
+    let altere = saml_mutate(&b64, |xml| {
+        let s = xml.find("<ds:SignatureValue>").unwrap() + "<ds:SignatureValue>".len();
+        let mut out = xml.clone();
+        let repl = if out.as_bytes()[s] == b'A' { "B" } else { "A" };
+        out.replace_range(s..s + 1, repl);
+        out
+    });
+    let mut store = BoundedReplayStore::new(16);
+    let e = saml_verify_and_extract(&saml_base_cfg(), &altere, &req, now(), &mut store)
+        .expect_err("signature de message invalide ignorée parce que l'assertion est signée");
+    assert!(e.starts_with("assertion SAML rejetée"), "refus venu de la vérification de signature, pas d'une garde amont : {e}");
+    // La signature de Response DÉPLACÉE en dernier enfant de la Response, après l'assertion signée. Intacte,
+    // elle vérifie toujours (enveloped, référence par ID) : la réponse est acceptée, la position seule ne
+    // fait pas refuser. Altérée, elle ne vérifie plus : refusée, même si elle n'est plus la première
+    // signature rencontrée et que celle de l'assertion vérifie (un profil qui s'arrête à la première
+    // signature valide l'accepterait).
+    let deplacee = |alterer: bool| {
+        saml_mutate(&b64, |xml| {
+            let a = xml.find("<ds:Signature ").or_else(|| xml.find("<ds:Signature>")).expect("signature de Response");
+            assert!(a < xml.find("<saml:Assertion").unwrap(), "la 1re signature est celle de la Response");
+            let b = a + xml[a..].find("</ds:Signature>").unwrap() + "</ds:Signature>".len();
+            let mut sig = xml[a..b].to_string();
+            if alterer {
+                let s = sig.find("<ds:SignatureValue>").unwrap() + "<ds:SignatureValue>".len();
+                let repl = if sig.as_bytes()[s] == b'A' { "B" } else { "A" };
+                sig.replace_range(s..s + 1, repl);
+            }
+            let mut out = xml.clone();
+            out.replace_range(a..b, "");
+            let fin = out.rfind("</samlp:Response>").expect("fin de la Response");
+            assert!(fin > out.find("</saml:Assertion>").unwrap(), "la signature est posée après l'assertion");
+            out.insert_str(fin, &sig);
+            out
+        })
+    };
+    let mut store = BoundedReplayStore::new(16);
+    assert_eq!(
+        saml_verify_and_extract(&saml_base_cfg(), &deplacee(false), &req, now(), &mut store),
+        Ok(("alice".to_string(), Vec::new())),
+        "témoin positif : signature de Response intacte déplacée après l'assertion"
+    );
+    let mut store = BoundedReplayStore::new(16);
+    let e = saml_verify_and_extract(&saml_base_cfg(), &deplacee(true), &req, now(), &mut store)
+        .expect_err("signature de message invalide, placée après l'assertion signée, ignorée");
+    assert!(e.starts_with("assertion SAML rejetée"), "refus venu de la vérification de signature : {e}");
+    // Cas symétrique, sous `want_assertions_signed=false` : Response valide, signature d'assertion altérée
+    // (la 2e) -> refusée aussi : aucune signature présente qui ne vérifie pas n'est ignorée.
+    let (b64, req) = saml_gen_response_with(saml_rs::RespondSso::post().sign_response(), false);
+    let altere_assertion = saml_mutate(&b64, |xml| {
+        let premiere = xml.find("<ds:SignatureValue>").unwrap() + 1;
+        let s = premiere + xml[premiere..].find("<ds:SignatureValue>").unwrap() + "<ds:SignatureValue>".len();
+        assert!(xml.as_bytes()[s].is_ascii_alphanumeric() || b"+/".contains(&xml.as_bytes()[s]), "1er caractère base64 de la valeur");
+        let mut out = xml.clone();
+        let repl = if out.as_bytes()[s] == b'A' { "B" } else { "A" };
+        out.replace_range(s..s + 1, repl);
+        out
+    });
+    let mut cfg = saml_base_cfg();
+    cfg.want_assertions_signed = false;
+    // Témoin positif : sous want=false, la même réponse intacte est acceptée.
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&cfg, &b64, &req, now(), &mut store).is_ok(), "want=false : réponse doublement signée intacte refusée");
+    let mut store = BoundedReplayStore::new(16);
+    let e = saml_verify_and_extract(&cfg, &altere_assertion, &req, now(), &mut store)
+        .expect_err("signature d'assertion invalide ignorée parce que la Response est signée");
+    assert!(e.starts_with("assertion SAML rejetée"), "refus venu de la vérification de signature, pas de la garde #11 : {e}");
+}
+
+// E6 — déclaration d'espace de noms ajoutée HORS du contenu signé (la canonisation exclusive ne la couvre
+// pas) : `xmlns:Name="groups"` placée avant `Name="autre"` ferait lire `autre` (porteur de plume-admins) comme
+// `groups` à un lecteur qui confond déclaration et attribut ; `xmlns:NotOnOrAfter` placée avant la vraie
+// borne prolongerait la validité. Refusée, ou lue EXACTEMENT comme l'original — jamais une autre identité ni
+// d'autres groupes.
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_declaration_d_espace_de_noms_hors_signature() {
+    let (b64, req) = dsm_saml_reponse_avec_attributs(saml_rs::RespondSso::post());
+    let cfg = dsm_saml_cfg_attributs();
+    let mut store = BoundedReplayStore::new(16);
+    let original = saml_verify_and_extract(&cfg, &b64, &req, now(), &mut store).expect("réponse d'origine acceptée");
+    assert_eq!(original, ("alice".to_string(), vec!["plume-viewers".to_string()]));
+    // (a) nom d'attribut.
+    let attaque = saml_mutate(&b64, |xml| {
+        assert!(xml.contains(" Name=\"autre\""), "attribut `autre` présent");
+        xml.replacen(" Name=\"autre\"", " xmlns:Name=\"groups\" Name=\"autre\"", 1)
+    });
+    let mut store = BoundedReplayStore::new(16);
+    match saml_verify_and_extract(&cfg, &attaque, &req, now(), &mut store) {
+        Err(_) => {}
+        Ok(lu) => assert_eq!(lu, original, "déclaration xmlns hors signature : identité ou groupes lus autrement"),
+    }
+    // (b) condition de validité : la vraie borne est dépassée (+1 h), une borne injectée la repousserait.
+    let attaque_t = saml_mutate(&b64, |xml| {
+        let n = xml.matches(" NotOnOrAfter=\"").count();
+        assert!(n >= 2, "Conditions et SubjectConfirmationData portent NotOnOrAfter");
+        xml.replace(" NotOnOrAfter=\"", " xmlns:NotOnOrAfter=\"2099-01-01T00:00:00Z\" NotOnOrAfter=\"")
+    });
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&cfg, &b64, &req, now() + 3600, &mut store).is_err(), "l'original est expiré à +1 h");
+    let mut store = BoundedReplayStore::new(16);
+    assert!(
+        saml_verify_and_extract(&cfg, &attaque_t, &req, now() + 3600, &mut store).is_err(),
+        "déclaration xmlns hors signature : validité prolongée"
+    );
+}
+
+// GHSA-fq76-5c6m-vcf5 — valeur d'attribut structurée ou nulle : son texte direct (`as_str`) ne l'identifie
+// pas. Une valeur d'identité qui porte un élément (ici un NameID d'un AUTRE compte à côté du texte `alice`) ou
+// `xsi:nil` est REFUSÉE ; une valeur de groupe structurée n'est jamais lue comme groupe.
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_valeur_d_attribut_non_textuelle_refusee() {
+    let cfg = dsm_saml_cfg_attributs();
+    let xsi = "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
+    let remplace_valeur = |xml: &str, attr: &str, nouvelle: &str| -> String {
+        let a = xml.find(&format!(" Name=\"{attr}\"")).expect("attribut présent");
+        let v = a + xml[a..].find("AttributeValue").unwrap();
+        let debut = xml[..v].rfind('<').unwrap();
+        let fin = v + xml[v..].find("</").unwrap();
+        let fin = fin + xml[fin..].find('>').unwrap() + 1;
+        let mut out = xml.to_string();
+        out.replace_range(debut..fin, nouvelle);
+        out
+    };
+    // Identité structurée : texte direct `alice` + NameID de bob.
+    let (b64, req) = dsm_saml_reponse_avec_attributs(saml_rs::RespondSso::post());
+    let structuree = dsm_saml_resigner(
+        &remplace_valeur(&dsm_saml_xml(&b64), "uid", "<saml:AttributeValue>alice<saml:NameID>bob</saml:NameID></saml:AttributeValue>"),
+        false,
+    );
+    let mut store = BoundedReplayStore::new(16);
+    assert!(
+        saml_verify_and_extract(&cfg, &structuree, &req, now(), &mut store).is_err(),
+        "valeur d'identité structurée lue par son seul texte direct"
+    );
+    // Identité nulle (`xsi:nil`) portant un texte.
+    let (b64, req) = dsm_saml_reponse_avec_attributs(saml_rs::RespondSso::post());
+    let nulle = dsm_saml_resigner(
+        &remplace_valeur(&dsm_saml_xml(&b64), "uid", &format!("<saml:AttributeValue {xsi} xsi:nil=\"true\">alice</saml:AttributeValue>")),
+        false,
+    );
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&cfg, &nulle, &req, now(), &mut store).is_err(), "valeur d'identité nulle acceptée");
+    // Groupe structuré : texte direct `plume-admins` + élément -> jamais lu comme groupe.
+    let (b64, req) = dsm_saml_reponse_avec_attributs(saml_rs::RespondSso::post());
+    let groupe = dsm_saml_resigner(
+        &remplace_valeur(&dsm_saml_xml(&b64), "groups", "<saml:AttributeValue>plume-admins<saml:NameID>x</saml:NameID></saml:AttributeValue>"),
+        false,
+    );
+    let mut store = BoundedReplayStore::new(16);
+    let (user, groups) = saml_verify_and_extract(&cfg, &groupe, &req, now(), &mut store).expect("re-signée, valide");
+    assert_eq!(user, "alice");
+    assert!(groups.is_empty(), "valeur de groupe structurée lue comme groupe : {groups:?}");
+    // Témoin positif du re-signeur : sans modification de contenu, la réponse re-signée est acceptée.
+    let (b64, req) = dsm_saml_reponse_avec_attributs(saml_rs::RespondSso::post());
+    let resignee = dsm_saml_resigner(&dsm_saml_xml(&b64), false);
+    let mut store = BoundedReplayStore::new(16);
+    assert_eq!(
+        saml_verify_and_extract(&cfg, &resignee, &req, now(), &mut store).unwrap(),
+        ("alice".to_string(), vec!["plume-viewers".to_string()])
+    );
+}
+
+// E8 — `want_assertions_signed=false` garde son sens : assertion NON signée admise (Response signée), avec un
+// avertissement à chaque usage ; `want_assertions_signed=true` (défaut) la refuse.
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_assertion_non_signee_admise_seulement_si_want_false() {
+    let (b64, req) = saml_gen_signed_response();
+    let seule_reponse = dsm_saml_resigner(&dsm_saml_xml(&b64), true);
+    let xml = dsm_saml_xml(&seule_reponse);
+    assert_eq!(xml.matches("<ds:Signature ").count() + xml.matches("<ds:Signature>").count(), 1, "une seule signature");
+    assert!(xml.find("<ds:Signature").unwrap() < xml.find("<saml:Assertion").unwrap(), "signature portée par la Response");
+    let mut cfg = saml_base_cfg();
+    assert!(SamlCfg::from_json(&json!({})).want_assertions_signed, "défaut : assertion signée exigée");
+    assert!(saml_avertissement_assertion_non_signee(&cfg).is_none());
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&cfg, &seule_reponse, &req, now(), &mut store).is_err(), "want=true : assertion non signée refusée");
+    cfg.want_assertions_signed = false;
+    let avert = saml_avertissement_assertion_non_signee(&cfg).expect("avertissement à chaque usage de want=false");
+    assert!(avert.contains("want_assertions_signed=false") && avert.contains(SAML_SP_ENTITY));
+    let mut store = BoundedReplayStore::new(16);
+    let (user, _) = saml_verify_and_extract(&cfg, &seule_reponse, &req, now(), &mut store)
+        .expect("want=false : assertion non signée sous Response signée admise");
+    assert_eq!(user, "alice");
+}
+
+// E8 — l'avertissement `want_assertions_signed=false` est ÉCRIT sur la sortie d'erreur à CHAQUE usage, pas
+// seulement calculé. Le harnais de `cargo test` capture `eprintln!` hors du descripteur 2 : le test se relance
+// donc en enfant avec `--nocapture` et compte, dans la sortie d'erreur réelle de l'enfant, les lignes égales à
+// l'avertissement. L'enfant joue want=false, want=true, want=false : deux lignes exactement.
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_avertissement_ecrit_a_chaque_usage() {
+    const ENFANT: &str = "PLUME_TEST_DSM_SAML_AVERTISSEMENT_ENFANT";
+    const FIN: &str = "DSM-SAML-AVERTISSEMENT-FIN:";
+    let mut cfg_faible = saml_base_cfg();
+    cfg_faible.want_assertions_signed = false;
+    let avert = saml_avertissement_assertion_non_signee(&cfg_faible).expect("avertissement de want=false");
+    if std::env::var(ENFANT).as_deref() == Ok("1") {
+        let (b64, req) = saml_gen_signed_response();
+        let seule_reponse = dsm_saml_resigner(&dsm_saml_xml(&b64), true);
+        let mut issues = Vec::new();
+        for want in [false, true, false] {
+            let mut cfg = saml_base_cfg();
+            cfg.want_assertions_signed = want;
+            let mut store = BoundedReplayStore::new(16);
+            issues.push(saml_verify_and_extract(&cfg, &seule_reponse, &req, now(), &mut store).is_ok());
+        }
+        println!("{FIN}{issues:?}");
+        return;
+    }
+    let sortie = std::process::Command::new(std::env::current_exe().expect("binaire de test"))
+        .args(["--exact", "--nocapture", "--test-threads=1", "tests::dsm_saml_avertissement_ecrit_a_chaque_usage"])
+        .env(ENFANT, "1")
+        .output()
+        .expect("ré-exécution du binaire de test");
+    let stdout = String::from_utf8_lossy(&sortie.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&sortie.stderr).into_owned();
+    assert_eq!(sortie.status.code(), Some(0), "contrôle : l'enfant sort en 0 : {stdout}\n{stderr}");
+    let issues = stdout.split_once(FIN).unwrap_or_else(|| panic!("contrôle : l'enfant a joué le test visé : {stdout}")).1;
+    assert_eq!(
+        issues.lines().next(),
+        Some("[true, false, true]"),
+        "contrôle : want=false admet l'assertion non signée, want=true la refuse"
+    );
+    let lignes = stderr.lines().filter(|l| *l == avert).count();
+    assert_eq!(lignes, 2, "avertissement écrit une fois par usage de want=false, jamais sous want=true : {stderr}");
+}
+
+// E8 — demande d'authentification (Redirect, SAMLRequest + RelayState signé), signature sortante selon
+// `sign_authn_requests`, et métadonnées SP (entityID + ACS).
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_demande_d_authentification_et_metadonnees_produites() {
+    let secret = b"dsm-session-secret";
+    let cfg = saml_base_cfg();
+    let (url, blob) = saml_build_authn_redirect(&cfg, "idp1", "", secret).expect("redirection produite");
+    assert!(url.starts_with(SAML_IDP_SSO), "redirection vers l'IdP : {url}");
+    assert!(url.contains("SAMLRequest="), "SAMLRequest porté : {url}");
+    assert!(url.contains("RelayState="));
+    assert!(!url.contains("Signature="), "sign_authn_requests=false : demande non signée");
+    let (fournisseur, request_id) = saml_relaystate_verify(secret, &blob).expect("RelayState signé");
+    assert_eq!(fournisseur, "idp1");
+    assert!(!request_id.is_empty());
+    // sign_authn_requests=true : signée avec le secret SP (clé + cert PEM) ; sans secret -> refus.
+    let mut signe = saml_base_cfg();
+    signe.sign_authn_requests = true;
+    assert!(saml_build_authn_redirect(&signe, "idp1", "", secret).is_err(), "signature demandée sans secret");
+    assert!(saml_build_authn_redirect(&signe, "idp1", SAML_TEST_CERT, secret).is_err(), "secret sans clé privée");
+    let bundle = format!("{SAML_TEST_KEY}{SAML_TEST_CERT}");
+    let (url_s, _) = saml_build_authn_redirect(&signe, "idp1", &bundle, secret).expect("demande signée produite");
+    assert!(url_s.contains("SAMLRequest=") && url_s.contains("SigAlg=") && url_s.contains("Signature="), "demande signée : {url_s}");
+    // Métadonnées SP.
+    let meta = saml_sp_metadata_xml(&cfg).expect("métadonnées produites");
+    assert!(meta.contains(&format!("entityID=\"{SAML_SP_ENTITY}\"")), "entityID : {meta}");
+    assert!(meta.contains(SAML_ACS), "URL de l'ACS : {meta}");
+    assert!(meta.contains("WantAssertionsSigned=\"true\""), "assertion signée annoncée : {meta}");
+}
+
+/// Insère `contenu` dans un `<samlp:Extensions>` placé juste après l'Issuer de la Response (hors assertion).
+#[cfg(feature = "saml")]
+fn dsm_saml_avec_extensions(b64: &str, contenu: &str) -> String {
+    saml_mutate(b64, |xml| {
+        let a = xml.find("</saml:Issuer>").expect("Issuer de la Response") + "</saml:Issuer>".len();
+        let mut out = xml.clone();
+        out.insert_str(a, &format!("<samlp:Extensions>{contenu}</samlp:Extensions>"));
+        out
+    })
+}
+
+// GHSA-4gqj-fgvc-cgf4 — plus de 16 signatures dans un message : refusé AVANT toute vérification (borne de
+// travail). Les 17 copies de la signature d'assertion portent des algorithmes forts : la garde #11 les laisse
+// passer, c'est la caisse qui refuse.
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_trop_de_signatures_refusee() {
+    let (b64, req) = saml_gen_signed_response();
+    let xml = dsm_saml_xml(&b64);
+    let a = xml.find("<ds:Signature").unwrap();
+    let b = xml.find("</ds:Signature>").unwrap() + "</ds:Signature>".len();
+    let sig = xml[a..b].to_string();
+    let attaque = dsm_saml_avec_extensions(&b64, &sig.repeat(17));
+    assert!(saml_reject_weak_sig_alg(&dsm_saml_xml(&attaque)), "algorithmes forts : la garde #11 n'est pas ce qui refuse");
+    let mut store = BoundedReplayStore::new(16);
+    let e = saml_verify_and_extract(&saml_base_cfg(), &attaque, &req, now(), &mut store)
+        .expect_err("18 signatures acceptées");
+    assert!(e.contains("ERR_XML_LIMIT_EXCEEDED"), "refus attendu par la borne de signatures : {e}");
+}
+
+// GHSA-ppw3-jjrh-9wwr — déclarations d'espace de noms répétées le long d'un chemin d'ancêtres (20 × 1 000
+// octets, chacune sous la borne par valeur) : le parseur de la caisse — celui de la garde #11 ET du
+// vérifieur — refuse au-delà de 16 Kio cumulés, avant toute signature.
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_declarations_d_espace_de_noms_demesurees_refusees() {
+    let (b64, req) = saml_gen_signed_response();
+    let long = "a".repeat(1000);
+    let mut imbrique = String::new();
+    for k in 0..20 {
+        imbrique.push_str(&format!("<n xmlns:p{k}=\"urn:{long}\">"));
+    }
+    imbrique.push_str(&"</n>".repeat(20));
+    let attaque = dsm_saml_avec_extensions(&b64, &imbrique);
+    let e = saml_rs::xml::dom::parse_roots(&dsm_saml_xml(&attaque)).expect_err("déclarations cumulées non bornées");
+    assert!(e.to_string().contains("ERR_XML_LIMIT_EXCEEDED"), "borne cumulée attendue : {e}");
+    let mut store = BoundedReplayStore::new(16);
+    assert!(saml_verify_and_extract(&saml_base_cfg(), &attaque, &req, now(), &mut store).is_err());
+}
+
+// GHSA-g3hm-pg9m-m86q — une référence signée dont les transformations sortent du profil (ici deux
+// canonisations après enveloped-signature), signée VALABLEMENT par la clé de l'IdP : refusée avant la
+// vérification (seuls enveloped-signature puis au plus UNE canonisation sont admis).
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_transformations_hors_profil_refusees() {
+    let (b64, req) = saml_gen_signed_response();
+    let transforms = [
+        "http://www.w3.org/2000/09/xmldsig#enveloped-signature".to_string(),
+        "http://www.w3.org/2001/10/xml-exc-c14n#".to_string(),
+        "http://www.w3.org/2001/10/xml-exc-c14n#".to_string(),
+    ];
+    let attaque = dsm_saml_resigner_avec(&dsm_saml_xml(&b64), false, &transforms);
+    assert_eq!(dsm_saml_xml(&attaque).matches("<ds:Transform ").count(), 3, "enveloped + deux canonisations dans la référence");
+    let mut store = BoundedReplayStore::new(16);
+    let e = saml_verify_and_extract(&saml_base_cfg(), &attaque, &req, now(), &mut store)
+        .expect_err("transformations hors profil acceptées");
+    assert!(!e.contains("allowlist"), "refus attendu de la caisse, pas de la garde #11 : {e}");
+}
+
+// GHSA-jr6q-7w73-wf82 — le vérifieur de signature et la lecture des valeurs doivent normaliser les blancs de
+// la même façon. Le parseur XML ramène CRLF et CR à LF dans un texte, une section CDATA à son texte, et une
+// tabulation ou un LF à une espace dans la valeur d'un attribut XML : une réponse signée dont le texte brut est
+// réécrit APRÈS la signature sous l'une de ces formes garde une signature valable. Un lecteur qui ne normalise
+// pas comme le vérifieur lit alors une autre identité ou d'autres groupes que ceux que l'IdP a signés.
+
+/// Un cas du témoin GHSA-jr6q : une réponse (base64) lue soit sous les noms d'attribut `uid`/`groups`, soit
+/// sous les noms à espace `nom x`/`grp x`.
+#[cfg(feature = "saml")]
+struct DsmJr6qCas {
+    nom: String,
+    noms_a_espace: bool,
+    b64: String,
+}
+
+#[cfg(feature = "saml")]
+fn dsm_saml_jr6q_cfg(noms_a_espace: bool) -> SamlCfg {
+    let mut cfg = saml_base_cfg();
+    let (identite, groupes) = if noms_a_espace { ("nom x", "grp x") } else { ("uid", "groups") };
+    cfg.attr_username = identite.into();
+    cfg.attr_groups = groupes.into();
+    cfg
+}
+
+/// Ce que l'IdP a signé : l'identité et les groupes de la réponse d'origine.
+#[cfg(feature = "saml")]
+fn dsm_saml_jr6q_attendu(noms_a_espace: bool) -> (String, Vec<String>) {
+    if noms_a_espace {
+        ("carol".to_string(), vec!["plume-admins".to_string()])
+    } else {
+        ("ali\nce".to_string(), vec!["plume\nviewers".to_string()])
+    }
+}
+
+/// Réponse signée par le round-trip IdP (un LF dans l'identité `uid` et dans le groupe `groups`, deux attributs
+/// aux noms à espace), puis ses réécritures APRÈS signature. Rend les cas (les deux lectures de l'original en
+/// tête) et le request_id. Chaque réécriture est contrôlée : texte d'origine présent une fois en clair, texte
+/// brut changé, et marque attendue (CR, CDATA, tabulation, LF dans un nom) ajoutée.
+#[cfg(feature = "saml")]
+fn dsm_saml_jr6q_cas() -> (Vec<DsmJr6qCas>, String) {
+    use saml_rs::{Attribute, AttributeValue, Attributes};
+    let attrs = Attributes::new(vec![
+        Attribute::new("uid", None, vec![AttributeValue::new("ali\nce")]),
+        Attribute::new("groups", None, vec![AttributeValue::new("plume\nviewers")]),
+        Attribute::new("nom x", None, vec![AttributeValue::new("carol")]),
+        Attribute::new("grp x", None, vec![AttributeValue::new("plume-admins")]),
+    ]);
+    let (b64, req) = saml_gen_response_with(saml_rs::RespondSso::post().attributes(attrs), false);
+    let xml = dsm_saml_xml(&b64);
+    let mut cas = vec![
+        DsmJr6qCas { nom: "original".into(), noms_a_espace: false, b64: b64.clone() },
+        DsmJr6qCas { nom: "original, noms à espace".into(), noms_a_espace: true, b64 },
+    ];
+    // (nom du cas, texte d'origine, réécriture, marques ajoutées, noms à espace)
+    let mut reecritures: Vec<(String, String, String, Vec<&str>, bool)> = Vec::new();
+    for (porteur, avant, apres) in [("identité", "ali", "ce"), ("groupe", "plume", "viewers")] {
+        let origine = format!("{avant}\n{apres}");
+        for (forme, reecrit, marques) in [
+            ("LF -> CRLF", format!("{avant}\r\n{apres}"), vec!["\r\n"]),
+            ("LF -> CR", format!("{avant}\r{apres}"), vec!["\r"]),
+            ("CDATA CRLF", format!("<![CDATA[{avant}\r\n{apres}]]>"), vec!["<![CDATA[", "\r\n"]),
+            ("CDATA CR", format!("<![CDATA[{avant}\r{apres}]]>"), vec!["<![CDATA[", "\r"]),
+        ] {
+            reecritures.push((format!("{porteur}, {forme}"), origine.clone(), reecrit, marques, false));
+        }
+    }
+    for (porteur, nom) in [("identité", "nom"), ("groupe", "grp")] {
+        let origine = format!(" Name=\"{nom} x\"");
+        reecritures.push((format!("{porteur}, nom d'attribut espace -> tabulation"), origine.clone(), format!(" Name=\"{nom}\tx\""), vec!["\t"], true));
+        reecritures.push((format!("{porteur}, nom d'attribut espace -> LF"), origine, format!(" Name=\"{nom}\nx\""), vec!["\n"], true));
+    }
+    for (nom, origine, reecrit, marques, noms_a_espace) in reecritures {
+        assert_eq!(xml.matches(&origine).count(), 1, "contrôle ({nom}) : {origine:?} figure une fois, en clair, dans la réponse signée");
+        let attaque = xml.replacen(&origine, &reecrit, 1);
+        assert_ne!(attaque, xml, "contrôle ({nom}) : la réécriture change le texte brut");
+        for marque in marques {
+            assert!(
+                attaque.matches(marque).count() > xml.matches(marque).count(),
+                "contrôle ({nom}) : la réécriture ajoute {marque:?} au texte brut"
+            );
+        }
+        cas.push(DsmJr6qCas { nom, noms_a_espace, b64: base64::engine::general_purpose::STANDARD.encode(attaque.as_bytes()) });
+    }
+    (cas, req)
+}
+
+/// Joue chaque cas par `saml_verify_and_extract` et rend les écarts : refus, CR ou tabulation lus, ou valeurs
+/// différentes de celles que l'IdP a signées.
+#[cfg(feature = "saml")]
+fn dsm_saml_jr6q_ecarts(cas: &[DsmJr6qCas], req: &str, t: i64) -> Vec<String> {
+    let mut ecarts = Vec::new();
+    for c in cas {
+        let attendu = dsm_saml_jr6q_attendu(c.noms_a_espace);
+        let mut store = BoundedReplayStore::new(16);
+        match saml_verify_and_extract(&dsm_saml_jr6q_cfg(c.noms_a_espace), &c.b64, req, t, &mut store) {
+            Err(e) => ecarts.push(format!("{} : refusée ({e})", c.nom)),
+            Ok(lu) if std::iter::once(&lu.0).chain(&lu.1).any(|v| v.contains(['\r', '\t'])) => {
+                ecarts.push(format!("{} : CR ou tabulation lus : {lu:?}", c.nom))
+            }
+            Ok(lu) if lu != attendu => ecarts.push(format!("{} : lu {lu:?}, signé {attendu:?}", c.nom)),
+            Ok(_) => {}
+        }
+    }
+    ecarts
+}
+
+#[cfg(feature = "saml")]
+#[test]
+fn dsm_saml_blancs_reecrits_apres_signature_lus_comme_l_original() {
+    let (cas, req) = dsm_saml_jr6q_cas();
+    assert_eq!(cas.len(), 14, "deux lectures de l'original, huit réécritures de texte, quatre de nom d'attribut");
+    let (originaux, reecrits) = cas.split_at(2);
+    let t = now();
+    let ecarts = dsm_saml_jr6q_ecarts(originaux, &req, t);
+    assert!(ecarts.is_empty(), "contrôle : la réponse d'origine est lue telle que signée :\n{}", ecarts.join("\n"));
+    let ecarts = dsm_saml_jr6q_ecarts(reecrits, &req, t);
+    assert!(
+        ecarts.is_empty(),
+        "GHSA-jr6q : blancs réécrits après signature, lus autrement que l'original :\n{}",
+        ecarts.join("\n")
+    );
+}
+
+// E2 — sans la feature `saml`, les trois points d'entrée rendent toujours « non compilé ».
+#[cfg(not(feature = "saml"))]
+#[test]
+fn dsm_saml_sans_feature_non_compile() {
+    let cfg = SamlCfg::default();
+    let mut store = BoundedReplayStore::new(4);
+    let e1 = saml_verify_and_extract(&cfg, "", "_r", now(), &mut store).unwrap_err();
+    let e2 = saml_build_authn_redirect(&cfg, "p", "", b"s").unwrap_err();
+    let e3 = saml_sp_metadata_xml(&cfg).unwrap_err();
+    for e in [e1, e2, e3] {
+        assert!(e.contains("non compilé"), "{e}");
+    }
+}

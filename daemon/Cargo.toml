@@ -98,18 +98,24 @@ serde = { version = "1", features = ["derive"], optional = true }
 # PURES (échappement de filtre RFC 4515, mapping groupe->rôle) sont compilées/testées SANS la feature ;
 # seul le bind réseau est feature-gated. Activer : `cargo build --features ldap` (déploiement on-prem/AD).
 ldap3 = { version = "0.12", default-features = false, features = ["sync", "tls-rustls-ring"], optional = true }
-# SAML 2.0 SP (#44, priorité 3). OFF PAR DÉFAUT (feature `saml`, comme ldap/duckdb/clickhouse) : `samlify`
-# 0.3 est un re-export de `saml-rs` 0.3 — SAML 2.0 100 % pur-Rust (quick-xml + RustCrypto via `bergshamra`
-# XML-DSig/C14N/XML-Enc ; AUCUNE dépendance native OpenSSL/libxml/xmlsec, contrairement à `samael` qui est
-# banni). La vérification de signature se fait contre un certificat X.509 STATIQUEMENT configuré
-# (`verify_signature(xml, &[cert])`, pas de TOFU métadonnées) et le crate porte des défenses XSW en
-# profondeur (garde SubjectConfirmationData, rejet d'ID dupliqués, rejet multi-racine, liaison stricte
-# référence→élément, couverture d'une seule assertion, rejet de référence externe, cert inline non-fiable).
-# Le build/test DÉFAUT NE LINKE PAS samlify -> budget 2 Go + mode 0 byte-identiques préservés. Les fonctions
-# PURES (config, RelayState signé HMAC, mapping groupe->rôle, garde d'algorithme anti-SHA-1) sont
-# compilées/testées SANS la feature ; seule la consommation d'assertion (finish_sso) est feature-gated.
+# SAML 2.0 SP (#44, priorité 3). OFF PAR DÉFAUT (feature `saml`, comme ldap/duckdb/clickhouse) : `saml-rs`
+# 0.8 — SAML 2.0 100 % pur-Rust (quick-xml + RustCrypto via `bergshamra` XML-DSig/C14N/XML-Enc ; AUCUNE
+# dépendance native OpenSSL/libxml/xmlsec, contrairement à `samael` qui est banni). `samlify` 0.3 (re-export de
+# `saml-rs` 0.3) a été retirée de crates.io le 2026-12-15 avec toutes les versions < 0.8.0, le jour où l'amont a
+# publié dix avis de sécurité corrigés en 0.8.1 ; `samlify` 0.8.3 est sa dernière publication, la suite ne vit
+# que dans `saml-rs`. `default-features = false` + `crypto-rustcrypto` SEUL : ni `crypto-pkcs11` (cryptoki,
+# chargement de bibliothèque native), ni `crypto-post-quantum`, ni `crypto-legacy-algorithms` (SHA-1/MD5 non
+# compilés : seconde barrière derrière la garde d'algorithme de plume). La vérification de signature se fait
+# contre un certificat X.509 STATIQUEMENT configuré (métadonnée IdP générée localement depuis ce seul cert, pas
+# de TOFU) ; le profil `ExcludeWeakAlgorithms` refuse une réponse dont UNE signature ne vérifie pas, même si
+# une autre l'authentifie, et le crate porte des défenses XSW en profondeur (structure de signature vérifiée
+# avant la vérification, une seule référence `#id` vers l'élément porteur, rejet d'ID dupliqués, couverture
+# d'une seule assertion, lecture des seuls attributs non qualifiés).
+# Le build/test DÉFAUT NE LINKE PAS saml-rs -> budget 2 Go + mode 0 byte-identiques préservés. Les fonctions
+# PURES (config, RelayState signé HMAC, mapping groupe->rôle) sont compilées/testées SANS la feature ; la
+# consommation d'assertion (finish_sso) et la garde d'algorithme (parseur DOM de saml-rs) sont feature-gated.
 # Sans la feature, les routes SAML renvoient 501 (miroir strict du précédent LDAP). Activer : `--features saml`.
-samlify = { version = "0.3", optional = true }
+saml-rs = { version = "0.8.3", optional = true, default-features = false, features = ["crypto-rustcrypto"] }
 # COLD tier PARQUET (#18 Phase 1) — WRITER + AGING du tier froid colonnaire OPT-IN. DÉPENDANCE OPTIONNELLE,
 # feature `cold_tier` OFF PAR DÉFAUT : le build/test DÉFAUT (sans `--features cold_tier`) NE LINKE PAS
 # `parquet` -> budget 2 Go / mode 0 byte-identiques préservés. `default-features = false` DÉLIBÉRÉ : on ne
@@ -237,9 +243,9 @@ cold_tier = ["dep:parquet", "dep:hkdf", "dep:sha2_v11", "dep:bytes", "guatx-core
 # LDAP/AD bind réseau (#44). OFF par défaut : opt-in de compilation pour un déploiement on-prem/AD. Tire
 # `ldap3` (tokio-rustls, pur-Rust). Sans cette feature, le login LDAP renvoie 501 (code présent, non linké).
 ldap = ["dep:ldap3"]
-# SAML 2.0 SP (#44). OFF par défaut : opt-in de compilation. Tire `samlify`/`saml-rs`/`bergshamra`
+# SAML 2.0 SP (#44). OFF par défaut : opt-in de compilation. Tire `saml-rs`/`bergshamra`
 # (pur-Rust, RustCrypto). Sans cette feature, les routes SAML renvoient 501 (code présent, non linké).
-saml = ["dep:samlify"]
+saml = ["dep:saml-rs"]
 # SINK OBJET COMPATIBLE S3 POUR L'ORDONNANCEUR DE SAUVEGARDE. OFF PAR DÉFAUT + **ZÉRO CAISSE NOUVELLE**.
 # Feature de COMPILATION PURE : sans elle, `sink_s3.rs` n'est PAS compilé et l'ordonnanceur REFUSE une
 # destination `s3://` exactement comme avant (mode 0 inchangé). Avec elle, aucune dépendance ne s'ajoute au

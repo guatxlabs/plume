@@ -246,9 +246,9 @@ code ni graine.
 ## 5. SAML 2.0 SP (implémenté — **feature `saml`**, SP-initiated, POST binding)
 
 `kind = 'saml'` est accepté par le CRUD des fournisseurs, et le login SAML est **implémenté derrière la
-feature de compilation `saml`** (comme LDAP). **Sans `--features saml`, les routes renvoient 501** (samlify
+feature de compilation `saml`** (comme LDAP). **Sans `--features saml`, les routes renvoient 501** (saml-rs
 non linké → build/test DÉFAUT byte-identique, budget 2 Go préservé). La validation XML-DSig/C14N/XSW est
-**déléguée à `samlify`/`saml-rs`** (pur-Rust, RustCrypto via `bergshamra`) — **on ne ré-implémente jamais**
+**déléguée à `saml-rs` 0.8** (pur-Rust, RustCrypto via `bergshamra`) — **on ne ré-implémente jamais**
 C14N/XML-DSig (c'est là que vivent les contournements d'auth). `samael` (bindings C) est **banni** (doctrine
 image minimale).
 
@@ -267,7 +267,7 @@ UNIQUEMENT si `sign_authn_requests`) vont dans `secret` (write-only, comme les a
 **Endpoints** (routes PUBLIQUES, exemptées de l'allowlist Host + rate-limit `auth_route`) :
 
 1. **`GET /api/auth/saml/{name}/start`** — construit l'`AuthnRequest` (HTTP-Redirect : deflate+base64+urlencode
-   via samlify), pose un `RelayState` **signé HMAC** (`saml_relaystate_sign`, réutilise le pattern
+   via saml-rs), pose un `RelayState` **signé HMAC** (`saml_relaystate_sign`, réutilise le pattern
    `oidc_state_sign`) porteur de l'ID d'AuthnRequest, pose un cookie de flux `plume_saml` (Lax, défense en
    profondeur — peut ne pas survivre au POST cross-site → le RelayState reste autoritatif), 302 vers l'IdP.
 2. **`POST /api/auth/saml/acs`** — l'Assertion Consumer Service SÉCURITÉ-CRITIQUE. `saml-rs::finish_sso`
@@ -278,13 +278,19 @@ UNIQUEMENT si `sign_authn_requests`) vont dans `secret` (write-only, comme les a
    `Destination`==`acs_url` ; `NotBefore`/`NotOnOrAfter` (±skew borné) ; `InResponseTo`==ID du RelayState
    signé ; anti-rejeu par **cache d'ID d'assertion borné** (`BoundedReplayStore`, anti-OOM comme `auth_fails`) ;
    `Issuer`==`idp_entity_id` ; `StatusCode`==Success ; **IdP-initiated DÉSACTIVÉ** (on n'utilise que
-   `finish_sso`, jamais `accept_unsolicited_sso`). En amont, **garde d'algorithme anti-SHA-1 par ALLOWLIST**
-   plume (`saml_reject_weak_sig_alg` — saml-rs/bergshamra vérifient SHA-1 « pour compat » et n'ont aucune
-   allowlist d'algo, on le refuse). ⚠️ Cette garde **ne scanne PAS le texte brut** (un denylist de sous-chaînes
-   `#rsa-sha1` est **évadable** par référence de caractère XML — `#rsa-sha&#49;` ne contient pas la sous-chaîne
-   mais bergshamra le décode en `rsa-sha1` à la vérif) : elle **parse le XML avec le PROPRE parseur de saml-rs**
-   (`saml_rs::xml::dom::parse_roots`, valeurs d'attribut char-ref-décodées/normalisées — le MÊME décodage que
-   le vérifieur) et exige que **CHAQUE** `SignatureMethod`/`DigestMethod` porte un `Algorithm` **décodé** dans
+   `finish_sso`, jamais `accept_unsolicited_sso` : une réponse sans `InResponseTo`, ou avec un `InResponseTo`
+   vide, est refusée, et un ID de requête attendu vide l'est aussi). Profil de signature `ExcludeWeakAlgorithms` :
+   une réponse dont UNE signature (Response ou assertion) ne vérifie pas est refusée, même si l'autre
+   l'authentifie. Le nom d'utilisateur et les groupes ne se lisent que sur des valeurs d'attribut TEXTUELLES : une
+   valeur nulle (`xsi:nil`), `NameID` ou structurée fait refuser le login quand elle porte le nom d'utilisateur, et
+   n'est jamais lue comme groupe. En amont, **garde d'algorithme anti-SHA-1 par ALLOWLIST** plume
+   (`saml_reject_weak_sig_alg` — le profil `ExcludeWeakAlgorithms` de saml-rs n'exclut que MD5 et RIPEMD-160 ;
+   plume compile saml-rs sans `crypto-legacy-algorithms` et garde sa propre allowlist). ⚠️ Cette garde **ne
+   scanne PAS le texte brut** (un denylist de sous-chaînes `#rsa-sha1` est **évadable** par référence de
+   caractère XML — `#rsa-sha&#49;` ne contient pas la sous-chaîne mais bergshamra le décode en `rsa-sha1` à
+   la vérif) : elle **parse le XML avec le PROPRE parseur de saml-rs** (`saml_rs::xml::dom::parse_roots`,
+   valeurs d'attribut char-ref-décodées/normalisées — le MÊME décodage que le vérifieur)
+   et exige que **CHAQUE** `SignatureMethod`/`DigestMethod` porte un `Algorithm` **décodé** dans
    une allowlist STRICTE d'algos forts (signature : RSA/ECDSA-SHA2, RSA-PSS SHA-256+ ; digest : SHA-256/384/512).
    Tout le reste (SHA-1, MD5, RIPEMD, inconnu), un `Algorithm` absent, l'absence de toute `SignatureMethod`, ou
    un XML illisible → **DENY (fail-closed)**. Puis extraction des attributs → `saml_groups_str` → **mapping
@@ -296,14 +302,16 @@ UNIQUEMENT si `sign_authn_requests`) vont dans `secret` (write-only, comme les a
 3. **`GET /api/auth/saml/{name}/metadata`** — métadonnée SP (XML public) à fournir à l'IdP.
 4. **SLO** : différé (non implémenté).
 
-**EncryptedAssertion : HORS PÉRIMÈTRE** — on exige l'assertion signée sur TLS (le déchiffrement RSA logiciel
-de XML-Enc, exposé à `RUSTSEC-2023-0071`, reste **désactivé par défaut** dans saml-rs). **Crate choisie :**
-`samlify` 0.3 (re-export de `saml-rs` 0.3, pur-Rust). Verdict d'adéquation : vérification de signature contre
-cert statique **OUI** ; robustesse XSW **OUI** (défenses en profondeur + suite de tests `xsw.rs`/`hardening.rs`
-dédiée en amont). Vecteurs de test adverses (`src/tests/saml.rs`, gated `saml`) : valide/non-signé/altéré/
-mauvaise-audience/mauvais-recipient/mauvais-issuer/expiré/pas-encore-valide/InResponseTo-divergent/rejeu/
-mauvais-cert/SHA-1/**SHA-1-obfusqué-par-char-ref (`&#49;`/`&#x31;`, régression permanente)**/XSW(dup+2e-assertion)/
-statut≠Success ; plus **anti-élévation par séparateur de groupe interne** (`saml_groups_str`).
+**EncryptedAssertion : HORS PÉRIMÈTRE** — on exige l'assertion signée sur TLS (aucune clé de déchiffrement
+n'est configurée : une assertion chiffrée n'est jamais lue). **Crate choisie :** `saml-rs` 0.8 (pur-Rust,
+`default-features = false` + `crypto-rustcrypto`). `samlify` 0.3 et `saml-rs` 0.3, utilisées jusqu'au 2026-12-15,
+ont été retirées de crates.io ce jour-là avec toutes les versions antérieures à 0.8.0, quand l'amont a publié dix
+avis de sécurité corrigés en 0.8.1 ; `samlify` 0.8.3 est sa dernière version. Verdict d'adéquation :
+vérification de signature contre cert statique **OUI** ; robustesse XSW **OUI** (défenses en profondeur + suite
+de tests `xsw.rs`/`hardening.rs` dédiée en amont). Vecteurs de test adverses (`src/tests/saml.rs`, gated
+`saml`) : valide/non-signé/altéré/mauvaise-audience/mauvais-recipient/mauvais-issuer/expiré/pas-encore-valide/
+InResponseTo-divergent/rejeu/mauvais-cert/SHA-1/**SHA-1-obfusqué-par-char-ref (`&#49;`/`&#x31;`, régression
+permanente)**/XSW(dup+2e-assertion)/statut≠Success ; plus **anti-élévation par séparateur de groupe interne** (`saml_groups_str`).
 
 ## 6. Multi-tenant (mode 1)
 

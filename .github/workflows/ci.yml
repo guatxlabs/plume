@@ -847,7 +847,7 @@ env:
   # `EXPECTED_AI_TESTS` (3769 -> 3850) ; +88 sur `EXPECTED_COLD_TESTS` (4091 -> 4179) : les sept de plus sont les
   # modules `froid` (`#[cfg(feature = "cold_tier")]`) des témoins de `P10.5-p`
   # (`horizon_des_panneaux_suit_les_politiques_par_index.rs` quatre, `politiques_non_lues_et_echec_anterieur_a_la_charge.rs` trois).
-  EXPECTED_TESTS: "5006"
+  EXPECTED_TESTS: "5007"
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -1323,7 +1323,7 @@ jobs:
           # `P10.33-i` (2026-10-28) : +1, le MÊME que sur `EXPECTED_TESTS` — écart INCHANGÉ.
           # Vagues AW, AX et AY (2026-10-28) : +88, soit les +81 d'`EXPECTED_TESTS` et sept témoins froids de `P10.5-p` —
           # écart 343 -> 350. La dérivation est écrite auprès d'`EXPECTED_TESTS`, une seule fois.
-          EXPECTED_COLD_TESTS: "5499"
+          EXPECTED_COLD_TESTS: "5500"
           EXPECTED_DEFAULT_TESTS: ${{ env.EXPECTED_TESTS }}
         run: |
           set -euo pipefail
@@ -1446,7 +1446,7 @@ jobs:
       - name: cargo test (daemon, --features ai) + assert the ai test count
         working-directory: daemon
         env:
-          EXPECTED_AI_TESTS: "5033"
+          EXPECTED_AI_TESTS: "5034"
           EXPECTED_DEFAULT_TESTS: ${{ env.EXPECTED_TESTS }}
         run: |
           set -euo pipefail
@@ -3117,7 +3117,7 @@ jobs:
         working-directory: daemon
         run: cargo check --features ldap --locked --verbose
 
-      # `saml` — pulls samlify/saml-rs/bergshamra (pure-Rust, RustCrypto).
+      # `saml` — pulls saml-rs/bergshamra (pure-Rust, RustCrypto).
       - name: cargo check --features saml (SAML 2.0 SP)
         working-directory: daemon
         run: cargo check --features saml --locked --verbose
@@ -3308,12 +3308,8 @@ jobs:
       # (family convention, cf forge console/.cargo/audit.toml) — read automatically by cargo-audit from
       # working-directory: daemon. Each is transitive/build-time or off-by-default and justified there:
       #
-      #   RUSTSEC-2023-0071 (rsa 0.9.x, "Marvin" RSA-decryption timing side-channel) — NO patched rsa release
-      #     exists. Enters ONLY via the off-by-default `saml` feature (samlify->bergshamra XML-DSig). Plume uses
-      #     RSA solely to (a) VERIFY IdP assertion signatures (finish_sso, public-key op — no secret) and
-      #     (b) SIGN outbound AuthnRequests (private-key SIGNING, not decryption). It NEVER performs RSA
-      #     private-key DECRYPTION of attacker-supplied ciphertext (no EncryptedAssertion handling) -> no
-      #     Marvin decryption oracle is exposed. Not applicable.
+      #   (RUSTSEC-2023-0071, rsa "Marvin", is no longer listed: the saml feature moved to saml-rs 0.8.3,
+      #     whose lock pulls rsa 0.10.0, the patched release.)
       #   RUSTSEC-2024-0436 (paste 1.0.15, unmaintained) — build-time proc-macro, transitive via the
       #     off-by-default clickhouse/parquet(cold_tier) deps. No maintained drop-in successor; compile-time
       #     only, no runtime attack surface. No fix available.

@@ -5,7 +5,7 @@ use super::*;
 // Le login SAML SP-initié réutilise la MÊME sortie de session qu'OIDC/LDAP (`attach_session_cookies`),
 // le MÊME mapping groupe->rôle (`oidc_role_mode0`/`sso_role`), la MÊME réservation admin bootstrap
 // (`idp_provision_user`). Le cœur lourd — vérification de signature XML-DSig (C14N + digest + référence),
-// parade XSW, parsing XXE-safe — est DÉLÉGUÉ à `samlify`/`saml-rs` (pur-Rust, RustCrypto via `bergshamra`)
+// parade XSW, parsing XXE-safe — est DÉLÉGUÉ à `saml-rs` 0.8 (pur-Rust, RustCrypto via `bergshamra`)
 // SOUS la feature `saml` ; ON NE RÉ-IMPLÉMENTE JAMAIS C14N/XML-DSig à la main (c'est là que vivent les
 // contournements d'auth). Sans la feature, `saml_verify_and_extract` renvoie une erreur « non compilé »
 // (le handler la traduit en 501 — miroir strict du précédent LDAP). FAIL-CLOSED partout.
@@ -115,22 +115,24 @@ pub(crate) fn saml_groups_str(values: &[String]) -> String {
 }
 
 /// GARDE D'ALGORITHME anti-SHA-1/faible (checklist #11) — ALLOWLIST sur valeurs DÉCODÉES.
-/// `saml-rs`/`bergshamra` VÉRIFIENT les signatures RSA-SHA1 « pour compatibilité » (prouvé par leurs propres
-/// tests) et n'ont AUCUNE allowlist d'algo de signature ; on les REFUSE donc ICI, AVANT toute vérification.
+/// `saml-rs` 0.8 (profil `ExcludeWeakAlgorithms`) n'écarte que MD5 et RIPEMD-160 : SHA-1 et HMAC-SHA1 restent
+/// dans son profil dès que le fournisseur crypto les compile. Plume compile `saml-rs` SANS
+/// `crypto-legacy-algorithms` et garde SA propre allowlist, appliquée ICI, AVANT toute vérification.
 ///
 /// POURQUOI PAS UN SCAN DE SOUS-CHAÎNES (l'ancienne approche) : scanner le TEXTE brut pour `#rsa-sha1`/`#sha1`
 /// est ÉVADABLE par références de caractères XML — `Algorithm="...xmldsig#rsa-sha&#49;"` ne contient AUCUNE
 /// sous-chaîne `#rsa-sha1` (le denylist PASSE) mais le parseur de bergshamra décode `&#49;`->`1` au moment
 /// de la vérif -> une signature SHA-1 valide serait acceptée. On PARSE donc le XML avec le PROPRE parseur de
 /// saml-rs (`saml_rs::xml::dom::parse_roots`, le MÊME que le vérifieur consomme) dont les valeurs d'attribut
-/// sont DÉJÀ char-ref-décodées/normalisées (`decoded_and_normalized_value`, cf. dom.rs) -> l'obfuscation ne
-/// peut plus se glisser sous la garde. On EXIGE ensuite que CHAQUE `SignatureMethod`/`DigestMethod` porte un
+/// sont DÉJÀ char-ref-décodées/normalisées (cf. dom.rs) ; depuis 0.8.1, `Node::attr` ne rend que les attributs
+/// SANS espace de noms (ni déclaration `xmlns:*`, ni attribut préfixé) -> l'obfuscation ne peut plus se
+/// glisser sous la garde. On EXIGE ensuite que CHAQUE `SignatureMethod`/`DigestMethod` porte un
 /// `Algorithm` DÉCODÉ dans une ALLOWLIST STRICTE d'algorithmes forts (miroir de la garde OIDC restreinte aux
 /// algos asymétriques forts). Toute autre valeur (sha1, md5, ripemd, dsa, inconnu), un `Algorithm` absent,
 /// l'absence de toute `SignatureMethod`, ou un XML illisible -> DENY (fail-closed). true = OK ; false = rejet.
 #[cfg(feature = "saml")]
 pub(crate) fn saml_reject_weak_sig_alg(response_xml: &str) -> bool {
-    use samlify::xml::dom::{parse_roots, Node};
+    use saml_rs::xml::dom::{parse_roots, Node};
     // Fragment d'URI XML-DSig après le dernier '#', en minuscules (robuste au namespace : xmldsig / xmldsig-more
     // / xmldsig11 / xmlenc portent le même suffixe d'algorithme).
     fn frag(alg: &str) -> String {
@@ -183,7 +185,7 @@ pub(crate) fn saml_reject_weak_sig_alg(response_xml: &str) -> bool {
 }
 
 /// Cache anti-rejeu d'IDs d'assertion (checklist #8b). Trait plume (présent dans les DEUX builds) : permet
-/// l'injection en test et adapte `samlify::ReplayCache` sous la feature. `now_unix` sert à purger les entrées
+/// l'injection en test et adapte `saml_rs::ReplayCache` sous la feature. `now_unix` sert à purger les entrées
 /// expirées (borne mémoire) sans dépendre d'une horloge globale.
 #[allow(dead_code)] // méthode appelée uniquement sous `--features saml` (via l'adaptateur ReplayCache) + tests
 pub(crate) trait SamlReplayStore {
@@ -236,7 +238,7 @@ pub(crate) fn saml_replay_store() -> &'static parking_lot::Mutex<BoundedReplaySt
 }
 
 /// VÉRIFICATION + EXTRACTION de l'assertion SAML (le cœur SÉCURITÉ-CRITIQUE de l'ACS). Sans la feature `saml` :
-/// erreur « non compilé » -> 501 (samlify non linké, mode 0 byte-identique). Miroir strict de `ldap_authenticate`.
+/// erreur « non compilé » -> 501 (saml-rs non linké, mode 0 byte-identique). Miroir strict de `ldap_authenticate`.
 #[cfg(not(feature = "saml"))]
 pub(crate) fn saml_verify_and_extract(
     _cfg: &SamlCfg,
@@ -248,16 +250,44 @@ pub(crate) fn saml_verify_and_extract(
     Err("support SAML non compilé (recompiler avec --features saml)".into())
 }
 
+/// Avertissement écrit à CHAQUE vérification faite avec `want_assertions_signed=false` (assertion non signée
+/// admise pourvu que la Response soit signée) ; None quand l'assertion doit être signée (défaut).
+#[cfg(feature = "saml")]
+pub(crate) fn saml_avertissement_assertion_non_signee(cfg: &SamlCfg) -> Option<String> {
+    if cfg.want_assertions_signed {
+        return None;
+    }
+    Some(format!(
+        "AVERTISSEMENT SÉCURITÉ SAML — SP '{}' / IdP '{}': want_assertions_signed=false — assertion acceptée NON SIGNÉE (INSÉCURE, réservé à un IdP legacy). Cf. docs/NATIVE-IDP.md §5.",
+        cfg.sp_entity_id, cfg.idp_entity_id
+    ))
+}
+
+/// Valeur d'attribut SAML lisible comme TEXTE seulement : une valeur nulle (`xsi:nil`), un `NameID` ou un
+/// contenu structuré n'a pas de texte propre — `as_str()` n'en rend que le texte direct, vide ou partagé par
+/// deux valeurs différentes (GHSA-fq76-5c6m-vcf5 : collision de comptes). None = valeur non textuelle.
+#[cfg(feature = "saml")]
+fn saml_valeur_texte(v: &saml_rs::AttributeValue) -> Option<&str> {
+    if v.is_null() || v.name_id().is_some() || v.structured_xml().is_some() {
+        return None;
+    }
+    Some(v.as_str())
+}
+
 /// VÉRIFICATION + EXTRACTION de l'assertion SAML. Applique, FAIL-CLOSED, la checklist ACS complète (voir
 /// docs/NATIVE-IDP.md §5). Retourne (username, groupes) UNIQUEMENT si TOUT passe. `saml-rs::finish_sso`
 /// impose : signature XML-DSig contre le cert PINNÉ (#1), parade XSW (#2), parsing XXE-safe (#3),
 /// ordre parse->vérif->confiance (#4), Audience==sp_entity_id (#5), Recipient/Destination==acs_url (#6),
 /// NotBefore/NotOnOrAfter avec skew borné (#7), InResponseTo==request_id du RelayState signé (#8a),
 /// anti-rejeu par cache d'ID d'assertion (#8b), Issuer==idp_entity_id (#9), StatusCode==Success (#10),
-/// SP-initié seulement via `finish_sso` (PAS `accept_unsolicited_sso`) -> IdP-initié DÉSACTIVÉ (#15),
-/// XML-Enc RSA logiciel désactivé par défaut => on exige l'assertion signée sur TLS (#14). La garde
-/// anti-SHA-1 (#11) est appliquée ICI avant vérif ; le RelayState HMAC (#12) et le mapping fail-closed (#13)
-/// sont côté handler/`oidc_role_mode0`.
+/// SP-initié seulement via `finish_sso` (PAS `accept_unsolicited_sso`) -> IdP-initié DÉSACTIVÉ (#15) : une
+/// réponse sans `InResponseTo`, ou avec un `InResponseTo` vide, est refusée, et un request_id attendu vide
+/// est refusé ICI avant tout appel à la caisse. Aucune clé de déchiffrement n'est configurée : une assertion
+/// chiffrée n'est jamais lue, on exige l'assertion signée sur TLS (#14). Profil de signature
+/// `ExcludeWeakAlgorithms` : une réponse dont UNE signature (Response ou assertion) ne vérifie pas est
+/// refusée, même si l'autre l'authentifie. La garde anti-SHA-1 (#11) est appliquée ICI avant vérif ; le
+/// RelayState HMAC (#12) et le mapping fail-closed (#13) sont côté handler/`oidc_role_mode0`. Identité et
+/// groupes ne se lisent que sur des valeurs TEXTUELLES (ni nulles, ni NameID, ni structurées).
 #[cfg(feature = "saml")]
 pub(crate) fn saml_verify_and_extract(
     cfg: &SamlCfg,
@@ -266,13 +296,13 @@ pub(crate) fn saml_verify_and_extract(
     now_unix: i64,
     replay: &mut dyn SamlReplayStore,
 ) -> Result<(String, Vec<String>), String> {
-    use samlify::{
-        AcsEndpoint, AssertionSignaturePolicy, AudienceValidationPolicy, AuthnRequestSigningPolicy,
-        BrowserInput, ClockSkew, Credentials, CertificatePem, EntityId, FormField, IdpConfig,
-        IdpDescriptor, IdpValidationPolicy, MessageSignaturePolicy, MetadataTrustPolicy,
+    use saml_rs::{
+        AcsEndpoint, AssertionSignaturePolicy, AudienceValidationPolicy, AuthnRequest,
+        BrowserInput, CertificatePem, ClockSkew, Credentials, EntityId,
+        FormField, IdpConfig, IdpDescriptor, IdpValidationPolicy, MetadataTrustPolicy,
         NameIdCreationPolicy, PendingAuthnRequest, PendingSnapshot, RelayStateParam, ReplayPolicy,
-        Saml, SamlValidationContext, SpConfig, SpValidationPolicy, SsoEndpoint, SsoResponse,
-        AuthnRequest,
+        ResponseSignaturePolicy, Saml, SamlValidationContext, SpConfig, SpValidationPolicy,
+        SsoEndpoint, SsoResponse, XmlSignatureProfile,
     };
     use std::time::{Duration, SystemTime};
 
@@ -287,30 +317,36 @@ pub(crate) fn saml_verify_and_extract(
         return Err("algorithme de signature/digest faible ou non-accepté (SHA-1/MD5/inconnu ; allowlist forte #11)".into());
     }
 
-    // 2) Config SP (policies STRICTES). Assertion signée exigée selon want_assertions_signed (#1) ; audience
-    //    validée (#5). Le message-level n'est PAS exigé signé (la confiance vit dans l'assertion signée).
+    // 2) Mode SP-initié SEUL (#8a/#15) : sans request_id attendu (RelayState signé), aucune corrélation
+    //    possible -> refus, jamais un repli sur l'entrée « non sollicitée » de la caisse.
+    if expected_request_id.trim().is_empty() {
+        return Err("InResponseTo attendu absent (RelayState sans request_id) : mode initié par l'IdP désactivé (#15)".into());
+    }
+
+    // 3) Config SP (politiques STRICTES). Assertion signée exigée selon want_assertions_signed (#1) ; audience
+    //    validée ET exigée (#5). La Response n'est pas exigée signée (la confiance vit dans l'assertion signée) ;
+    //    `RequireForEncryptedCbc` est le préréglage recommandé de la caisse (sans objet ici : aucune clé de
+    //    déchiffrement). Profil de signature `ExcludeWeakAlgorithms` (#2/#11 côté caisse).
+    if let Some(avertissement) = saml_avertissement_assertion_non_signee(cfg) {
+        // DURCISSEMENT #7 : footgun réel sur un chemin d'auth SOC. On le GARDE configurable (principe
+        // vendor-agnostic : un IdP legacy peut ne signer QUE la Response) mais JAMAIS en silence — on
+        // émet un avertissement BRUYANT et auditable (stderr -> logs/SIEM) à chaque usage insécure.
+        eprintln!("{avertissement}");
+    }
     let sp_validation = SpValidationPolicy {
         assertions: if cfg.want_assertions_signed {
             AssertionSignaturePolicy::RequireSigned
         } else {
-            // DURCISSEMENT #7 : footgun réel sur un chemin d'auth SOC. On le GARDE configurable (principe
-            // vendor-agnostic : un IdP legacy peut ne signer QUE la Response) mais JAMAIS en silence — on
-            // émet un avertissement BRUYANT et auditable (stderr -> logs/SIEM) à chaque usage insécure.
-            eprintln!(
-                "AVERTISSEMENT SÉCURITÉ SAML — SP '{}' / IdP '{}': want_assertions_signed=false — assertion acceptée NON SIGNÉE (INSÉCURE, réservé à un IdP legacy). Cf. docs/NATIVE-IDP.md §5.",
-                cfg.sp_entity_id, cfg.idp_entity_id
-            );
             AssertionSignaturePolicy::AllowUnsignedForCompatibility
         },
-        messages: MessageSignaturePolicy::AllowUnsignedForCompatibility,
-        authn_requests: if cfg.sign_authn_requests {
-            AuthnRequestSigningPolicy::Sign
-        } else {
-            AuthnRequestSigningPolicy::DoNotSignForCompatibility
-        },
+        responses: ResponseSignaturePolicy::RequireForEncryptedCbc,
+        xml_signatures: XmlSignatureProfile::ExcludeWeakAlgorithms,
+        // `authn_requests` (signature de l'AuthnRequest SORTANT) reste celui du préréglage recommandé : ce SP
+        // n'émet rien, et `Sign` exigerait ici une clé que cette fonction n'a pas (saml-rs 0.8 la vérifie à
+        // `build()`). La signature sortante vit dans `saml_build_authn_redirect`.
         audience: AudienceValidationPolicy::Validate,
         name_id_creation: NameIdCreationPolicy::DoNotAllowCreate,
-        logout: Default::default(),
+        ..SpValidationPolicy::recommended()
     };
     let sp_cfg = SpConfig::builder(EntityId::try_new(cfg.sp_entity_id.clone()).map_err(|e| format!("sp_entity_id: {e}"))?)
         .acs_endpoint(AcsEndpoint::post(cfg.acs_url.clone()).map_err(|e| format!("acs_url: {e}"))?)
@@ -319,9 +355,10 @@ pub(crate) fn saml_verify_and_extract(
         .map_err(|e| format!("config SP SAML: {e}"))?;
     let sp = Saml::sp(sp_cfg).map_err(|e| format!("SP SAML: {e}"))?;
 
-    // 3) Descriptor IdP à CERTIFICAT STATIQUE PINNÉ (#1) : on génère NOTRE métadonnée IdP à partir du cert
+    // 4) Descriptor IdP à CERTIFICAT STATIQUE PINNÉ (#1) : on génère NOTRE métadonnée IdP à partir du cert
     //    configuré, puis on la re-parse -> le cert devient la SEULE clé de vérification (aucun TOFU, aucune
-    //    clé inline de la réponse importée). `_for` épingle AUSSI l'entityID attendu (défense #9).
+    //    clé inline de la réponse importée). `_for` épingle AUSSI l'entityID attendu (défense #9). La
+    //    métadonnée est produite ICI, jamais reçue : `UnsignedForCompatibility` n'admet aucune entrée tierce.
     let idp_entity = EntityId::try_new(cfg.idp_entity_id.clone()).map_err(|e| format!("idp_entity_id: {e}"))?;
     let idp_cfg = IdpConfig::builder(idp_entity.clone())
         .sso_endpoint(SsoEndpoint::redirect(cfg.idp_sso_url.clone()).map_err(|e| format!("idp_sso_url: {e}"))?)
@@ -329,25 +366,14 @@ pub(crate) fn saml_verify_and_extract(
             signing_certificate: Some(CertificatePem::new(cfg.idp_x509_cert.clone())),
             ..Default::default()
         })
-        .validation(IdpValidationPolicy::compatibility())
+        .validation(IdpValidationPolicy::recommended())
         .build()
         .map_err(|e| format!("config IdP SAML: {e}"))?;
     let idp_meta_xml = Saml::idp(idp_cfg).map_err(|e| format!("IdP SAML: {e}"))?.metadata_xml().to_string();
     let idp = IdpDescriptor::from_metadata_xml_for(idp_entity, &idp_meta_xml, MetadataTrustPolicy::UnsignedForCompatibility)
         .map_err(|e| format!("descriptor IdP (cert pinné): {e}"))?;
 
-    // 4) Reconstruit le pending SP-initié depuis le RelayState signé -> corrélation InResponseTo (#8a).
-    let snapshot = PendingSnapshot::<AuthnRequest>::authn_request(
-        expected_request_id,
-        RelayStateParam::absent(),
-        &cfg.idp_entity_id,
-        "post",
-        &cfg.acs_url,
-        "post",
-    );
-    let pending = PendingAuthnRequest::from_snapshot(snapshot).map_err(|e| format!("pending SAML: {e}"))?;
-
-    // 5) Entrée HTTP-POST (SAMLResponse). On n'utilise QUE `finish_sso` (SP-initié) -> IdP-initié désactivé (#15).
+    // 5) Entrée HTTP-POST (SAMLResponse).
     let input = BrowserInput::<SsoResponse>::post(vec![FormField::new("SAMLResponse", saml_response_b64)]);
 
     // 6) Contexte de validation : skew d'horloge borné (#7) + cache anti-rejeu (#8b). La fenêtre est élargie
@@ -360,8 +386,8 @@ pub(crate) fn saml_verify_and_extract(
         store: &'a mut dyn SamlReplayStore,
         now_unix: i64,
     }
-    impl<'a> samlify::ReplayCache for Adapter<'a> {
-        fn check_and_store(&mut self, key: samlify::ReplayKey, expires_at: SystemTime) -> Result<(), samlify::SamlError> {
+    impl<'a> saml_rs::ReplayCache for Adapter<'a> {
+        fn check_and_store(&mut self, key: saml_rs::ReplayKey, expires_at: SystemTime) -> Result<(), saml_rs::SamlError> {
             let exp_unix = expires_at
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
@@ -371,7 +397,7 @@ pub(crate) fn saml_verify_and_extract(
             if self.store.check_and_store(&key.cache_key(), self.now_unix, exp_unix) {
                 Ok(())
             } else {
-                Err(samlify::SamlError::ReplayDetected { key: key.cache_key() })
+                Err(saml_rs::SamlError::ReplayDetected { key: key.cache_key() })
             }
         }
     }
@@ -382,20 +408,32 @@ pub(crate) fn saml_verify_and_extract(
 
     // 7) finish_sso : LE contrôle SÉCURITÉ complet (signature+XSW+audience+recipient+destination+timing+
     //    InResponseTo+issuer+status+replay). Toute anomalie -> Err -> DENY (aucune session, aucun attribut lu).
+    //    Le pending SP-initié est reconstruit depuis le RelayState signé -> corrélation InResponseTo (#8a).
+    let snapshot = PendingSnapshot::<AuthnRequest>::authn_request(
+        expected_request_id,
+        RelayStateParam::absent(),
+        &cfg.idp_entity_id,
+        "post",
+        &cfg.acs_url,
+        "post",
+    );
+    let pending = PendingAuthnRequest::from_snapshot(snapshot).map_err(|e| format!("pending SAML: {e}"))?;
     let session = sp
         .finish_sso(&idp, &pending, input, validation)
         .map_err(|e| format!("assertion SAML rejetée: {e}"))?;
 
-    // 8) Identité + groupes — lus SEULEMENT après vérification (ordre parse->vérif->confiance #4).
+    // 8) Identité + groupes — lus SEULEMENT après vérification (ordre parse->vérif->confiance #4), et
+    //    seulement sur des valeurs textuelles.
     let username = if cfg.attr_username.is_empty() {
         session.name_id().value().trim().to_string()
     } else {
-        session
-            .attributes()
-            .get(&cfg.attr_username)
-            .and_then(|a| a.values().first())
-            .map(|v| v.as_str().trim().to_string())
-            .unwrap_or_default()
+        match session.attributes().get(&cfg.attr_username).and_then(|a| a.values().first()) {
+            None => String::new(),
+            Some(v) => saml_valeur_texte(v)
+                .ok_or_else(|| "attribut d'identité SAML non textuel (nul, NameID ou structuré) : refusé".to_string())?
+                .trim()
+                .to_string(),
+        }
     };
     if username.is_empty() {
         return Err("nom d'utilisateur SAML absent (NameID/attribut vide)".into());
@@ -403,7 +441,7 @@ pub(crate) fn saml_verify_and_extract(
     let groups: Vec<String> = session
         .attributes()
         .get(&cfg.attr_groups)
-        .map(|a| a.values().iter().map(|v| v.as_str().to_string()).collect())
+        .map(|a| a.values().iter().filter_map(saml_valeur_texte).map(str::to_string).collect())
         .unwrap_or_default();
     Ok((username, groups))
 }
@@ -421,6 +459,26 @@ pub(crate) fn saml_build_authn_redirect(
     Err("support SAML non compilé (recompiler avec --features saml)".into())
 }
 
+/// Premier bloc PEM complet (`-----BEGIN …-----` … `-----END …-----`) dont l'étiquette se termine par
+/// `etiquette` (« PRIVATE KEY » couvre aussi « RSA PRIVATE KEY » / « EC PRIVATE KEY »). Découpage de texte
+/// seulement : la clé et le certificat sont lus par saml-rs.
+#[cfg(feature = "saml")]
+fn saml_bloc_pem(bundle: &str, etiquette: &str) -> Option<String> {
+    let mut reste = bundle;
+    while let Some(a) = reste.find("-----BEGIN ") {
+        let apres = &reste[a + "-----BEGIN ".len()..];
+        let fin_tete = apres.find("-----")?;
+        let label = &apres[..fin_tete];
+        let fin = format!("-----END {label}-----");
+        let b = reste[a..].find(&fin)? + a + fin.len();
+        if label.ends_with(etiquette) {
+            return Some(format!("{}\n", &reste[a..b]));
+        }
+        reste = &reste[b..];
+    }
+    None
+}
+
 #[cfg(feature = "saml")]
 pub(crate) fn saml_build_authn_redirect(
     cfg: &SamlCfg,
@@ -428,13 +486,15 @@ pub(crate) fn saml_build_authn_redirect(
     sp_secret: &str,
     session_secret: &[u8],
 ) -> Result<(String, String), String> {
-    use samlify::{
+    use saml_rs::{
         AcsEndpoint, AuthnRequestSigningPolicy, CertificatePem, Credentials, EntityId, IdpConfig,
         IdpDescriptor, IdpValidationPolicy, MetadataTrustPolicy, PrivateKeyPem, Saml, SpConfig,
         SpValidationPolicy, SsoEndpoint, StartSso,
     };
 
-    let mut validation = SpValidationPolicy::strict();
+    // `strict()` n'existe plus depuis saml-rs 0.7 : le préréglage recommandé en tient lieu ; seule la
+    // politique de signature de l'AuthnRequest sortant compte pour cette fonction.
+    let mut validation = SpValidationPolicy::recommended();
     validation.authn_requests = if cfg.sign_authn_requests {
         AuthnRequestSigningPolicy::Sign
     } else {
@@ -449,10 +509,15 @@ pub(crate) fn saml_build_authn_redirect(
         if sp_secret.is_empty() {
             return Err("signature d'AuthnRequest demandée mais secret SP (clé+cert PEM) absent".into());
         }
-        // Le secret DOIT être un bundle PEM (clé privée + certificat) ; sinon le build échoue (fail-closed).
+        // Le secret DOIT être un bundle PEM (clé privée + certificat). saml-rs 0.8 (bergshamra 0.12) ne lit
+        // plus une clé dans un bundle qui porte aussi le certificat : on donne à chacun SON bloc PEM. Un bloc
+        // manquant -> refus (fail-closed).
+        let (Some(cle), Some(cert)) = (saml_bloc_pem(sp_secret, "PRIVATE KEY"), saml_bloc_pem(sp_secret, "CERTIFICATE")) else {
+            return Err("secret SP : bundle PEM clé privée + certificat attendu".into());
+        };
         builder = builder.credentials(Credentials {
-            signing_key: Some(PrivateKeyPem::new(sp_secret.to_string())),
-            signing_certificate: Some(CertificatePem::new(sp_secret.to_string())),
+            signing_key: Some(PrivateKeyPem::new(cle)),
+            signing_certificate: Some(CertificatePem::new(cert)),
             ..Default::default()
         });
     }
@@ -462,7 +527,7 @@ pub(crate) fn saml_build_authn_redirect(
     let idp_entity = EntityId::try_new(cfg.idp_entity_id.clone()).map_err(|e| format!("idp_entity_id: {e}"))?;
     let idp_cfg = IdpConfig::builder(idp_entity.clone())
         .sso_endpoint(SsoEndpoint::redirect(cfg.idp_sso_url.clone()).map_err(|e| format!("idp_sso_url: {e}"))?)
-        .validation(IdpValidationPolicy::compatibility())
+        .validation(IdpValidationPolicy::recommended())
         .build()
         .map_err(|e| format!("config IdP SAML: {e}"))?;
     let idp_meta = Saml::idp(idp_cfg).map_err(|e| format!("IdP SAML: {e}"))?.metadata_xml().to_string();
@@ -488,12 +553,23 @@ pub(crate) fn saml_sp_metadata_xml(_cfg: &SamlCfg) -> Result<String, String> {
 
 #[cfg(feature = "saml")]
 pub(crate) fn saml_sp_metadata_xml(cfg: &SamlCfg) -> Result<String, String> {
-    use samlify::{AcsEndpoint, EntityId, Saml, SpConfig, SpValidationPolicy};
+    use saml_rs::{AcsEndpoint, AssertionSignaturePolicy, EntityId, Saml, SpConfig, SpValidationPolicy};
+    // `WantAssertionsSigned` publié suit `want_assertions_signed` (défaut true). `AuthnRequestsSigned` reste
+    // faux : la métadonnée ne publie pas de certificat SP (la fonction n'a pas le secret), et saml-rs 0.8
+    // refuse `Sign` sans clé.
+    let validation = SpValidationPolicy {
+        assertions: if cfg.want_assertions_signed {
+            AssertionSignaturePolicy::RequireSigned
+        } else {
+            AssertionSignaturePolicy::AllowUnsignedForCompatibility
+        },
+        ..SpValidationPolicy::recommended()
+    };
     let sp_cfg = SpConfig::builder(
         EntityId::try_new(cfg.sp_entity_id.clone()).map_err(|e| format!("sp_entity_id: {e}"))?,
     )
     .acs_endpoint(AcsEndpoint::post(cfg.acs_url.clone()).map_err(|e| format!("acs_url: {e}"))?)
-    .validation(SpValidationPolicy::strict())
+    .validation(validation)
     .build()
     .map_err(|e| format!("config SP SAML: {e}"))?;
     Ok(Saml::sp(sp_cfg).map_err(|e| format!("SP SAML: {e}"))?.metadata_xml().to_string())

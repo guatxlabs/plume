@@ -861,7 +861,7 @@ pub(crate) fn cold_keyset_vectorized_page(
     cursor_espace: Option<&str>,
     n: i64,
     budget_ms: u64,
-    qid: Option<&str>,
+    qid: Option<&crate::qid_de_proprietaire::QidDeProprietaire>,
     preds: &[crate::cold_store::DimEq],
 ) -> Result<Option<Value>, IssueKeysetVectorise> {
     // Curseur DANS le cold -> page pur-froide (aucune ligne hot due : hot `ts>=boundary > cts`).
@@ -1264,8 +1264,10 @@ pub(crate) async fn query(State(st): State<AppState>, Extension(au): Extension<A
     // inchangé : panneaux/tuiles protégés). CHANGEMENT 2 : qid client optionnel -> annulable via /api/cancel.
     let interactive = body.bool_field("interactive", false);
     let budget_ms: u64 = if interactive { query_budget_interactive_ms() } else { query_budget_ms() };
-    // P10.32-c : le qid est LIÉ à l'identité de l'appelant ; seul ce compte (ou un admin) peut l'annuler.
-    let qid_owned: Option<String> = crate::query_exec::qid_d_annulation_de_la_requete(&body, &au);
+    // P10.32-c : le qid est LIÉ à l'identité de l'appelant, par le type ; seul ce compte (ou un admin) peut
+    // l'annuler. Partagé par `Arc` entre la page, le COUNT et les voies froides (le type n'est pas `Clone`).
+    let qid_owned: Option<std::sync::Arc<crate::qid_de_proprietaire::QidDeProprietaire>> =
+        crate::qid_de_proprietaire::QidDeProprietaire::de_la_requete(&au, &body).map(std::sync::Arc::new);
     // KEYSET (#28) — le client OPTE dans la pagination par CURSEUR avec `keyset:true`. Le browse Explore raw
     // l'utilise pour parcourir l'INTÉGRALITÉ du match-set (millions de lignes auditd-7d) sans le cap 10 000 qui
     // CACHAIT des événements. N'a d'effet que sur le chemin GXQL (la compilation cursor_id est GXQL-only) : un

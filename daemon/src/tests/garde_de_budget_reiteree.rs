@@ -193,7 +193,7 @@ mod garde_de_budget_reiteree {
         crate::query_exec::temoin_des_interruptions_de_ce_fil(Some(n.clone()));
         let sql = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 10000000) \
                    SELECT count(gbr_annuler_ici(x)) FROM c";
-        let r = crate::query_exec::run_on_conn(&c, cle, sql, 600_000, Some(qid));
+        let r = crate::query_exec::run_on_conn(&c, cle, sql, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid)));
         crate::query_exec::temoin_des_interruptions_de_ce_fil(None);
         assert_eq!(r.expect_err("l'annulation doit arrêter la requête"), "requête annulée par l'utilisateur");
         assert_eq!(n.load(Ordering::SeqCst), 0, "sous un budget non atteint, la garde n'interrompt jamais");

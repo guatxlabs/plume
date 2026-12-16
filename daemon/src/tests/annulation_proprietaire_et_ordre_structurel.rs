@@ -11,10 +11,11 @@
 //     témoin ; l'annulation testée AVANT le quota dans `classer_l_echec` non plus ;
 //   · le témoin du réveil attendait 50 ms au chronomètre ; la période n'était jugée qu'au chronomètre.
 //
-// DÉCISION ÉCRITE (la plus sûre, posée par l'orchestrateur) : une annulation n'est honorée que pour
-// l'identité qui a lancé la requête, ou pour un admin de la base ; sinon la réponse est EXACTEMENT celle
-// d'un qid inconnu. `/api/query` lie le qid à `au.name` (`qid_d_annulation_de_la_requete`), le registre
-// garde le propriétaire, `/api/cancel` passe `DemandeurDAnnulation::de(&au)`.
+// DÉCISION ÉCRITE (la plus sûre) : une annulation n'est honorée que pour l'identité qui a lancé la
+// requête, ou pour un admin de la base ; sinon la réponse est EXACTEMENT celle d'un qid inconnu.
+// `/api/query` lie le qid à `au.name` PAR LE TYPE (`QidDeProprietaire::de_la_requete`, module
+// `qid_de_proprietaire`), le registre garde le propriétaire, `/api/cancel` passe
+// `DemandeurDAnnulation::de(&au)`.
 //
 // TÉMOINS, chacun avec le mutant joué pendant la vérification qui le fait rougir (retiré du source livré) :
 //   · `ordre_inverse` — réveil, interruption PUIS drapeau : les notes relues juste après chaque geste ;
@@ -22,10 +23,10 @@
 //     réveil, sur une connexion qui garde un énoncé actif (SQLite n'efface plus le drapeau), n'est plus
 //     interrompue quand la route rend la main ;
 //   · `annulation_avant_quota` — `classer_l_echec` lit l'annulation avant la note de quota ;
-//   · `proprietaire_ignore`, `admin_pour_tous`, `qid_non_lie`, `route_sans_identite` — la route atteint la
-//     requête d'un autre compte ;
-//   · `handler_qid_brut` — `/api/query` passe le qid du client sans le lier (témoin statique, mutant
-//     appliqué au texte lu) ;
+//   · `proprietaire_ignore`, `admin_pour_tous`, `route_sans_identite` — la route atteint la requête d'un
+//     autre compte ;
+//   · `handler_qid_brut` — `/api/query` bâtit le qid d'une autre identité que son appelant authentifié
+//     (témoin statique, mutant appliqué au texte lu) ;
 //   · `reveil_sans_notify` — le réveil ne notifie plus : la garde, constatée DANS son attente (drapeau posé
 //     sous son verrou), n'interrompt jamais ;
 //   · `attente_200`, `une_sur_vingt` — la garde demande 200 ms entre deux interruptions, ou n'émet qu'un
@@ -34,11 +35,10 @@
 //   · `attente_en_plus` — une seconde attente dans la boucle (témoin statique, mutant appliqué au texte).
 //
 // CE QUE CES TÉMOINS NE TIENNENT PAS :
-//   · une entrée posée avec un qid NU (non lié) reste annulable par tout appelant de la base : c'est la
-//     forme des témoins de `P10.31-y` (`annulation_cle_et_classement.rs` annule par la route, en lecteur,
-//     une entrée nue). Aucune lecture de production ne la pose ; la liaison de `/api/query` est tenue par
-//     un témoin STATIQUE (le gestionnaire entier n'est pas joué : il lance sa lecture sur un fil
-//     `spawn_blocking` que le point d'arrêt de ce fil n'atteint pas) ;
+//   · que `/api/query` passe au constructeur SON `au` authentifié (et non une identité fabriquée) est tenu
+//     par un témoin STATIQUE (le gestionnaire entier n'est pas joué : il lance sa lecture sur un fil
+//     `spawn_blocking` que le point d'arrêt de ce fil n'atteint pas). Le qid TEXTE, lui, ne peut plus
+//     atteindre le registre : c'est le type qui le refuse (`dad_qid_de_proprietaire.rs`) ;
 //   · l'identité est `au.name` : deux identités de même nom sur une même base (un compte et un jeton
 //     d'agent homonymes) se confondent ;
 //   · la période est adossée à ce que la boucle DEMANDE (attente de `REITERATION_DE_L_INTERRUPTION`, une
@@ -76,8 +76,8 @@ mod annulation_proprietaire_et_ordre_structurel {
     }
 
     /// Le qid tel que `/api/query` le fait circuler pour `au`.
-    fn qid_lie(au: &super::AuthUser, qid: &str) -> String {
-        crate::query_exec::qid_d_annulation_de_la_requete(&serde_json::json!({ "qid": qid }), au)
+    fn qid_lie(au: &super::AuthUser, qid: &str) -> crate::qid_de_proprietaire::QidDeProprietaire {
+        crate::qid_de_proprietaire::QidDeProprietaire::de_la_requete(au, &serde_json::json!({ "qid": qid }))
             .expect("un qid non vide doit être lié")
     }
 
@@ -146,9 +146,9 @@ mod annulation_proprietaire_et_ordre_structurel {
         }
     }
 
-    /// LA FORME LIÉE NE SE FORGE PAS. Le client ne contrôle que la queue : un qid qui imite la forme liée
-    /// au nom de Bob reste la requête d'Alice. Le nom est lu par sa LONGUEUR : un nom qui contient `:` ou
-    /// des caractères sur plusieurs octets est relu entier.
+    /// LE PROPRIÉTAIRE NE SE FORGE PAS PAR LE QID. Le client ne fournit que le qid, tenu pour un texte
+    /// opaque : un qid qui imite l'ancienne forme liée au nom de Bob reste la requête d'Alice. Un nom qui
+    /// contient `:` ou des caractères sur plusieurs octets est comparé entier.
     #[test]
     fn un_qid_lie_ne_se_forge_pas_et_le_nom_se_lit_par_sa_longueur() {
         let _env = crate::tests::VERROU_ENV_PROCESSUS.read(); // run_on_conn lit PLUME_QUERY_MAX
@@ -179,21 +179,28 @@ mod annulation_proprietaire_et_ordre_structurel {
         assert_eq!(crate::query_exec::annuler_les_requetes_de(&base, "q:1", &DemandeurDAnnulation::de(&proprio)), 1, "le propriétaire annule son qid");
         assert!(drapeau.load(Ordering::SeqCst));
         drop(entree);
-        assert_eq!(qid_lie(&alice, "  q  "), qid_lie(&alice, "q"), "le qid du client est rogné comme avant");
+        let (rogne, net) = (qid_lie(&alice, "  q  "), qid_lie(&alice, "q"));
+        assert_eq!((rogne.qid(), rogne.proprietaire()), (net.qid(), net.proprietaire()), "le qid du client est rogné comme avant");
         assert!(
-            crate::query_exec::qid_d_annulation_de_la_requete(&serde_json::json!({ "qid": "  " }), &alice).is_none(),
+            crate::qid_de_proprietaire::QidDeProprietaire::de_la_requete(&alice, &serde_json::json!({ "qid": "  " })).is_none(),
             "un qid vide n'enregistre rien, comme avant"
         );
     }
 
     /// Les défauts de liaison du gestionnaire `/api/query` dans un source : la déclaration de `qid_owned`
-    /// doit passer par `qid_d_annulation_de_la_requete(&body, &au)`, et aucune autre ligne de code ne lit
-    /// le qid du corps hors de la route `/api/cancel`.
+    /// doit passer par `QidDeProprietaire::de_la_requete(&au, &body)` — l'`au` AUTHENTIFIÉ de la route, et non
+    /// une identité fabriquée (`AuthUser` se construit partout dans la caisse) —, et aucune autre ligne de
+    /// code ne lit le qid du corps hors de la route `/api/cancel`.
     fn fautes_de_liaison(source: &str) -> Vec<String> {
         let code: Vec<&str> = source.lines().map(str::trim).filter(|l| !l.starts_with("//")).collect();
         let mut fautes = Vec::new();
-        let decl: Vec<&&str> = code.iter().filter(|l| l.contains("let qid_owned")).collect();
-        if decl.len() != 1 || !decl[0].contains("crate::query_exec::qid_d_annulation_de_la_requete(&body, &au)") {
+        let decl: Vec<String> = code
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.contains("let qid_owned"))
+            .map(|(i, l)| format!("{l} {}", code.get(i + 1).copied().unwrap_or("")))
+            .collect();
+        if decl.len() != 1 || !decl[0].contains("crate::qid_de_proprietaire::QidDeProprietaire::de_la_requete(&au, &body)") {
             fautes.push(format!("déclaration de qid_owned non liée : {decl:?}"));
         }
         for l in code.iter().filter(|l| l.contains("\"qid\"")) {
@@ -214,11 +221,16 @@ mod annulation_proprietaire_et_ordre_structurel {
         // Contrôles HOSTILES de l'instrument.
         let ancienne = "    let qid_owned: Option<String> = body.get(\"qid\").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());";
         assert!(!fautes_de_liaison(ancienne).is_empty(), "l'instrument ne voit pas la forme d'avant P10.32-c");
-        let liee = "    let qid_owned: Option<String> = crate::query_exec::qid_d_annulation_de_la_requete(&body, &au);";
+        let liee = "    let qid_owned: Option<std::sync::Arc<crate::qid_de_proprietaire::QidDeProprietaire>> =\n        \
+                    crate::qid_de_proprietaire::QidDeProprietaire::de_la_requete(&au, &body).map(std::sync::Arc::new);";
         assert!(fautes_de_liaison(liee).is_empty(), "l'instrument accuse la forme liée");
         assert!(
             !fautes_de_liaison(&format!("{liee}\n    let autre = body.get(\"qid\");")).is_empty(),
             "l'instrument ne voit pas une seconde lecture du qid"
+        );
+        assert!(
+            !fautes_de_liaison(&liee.replace("de_la_requete(&au, &body)", "de_la_requete(&autre_au, &body)")).is_empty(),
+            "l'instrument ne voit pas une identité fabriquée passée au constructeur"
         );
     }
 
@@ -351,7 +363,7 @@ mod annulation_proprietaire_et_ordre_structurel {
         let drapeau = Arc::new(AtomicBool::new(false));
         let entree = crate::query_exec::cancel_register(
             cle,
-            qid,
+            &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid),
             c.get_interrupt_handle(),
             crate::query_exec::DrapeauDAnnulation::avec_reveil(drapeau.clone(), garde.reveil()),
         );

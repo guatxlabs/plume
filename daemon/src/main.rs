@@ -64,6 +64,7 @@ pub(crate) use crypto::*;
 mod ingest;
 pub(crate) use ingest::*;
 mod query_exec;
+mod qid_de_proprietaire; // P10.32-c : LE QID D'ANNULATION LIÉ À SON PROPRIÉTAIRE PAR LE TYPE — champs privés, aucune conversion depuis un texte, un seul constructeur hors tests (l'AuthUser de l'appelant + le corps) ; le registre d'annulation et tous les chemins de lecture qui y mènent ne prennent que lui
 pub(crate) use query_exec::*;
 mod regex_de_requete; // P10.32-q : LE MOTIF REGEX D'UNE REQUÊTE — un constructeur borné (longueur, taille du programme, cache du DFA paresseux) commun au chaud et au froid, un cache à plusieurs motifs servis par référence
 mod integrity_check; // P10.33-v : LE CONTRÔLE D'INTÉGRITÉ SQLITE en lecture seule (quick_check, integrity_check, cipher_integrity_check) — trois sorties (0 sain, 1 corrompu, 2 aucun verdict), état des fichiers par `stat` seul, jamais de création ni de suppression de -wal/-shm

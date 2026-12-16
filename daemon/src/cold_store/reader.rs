@@ -1381,7 +1381,7 @@ pub(crate) fn cold_union_query(
     page_sql: &str,
     count_sql: Option<&str>,
     budget_ms: u64,
-    qid: Option<&str>,
+    qid: Option<&crate::qid_de_proprietaire::QidDeProprietaire>,
     dim_preds: &[DimEq],
 ) -> Result<(ColdAnswer, ColdUnionMeta), String> {
     // `P10.5-j` — LA DÉRIVATION EST CONSULTÉE AVANT D'HYDRATER, ET ELLE NE PEUT QUE SUR-HYDRATER : son

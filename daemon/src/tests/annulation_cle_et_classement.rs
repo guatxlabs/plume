@@ -53,7 +53,7 @@ mod annulation_cle_et_classement {
 
         // (1) Bob annule son qid pendant que la requête d'Alice est en vol sur la même base.
         let drapeau_bob = Arc::new(AtomicBool::new(false));
-        let entree_bob = crate::query_exec::cancel_register(&base, qid_bob, c_bob.get_interrupt_handle(), drapeau_bob.clone());
+        let entree_bob = crate::query_exec::cancel_register(&base, &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("bob", qid_bob), c_bob.get_interrupt_handle(), drapeau_bob.clone());
         let atteintes_par_bob = Arc::new(AtomicU32::new(u32::MAX));
         {
             let (st, bob, atteintes) = (st.clone(), bob.clone(), atteintes_par_bob.clone());
@@ -61,7 +61,7 @@ mod annulation_cle_et_classement {
                 atteintes.store(annuler_par_la_route(&st, &bob, qid_bob) as u32, Ordering::SeqCst);
             })));
         }
-        let r = crate::query_exec::run_on_conn(&c_alice, &base, SUIVANTE, 600_000, Some(qid_alice));
+        let r = crate::query_exec::run_on_conn(&c_alice, &base, SUIVANTE, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid_alice)));
         crate::query_exec::avant_la_preparation_de_ce_fil(None);
         drop(entree_bob);
         assert_eq!(
@@ -75,7 +75,7 @@ mod annulation_cle_et_classement {
 
         // (2) Alice annule son qid : sa requête est abandonnée, l'entrée de Bob n'est pas touchée.
         let drapeau_bob = Arc::new(AtomicBool::new(false));
-        let entree_bob = crate::query_exec::cancel_register(&base, qid_bob, c_bob.get_interrupt_handle(), drapeau_bob.clone());
+        let entree_bob = crate::query_exec::cancel_register(&base, &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("bob", qid_bob), c_bob.get_interrupt_handle(), drapeau_bob.clone());
         let atteintes_par_alice = Arc::new(AtomicU32::new(u32::MAX));
         {
             let (st, alice, atteintes) = (st.clone(), alice.clone(), atteintes_par_alice.clone());
@@ -83,12 +83,58 @@ mod annulation_cle_et_classement {
                 atteintes.store(annuler_par_la_route(&st, &alice, qid_alice) as u32, Ordering::SeqCst);
             })));
         }
-        let r = crate::query_exec::run_on_conn(&c_alice, &base, LONGUE, 600_000, Some(qid_alice));
+        let r = crate::query_exec::run_on_conn(&c_alice, &base, LONGUE, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid_alice)));
         crate::query_exec::avant_la_preparation_de_ce_fil(None);
         drop(entree_bob);
         assert_eq!(atteintes_par_alice.load(Ordering::SeqCst), 1, "l'annulation d'Alice doit atteindre sa requête, et elle seule");
         assert!(!drapeau_bob.load(Ordering::SeqCst), "l'annulation d'Alice ne doit pas toucher la requête de Bob");
         assert_eq!(r.expect_err("la requête d'Alice annulée doit être abandonnée"), "requête annulée par l'utilisateur");
+
+        // `P10.32-c` — chaque entrée porte désormais son propriétaire : entre Alice et Bob, c'est aussi le
+        // propriétaire qui sépare les entrées. Les deux phases suivantes ôtent ce second critère, pour que le
+        // QID reste le seul juge (`Y9` : annuler toute entrée de la base, quel que soit le qid).
+        // (3) MÊME PROPRIÉTAIRE, DEUX QID : Alice annule son AUTRE qid pendant que sa requête est en vol.
+        let qid_autre_d_alice = "autre-qid-d-alice";
+        let drapeau_autre = Arc::new(AtomicBool::new(false));
+        let entree_autre = crate::query_exec::cancel_register(&base, &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid_autre_d_alice), c_bob.get_interrupt_handle(), drapeau_autre.clone());
+        let atteintes_par_alice = Arc::new(AtomicU32::new(u32::MAX));
+        {
+            let (st, alice, atteintes) = (st.clone(), alice.clone(), atteintes_par_alice.clone());
+            crate::query_exec::avant_la_preparation_de_ce_fil(Some(Box::new(move || {
+                atteintes.store(annuler_par_la_route(&st, &alice, qid_autre_d_alice) as u32, Ordering::SeqCst);
+            })));
+        }
+        let r = crate::query_exec::run_on_conn(&c_alice, &base, SUIVANTE, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid_alice)));
+        crate::query_exec::avant_la_preparation_de_ce_fil(None);
+        drop(entree_autre);
+        assert_eq!(
+            atteintes_par_alice.load(Ordering::SeqCst),
+            1,
+            "à propriétaire égal, l'annulation d'un qid ne doit atteindre que ce qid (même base, autre qid)"
+        );
+        assert!(drapeau_autre.load(Ordering::SeqCst), "l'annulation d'Alice doit annuler son autre requête");
+        let v = r.unwrap_or_else(|e| panic!("la requête d'Alice a été interrompue par l'annulation de son autre qid : {e}"));
+        assert_eq!(compte(&v), 2_000_000, "la requête d'Alice doit finir entière malgré l'annulation de son autre qid");
+
+        // (4) UN ADMIN DE LA BASE, qui peut tout annuler, annule le qid de Bob : la requête d'Alice continue.
+        let adm = super::sp_au("adm", "admin");
+        assert_eq!(base, crate::req_db_path(&st, &adm), "instrument : l'admin doit partager la base");
+        let drapeau_bob = Arc::new(AtomicBool::new(false));
+        let entree_bob = crate::query_exec::cancel_register(&base, &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("bob", qid_bob), c_bob.get_interrupt_handle(), drapeau_bob.clone());
+        let atteintes_par_adm = Arc::new(AtomicU32::new(u32::MAX));
+        {
+            let (st, adm, atteintes) = (st.clone(), adm.clone(), atteintes_par_adm.clone());
+            crate::query_exec::avant_la_preparation_de_ce_fil(Some(Box::new(move || {
+                atteintes.store(annuler_par_la_route(&st, &adm, qid_bob) as u32, Ordering::SeqCst);
+            })));
+        }
+        let r = crate::query_exec::run_on_conn(&c_alice, &base, SUIVANTE, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid_alice)));
+        crate::query_exec::avant_la_preparation_de_ce_fil(None);
+        drop(entree_bob);
+        assert_eq!(atteintes_par_adm.load(Ordering::SeqCst), 1, "l'annulation de l'admin doit atteindre le seul qid demandé");
+        assert!(drapeau_bob.load(Ordering::SeqCst), "l'annulation de l'admin doit annuler la requête de Bob");
+        let v = r.unwrap_or_else(|e| panic!("la requête d'Alice a été interrompue par l'annulation de l'admin sur un autre qid : {e}"));
+        assert_eq!(compte(&v), 2_000_000, "la requête d'Alice doit finir entière malgré l'annulation de l'admin");
     }
 
     /// Une erreur rendue AU PAS, qui n'est pas une interruption (`abs` du plus petit entier : « integer
@@ -196,7 +242,7 @@ mod annulation_cle_et_classement {
         let garde = crate::query_exec::budget_guard(c.get_interrupt_handle(), 600_000);
         let entree = crate::query_exec::cancel_register(
             cle,
-            qid,
+            &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid),
             c.get_interrupt_handle(),
             crate::query_exec::DrapeauDAnnulation::avec_reveil(drapeau.clone(), garde.reveil()),
         );

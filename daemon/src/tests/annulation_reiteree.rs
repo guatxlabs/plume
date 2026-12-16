@@ -218,7 +218,7 @@ mod annulation_reiteree {
         let r = {
             let _i = Instruments::poser(&n);
             annuler_avant_la_preparation(cle, qid, &posees);
-            crate::query_exec::run_on_conn(&c, cle, sql, 600_000, Some(qid))
+            crate::query_exec::run_on_conn(&c, cle, sql, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid)))
         };
         assert_eq!(posees.load(Ordering::SeqCst), 1, "instrument : l'annulation n'a atteint aucune requête enregistrée");
         let err = r.expect_err("une annulation posée avant le premier pas DOIT abandonner la requête ; elle a couru jusqu'au bout");
@@ -238,7 +238,7 @@ mod annulation_reiteree {
         let r = {
             let _i = Instruments::poser(&n);
             annuler_avant_la_preparation(cle, qid, &posees);
-            crate::query_exec::run_on_conn(&c, cle, LONGUE, 600_000, Some(qid))
+            crate::query_exec::run_on_conn(&c, cle, LONGUE, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid)))
         };
         drop(actif);
         assert_eq!(posees.load(Ordering::SeqCst), 1, "instrument : l'annulation n'a atteint aucune requête enregistrée");
@@ -291,11 +291,11 @@ mod annulation_reiteree {
         let sql = requete_qui_attend_la_garde(&c, &n, &ligne);
         let _i = Instruments::poser(&n);
         annuler_avant_la_preparation(cle, qid, &posees);
-        let annulee = crate::query_exec::run_on_conn(&c, cle, sql, 600_000, Some(qid));
+        let annulee = crate::query_exec::run_on_conn(&c, cle, sql, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid)));
         crate::query_exec::avant_la_preparation_de_ce_fil(None);
         assert_eq!(annulee.expect_err("la requête annulée doit être abandonnée"), "requête annulée par l'utilisateur");
         let apres = n.load(Ordering::SeqCst);
-        let premiere = crate::query_exec::run_on_conn(&c, cle, SUIVANTE, 600_000, Some(qid));
+        let premiere = crate::query_exec::run_on_conn(&c, cle, SUIVANTE, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid)));
         let seconde = crate::query_exec::run_on_conn(&c, cle, SUIVANTE, 600_000, None);
         for (nom, r) in [("première", premiere), ("seconde", seconde)] {
             let v = r.unwrap_or_else(|e| panic!("la {nom} requête après l'annulation a été interrompue : {e}"));
@@ -349,7 +349,7 @@ mod annulation_reiteree {
                 posees.store(crate::query_exec::annuler_les_requetes(cle, qid), Ordering::SeqCst);
                 vue.store(attendre_au_moins(&n, BIEN_AU_DELA_DE_HUIT), Ordering::SeqCst);
             })));
-            crate::query_exec::run_on_conn(&c, cle, sql, 600_000, Some(qid))
+            crate::query_exec::run_on_conn(&c, cle, sql, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid)))
         };
         assert_eq!(posees.load(Ordering::SeqCst), 1, "instrument : l'annulation n'a atteint aucune requête enregistrée");
         assert!(
@@ -465,13 +465,13 @@ mod annulation_reiteree {
         let g_count = crate::query_exec::budget_guard(c_count.get_interrupt_handle(), 600_000);
         let e_page = crate::query_exec::cancel_register(
             cle,
-            qid,
+            &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid),
             c_page.get_interrupt_handle(),
             crate::query_exec::DrapeauDAnnulation::avec_reveil(d_page.clone(), g_page.reveil()),
         );
         let e_count = crate::query_exec::cancel_register(
             cle,
-            qid,
+            &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid),
             c_count.get_interrupt_handle(),
             crate::query_exec::DrapeauDAnnulation::avec_reveil(d_count.clone(), g_count.reveil()),
         );
@@ -495,7 +495,7 @@ mod annulation_reiteree {
         let qid = "qid-deja-fini";
         let entree = crate::query_exec::cancel_register(
             &crate::req_db_path(&st, &au),
-            qid,
+            &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("adm", qid),
             c.get_interrupt_handle(),
             Arc::new(AtomicBool::new(false)),
         );
@@ -609,7 +609,7 @@ mod annulation_reiteree {
 
         // (1) annulation venue de B, pendant que A et B ont chacune une requête en vol sous le même qid.
         let drapeau_b = Arc::new(AtomicBool::new(false));
-        let entree_b = crate::query_exec::cancel_register(&base_b, qid, c_b.get_interrupt_handle(), drapeau_b.clone());
+        let entree_b = crate::query_exec::cancel_register(&base_b, &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("adm", qid), c_b.get_interrupt_handle(), drapeau_b.clone());
         let atteintes_par_b = Arc::new(AtomicU32::new(u32::MAX));
         {
             let (st_b, au, atteintes) = (st_b.clone(), au.clone(), atteintes_par_b.clone());
@@ -617,7 +617,7 @@ mod annulation_reiteree {
                 atteintes.store(annuler_par_la_route(&st_b, &au, qid) as u32, Ordering::SeqCst);
             })));
         }
-        let r = crate::query_exec::run_on_conn(&c_a, &base_a, SUIVANTE, 600_000, Some(qid));
+        let r = crate::query_exec::run_on_conn(&c_a, &base_a, SUIVANTE, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid)));
         crate::query_exec::avant_la_preparation_de_ce_fil(None);
         drop(entree_b);
         assert_eq!(atteintes_par_b.load(Ordering::SeqCst), 1, "l'annulation de B doit atteindre sa SEULE requête, jamais celle de A");
@@ -627,7 +627,7 @@ mod annulation_reiteree {
 
         // (2) annulation venue de A : la requête de A est abandonnée, l'entrée de B n'est pas touchée.
         let drapeau_b = Arc::new(AtomicBool::new(false));
-        let entree_b = crate::query_exec::cancel_register(&base_b, qid, c_b.get_interrupt_handle(), drapeau_b.clone());
+        let entree_b = crate::query_exec::cancel_register(&base_b, &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("adm", qid), c_b.get_interrupt_handle(), drapeau_b.clone());
         let atteintes_par_a = Arc::new(AtomicU32::new(u32::MAX));
         {
             let (st_a, au, atteintes) = (st_a.clone(), au.clone(), atteintes_par_a.clone());
@@ -635,7 +635,7 @@ mod annulation_reiteree {
                 atteintes.store(annuler_par_la_route(&st_a, &au, qid) as u32, Ordering::SeqCst);
             })));
         }
-        let r = crate::query_exec::run_on_conn(&c_a, &base_a, LONGUE, 600_000, Some(qid));
+        let r = crate::query_exec::run_on_conn(&c_a, &base_a, LONGUE, 600_000, Some(&crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("alice", qid)));
         crate::query_exec::avant_la_preparation_de_ce_fil(None);
         drop(entree_b);
         assert_eq!(atteintes_par_a.load(Ordering::SeqCst), 1, "l'annulation de A doit atteindre sa requête, et elle seule");

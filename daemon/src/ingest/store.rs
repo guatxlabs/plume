@@ -110,8 +110,10 @@ pub(crate) trait SqlcipherEventStore {
     /// écho `compiled_sql`) : ils composent donc `soql_to_sql` (émission = store) + `run_query_ex`
     /// (exécuteur bas-niveau). L'ÉMISSION de lecture traverse ainsi le store à 100 % (via `soql_to_sql_x`).
     /// `query_soql` est exercée par le test du store (preuve de bout en bout de la traversée GXQL).
+    /// `P10.32-c` : le qid d'annulation est un `QidDeProprietaire` (jamais un texte) — l'entrée du registre
+    /// d'annulation a toujours un propriétaire.
     #[allow(dead_code)]
-    fn query_soql(&self, db_path: &str, soql: &str, from: i64, to: i64, env: Option<&str>, budget_ms: u64, qid: Option<&str>) -> Result<Value, String>;
+    fn query_soql(&self, db_path: &str, soql: &str, from: i64, to: i64, env: Option<&str>, budget_ms: u64, qid: Option<&crate::qid_de_proprietaire::QidDeProprietaire>) -> Result<Value, String>;
 }
 
 // ====================================================================================================
@@ -722,7 +724,7 @@ impl SqlcipherEventStore for SqlcipherStore {
             &guatx_core::soql::Schema::events().with_env(env).with_masks(masks.clone()).with_knowledge(crate::active_knowledge())
                 .with_message_pruning(crate::soql_prune_message()).with_cursor_id(true))
     }
-    fn query_soql(&self, db_path: &str, soql: &str, from: i64, to: i64, env: Option<&str>, budget_ms: u64, qid: Option<&str>) -> Result<Value, String> {
+    fn query_soql(&self, db_path: &str, soql: &str, from: i64, to: i64, env: Option<&str>, budget_ms: u64, qid: Option<&crate::qid_de_proprietaire::QidDeProprietaire>) -> Result<Value, String> {
         let sql = self.soql_to_sql(soql, from, to, env)?;
         run_query_ex(db_path, &sql, budget_ms, qid)
     }
@@ -792,13 +794,30 @@ impl guatx_core::store::EventStore for SqlcipherStore {
         SqlcipherEventStore::soql_to_sql_masked(self, soql, from, to, env, masks).map_err(guatx_core::store::StoreError::Emit)
     }
     fn query_soql(&self, db_path: &str, soql: &str, from: i64, to: i64, env: Option<&str>, budget_ms: u64, qid: Option<&str>) -> Result<Value, guatx_core::store::StoreError> {
-        SqlcipherEventStore::query_soql(self, db_path, soql, from, to, env, budget_ms, qid).map_err(guatx_core::store::StoreError::Backend)
+        refuser_un_qid_texte(qid)?;
+        SqlcipherEventStore::query_soql(self, db_path, soql, from, to, env, budget_ms, None).map_err(guatx_core::store::StoreError::Backend)
     }
     fn query_soql_masked(&self, db_path: &str, soql: &str, from: i64, to: i64, env: Option<&str>, budget_ms: u64, qid: Option<&str>, masks: &guatx_core::soql::FieldMaskSet) -> Result<Value, guatx_core::store::StoreError> {
+        refuser_un_qid_texte(qid)?;
         // #45 : émission MASQUÉE (choke-point interne) PUIS exécution read-only bornée — même exécuteur que le
         // `query_soql` non masqué. VIDE -> byte-identique au chemin non masqué.
         let sql = SqlcipherEventStore::soql_to_sql_masked(self, soql, from, to, env, masks).map_err(guatx_core::store::StoreError::Emit)?;
-        run_query_ex(db_path, &sql, budget_ms, qid).map_err(guatx_core::store::StoreError::Backend)
+        run_query_ex(db_path, &sql, budget_ms, None).map_err(guatx_core::store::StoreError::Backend)
+    }
+}
+
+/// `P10.32-c` — LE REFUS NOMMÉ D'UN QID TEXTE SUR LE CONTRAT `EventStore` de la caisse partagée. Ce contrat
+/// garde un qid TEXTE (`Option<&str>`), qui ne porte aucun propriétaire ; l'honorer poserait au registre
+/// d'annulation une entrée annulable par tout appelant de la base. Il est donc refusé, AVANT toute
+/// compilation ou exécution ; `None` se comporte comme avant. Une lecture annulable passe par
+/// `run_query_ex` avec un `QidDeProprietaire`. Aucune lecture de production n'appelle ce contrat avec un qid.
+pub(crate) const REFUS_D_UN_QID_SANS_PROPRIETAIRE: &str =
+    "qid d'annulation refusé : le contrat EventStore ne porte pas son propriétaire (P10.32-c) ; aucune lecture n'a été faite";
+
+fn refuser_un_qid_texte(qid: Option<&str>) -> Result<(), guatx_core::store::StoreError> {
+    match qid {
+        None => Ok(()),
+        Some(_) => Err(guatx_core::store::StoreError::Backend(REFUS_D_UN_QID_SANS_PROPRIETAIRE.to_string())),
     }
 }
 

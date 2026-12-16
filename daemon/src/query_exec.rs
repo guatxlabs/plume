@@ -5,6 +5,7 @@
 //! (watchdog + garde `stmt.readonly()`). Statics OnceLock + accesseurs. MT-KEY: par db_path.
 //! Extrait de main.rs (refactor split #25 — byte-identique).
 use crate::*;
+use crate::qid_de_proprietaire::QidDeProprietaire;
 
 // Pool de connexions LECTURE (READ_ONLY, WAL) : evite d'ouvrir une connexion a chaque requete.
 // Sur : chaque SELECT en autocommit lit un snapshot frais ; connexions reutilisables.
@@ -1048,8 +1049,8 @@ pub(crate) struct CancelEntry {
     /// `P10.31-y` — le réveil de la garde de la requête : l'annulation la fait réitérer jusqu'à la fin.
     /// `None` seulement pour une entrée posée sans garde (aucun chemin de lecture ne le fait).
     reveil: Option<ReveilDeLaGarde>,
-    /// `P10.32-c` — l'identité qui a lancé la requête, lue dans le qid lié (`qid_d_annulation_de_la_requete`).
-    proprietaire: ProprietaireDeLaRequete,
+    /// `P10.32-c` — l'identité qui a lancé la requête (`QidDeProprietaire::proprietaire`).
+    proprietaire: String,
 }
 impl CancelEntry {
     /// LE GESTE DE `/api/cancel`, en un seul endroit (`P10.31-y`). Le drapeau d'abord (c'est lui qui
@@ -1105,54 +1106,15 @@ pub(crate) fn temoin_des_gestes_d_annulation_de_ce_fil(
 
 // =====================================================================================
 // `P10.32-c` — QUI PEUT ANNULER UNE REQUÊTE EN VOL.
-// DÉCISION (la plus sûre, posée par l'orchestrateur de la vague X) : une annulation n'est honorée que pour
-// l'identité qui a lancé la requête, ou pour un admin de la base ; sinon la réponse de `/api/cancel` est
-// EXACTEMENT celle d'un qid inconnu (`cancelled: 0`) — elle ne révèle pas que le qid est en vol.
-// Avant : sur une même base (mono-tenant = tous les comptes), quiconque connaissait un qid l'annulait.
+// DÉCISION (la plus sûre) : une annulation n'est honorée que pour l'identité qui a lancé la requête, ou
+// pour un admin de la base ; sinon la réponse de `/api/cancel` est EXACTEMENT celle d'un qid inconnu
+// (`cancelled: 0`) — elle ne révèle pas que le qid est en vol. Avant : sur une même base (mono-tenant =
+// tous les comptes), quiconque connaissait un qid l'annulait.
 //
-// COMMENT L'IDENTITÉ VOYAGE. `/api/query` ne passe plus le qid du client tel quel : il le LIE à
-// `au.name` (`qid_d_annulation_de_la_requete`), et c'est cette forme qui descend jusqu'au registre par
-// `run_query_ex`, `run_on_conn` et les chemins du tier froid, sans changer leur signature. Le registre
-// la DÉLIE (`delier_le_qid`) : la clé reste `(db_path, qid du client)`, le propriétaire va dans l'entrée.
-// Forme liée : `\u{1}` + longueur en octets du nom + `:` + nom + qid du client. Le nom est lu par sa
-// LONGUEUR, jamais par un séparateur : aucun qid choisi par un client ne peut se faire passer pour le
-// nom d'un autre (le client ne contrôle que la queue).
-//
-// CE QUI N'EST PAS FERMÉ : une entrée posée avec un qid NU (non lié) reste annulable par tout appelant
-// de la base — c'est la forme des témoins de `P10.31-y`. Aucune lecture de production ne la pose :
-// `/api/query` lie toujours (témoin statique `la_route_query_lie_le_qid_a_son_proprietaire`).
-const MARQUE_DU_QID_LIE: char = '\u{1}';
-
-/// Le qid d'annulation de `/api/query` : celui du client (`qid`, rogné), LIÉ à l'identité de l'appelant.
-/// `None` sans qid : la requête n'est pas annulable, comme avant.
-pub(crate) fn qid_d_annulation_de_la_requete(body: &Value, au: &AuthUser) -> Option<String> {
-    let qid = body.get("qid").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())?;
-    Some(format!("{MARQUE_DU_QID_LIE}{}:{}{qid}", au.name.len(), au.name))
-}
-
-/// Le propriétaire d'une entrée du registre.
-#[derive(Debug, PartialEq)]
-enum ProprietaireDeLaRequete {
-    /// Qid lié par `/api/query` : seule cette identité (ou un admin) l'annule.
-    Lie(String),
-    /// Qid nu (témoins de `P10.31-y`) : annulable par tout appelant de la base, comme avant.
-    NonLie,
-}
-
-/// Délie un qid circulant : (propriétaire, qid du client). Un qid qui n'a pas la forme liée exacte est NU.
-fn delier_le_qid(qid: &str) -> (ProprietaireDeLaRequete, &str) {
-    let lie = qid.strip_prefix(MARQUE_DU_QID_LIE).and_then(|reste| {
-        let (longueur, reste) = reste.split_once(':')?;
-        let n: usize = longueur.parse().ok().filter(|_| longueur.bytes().all(|b| b.is_ascii_digit()))?;
-        // `get` rend `None` hors bornes ou au milieu d'un caractère : la forme n'est alors pas liée.
-        let nom = reste.get(..n)?;
-        Some((nom.to_string(), &reste[n..]))
-    });
-    match lie {
-        Some((nom, qid_client)) => (ProprietaireDeLaRequete::Lie(nom), qid_client),
-        None => (ProprietaireDeLaRequete::NonLie, qid),
-    }
-}
+// COMMENT L'IDENTITÉ VOYAGE. `/api/query` bâtit un `QidDeProprietaire` (module `qid_de_proprietaire`) à
+// partir de son `AuthUser` et du qid du corps ; c'est ce TYPE, et non un texte, que `run_query_ex`,
+// `run_on_conn`, les chemins du tier froid et `cancel_register` reçoivent. La clé du registre reste
+// `(db_path, qid du client)` ; le propriétaire va dans l'entrée, qui en a TOUJOURS un.
 
 /// Qui demande l'annulation (`/api/cancel`) : son nom et son autorité d'admin sur la base.
 pub(crate) struct DemandeurDAnnulation<'a> {
@@ -1165,13 +1127,9 @@ impl<'a> DemandeurDAnnulation<'a> {
     }
 }
 impl CancelEntry {
-    /// `P10.32-c` — l'entrée est-elle annulable par ce demandeur ? Le propriétaire, un admin, ou tout
-    /// appelant pour une entrée non liée.
+    /// `P10.32-c` — l'entrée est-elle annulable par ce demandeur ? Son propriétaire, ou un admin de la base.
     fn annulable_par(&self, d: &DemandeurDAnnulation<'_>) -> bool {
-        match &self.proprietaire {
-            ProprietaireDeLaRequete::Lie(nom) => d.admin || nom == d.nom,
-            ProprietaireDeLaRequete::NonLie => true,
-        }
+        d.admin || self.proprietaire == d.nom
     }
 }
 /// Ce que le registre retient d'une requête pour pouvoir l'annuler : son drapeau `cancelled` et, pour
@@ -1222,11 +1180,10 @@ impl Drop for CancelGuard {
         }
     }
 }
-/// `qid` est le qid CIRCULANT : lié par `/api/query` (`qid_d_annulation_de_la_requete`) ou nu. La clé du
-/// registre est `(db_path, qid du client)` ; le propriétaire lu dans la forme liée va dans l'entrée.
-pub(crate) fn cancel_register(db_path: &str, qid: &str, interrupt: rusqlite::InterruptHandle, annulation: impl Into<DrapeauDAnnulation>) -> CancelGuard {
+/// La clé du registre est `(db_path, qid du client)` ; le propriétaire du `QidDeProprietaire` va dans l'entrée.
+pub(crate) fn cancel_register(db_path: &str, qid: &QidDeProprietaire, interrupt: rusqlite::InterruptHandle, annulation: impl Into<DrapeauDAnnulation>) -> CancelGuard {
     let DrapeauDAnnulation { cancelled, reveil } = annulation.into();
-    let (proprietaire, qid) = delier_le_qid(qid);
+    let (proprietaire, qid) = (qid.proprietaire().to_string(), qid.qid());
     let slot = CANCEL_SLOT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let reg = QUERY_CANCEL.get_or_init(|| Mutex::new(HashMap::new()));
     { let mut map = reg.lock();
@@ -1495,6 +1452,18 @@ pub(crate) fn avant_la_preparation_de_ce_fil(f: Option<Box<dyn FnMut()>>) {
     AVANT_LA_PREPARATION.with(|h| *h.borrow_mut() = f);
 }
 
+// Instrument de TEST seulement (`P10.32-c`) : la classe de consommateur que `run_on_conn` a remise à
+// l'observatoire d'usage des index pour la dernière lecture réussie de CE fil. Le site d'appel est jugé
+// sans allumer l'observatoire du processus, que d'autres témoins veulent éteint.
+#[cfg(test)]
+thread_local! {
+    static CLASSE_OBSERVEE_SUR_CE_FIL: std::cell::Cell<Option<index_usage::Consommateur>> = const { std::cell::Cell::new(None) };
+}
+#[cfg(test)]
+pub(crate) fn classe_observee_sur_ce_fil() -> Option<index_usage::Consommateur> {
+    CLASSE_OBSERVEE_SUR_CE_FIL.with(|c| c.take())
+}
+
 /// Plafond DUR de lignes rendues par une lecture : ni `PLUME_QUERY_MAX` ni la borne de l'export ne le franchissent
 /// (garde-fou mémoire et transfert).
 pub(crate) const PLAFOND_DUR_DES_LIGNES_RENDUES: usize = 100_000;
@@ -1571,7 +1540,7 @@ pub(crate) fn run_query(db_path: &str, sql: &str) -> Result<Value, String> {
 /// Exécute un SELECT read-only avec un budget temps PARAMÉTRÉ (watchdog -> interrupt) et, si `qid` est
 /// fourni, l'enregistre dans le registre d'annulation le temps de l'exécution (retiré au Drop du guard,
 /// même en erreur/timeout). Distingue annulation utilisateur (message dédié) de dépassement de budget.
-pub(crate) fn run_query_ex(db_path: &str, sql: &str, budget_ms: u64, qid: Option<&str>) -> Result<Value, String> {
+pub(crate) fn run_query_ex(db_path: &str, sql: &str, budget_ms: u64, qid: Option<&QidDeProprietaire>) -> Result<Value, String> {
     let conn = read_conn_get(db_path)?;
     let result = run_on_conn(&conn, db_path, sql, budget_ms, qid);
     read_conn_put(db_path, conn); // rend la connexion au pool de CE db_path (snapshot frais au prochain SELECT)
@@ -1585,7 +1554,7 @@ pub(crate) fn run_query_ex(db_path: &str, sql: &str, budget_ms: u64, qid: Option
 /// poolée) réutilise le MÊME cœur : même authorizer/masquage/budget que le HOT, appliqués aux lignes cold.
 /// `cancel_key` = clé (db_path) du registre d'annulation. La connexion N'EST PAS rendue au pool ici
 /// (l'appelant en gère le cycle de vie : le pool HOT via `run_query_ex`, la connexion cold via son Drop).
-pub(crate) fn run_on_conn(conn: &Connection, cancel_key: &str, sql: &str, budget_ms: u64, qid: Option<&str>) -> Result<Value, String> {
+pub(crate) fn run_on_conn(conn: &Connection, cancel_key: &str, sql: &str, budget_ms: u64, qid: Option<&QidDeProprietaire>) -> Result<Value, String> {
     use std::sync::atomic::AtomicBool;
     let db_path = cancel_key;
 
@@ -1688,11 +1657,10 @@ pub(crate) fn run_on_conn(conn: &Connection, cancel_key: &str, sql: &str, budget
         // (chemin chaud ET union chaud∪froid, qui empruntent tous deux ce cœur). ÉTEINT par défaut :
         // c'est alors un chargement atomique et rien d'autre. APRÈS `elapsed_ms`, délibérément — un
         // instrument de mesure ne doit pas gonfler la durée que l'analyste lit dans `stats`.
-        index_usage::observatoire().observer(
-            conn,
-            sql,
-            index_usage::Consommateur::deduit(budget_ms, qid, query_budget_interactive_ms()),
-        );
+        let consommateur = consommateur_de_la_lecture(budget_ms, qid);
+        #[cfg(test)]
+        CLASSE_OBSERVEE_SUR_CE_FIL.with(|c| c.set(Some(consommateur)));
+        index_usage::observatoire().observer(conn, sql, consommateur);
         Ok(json!({
             "columns": cols,
             "rows": out,
@@ -1704,6 +1672,12 @@ pub(crate) fn run_on_conn(conn: &Connection, cancel_key: &str, sql: &str, budget
     // Droppés ICI, dans l'ordre inverse de déclaration : d'abord `_cancel_guard` (entrée retirée du
     // registre, même en erreur/timeout : plus aucune annulation ne vise cette connexion), puis la garde
     // (signal + join -> l'interruption ne peut plus tomber sur cette connexion).
+}
+
+/// La classe de consommateur d'une lecture (`index_usage::Consommateur::deduit`) : une requête porteuse
+/// d'un qid d'annulation est celle de l'analyste. Seule la PRÉSENCE du qid compte, pas son propriétaire.
+pub(crate) fn consommateur_de_la_lecture(budget_ms: u64, qid: Option<&QidDeProprietaire>) -> index_usage::Consommateur {
+    index_usage::Consommateur::deduit(budget_ms, qid.map(QidDeProprietaire::qid), query_budget_interactive_ms())
 }
 
 /// Instrument de TEST seulement (`P10.29-l`, vague AR) : arme la connexion d'exécution d'une base, au point de

@@ -427,7 +427,7 @@
         let pa_path = req_db_path(&st, &au_a);
         let conn_a = read_conn_get(&pa_path).unwrap();
         let flag_a = Arc::new(AtomicBool::new(false));
-        let _cg = cancel_register(&pa_path, "shared-qid", conn_a.get_interrupt_handle(), flag_a.clone());
+        let _cg = cancel_register(&pa_path, &crate::qid_de_proprietaire::QidDeProprietaire::pour_les_tests("a", "shared-qid"), conn_a.get_interrupt_handle(), flag_a.clone());
         // le geste même du handler `cancel` (`P10.31-y`) : `annuler_les_requetes(req_db_path(&st,&au), qid)`.
         let cancel_as = |path: &str| -> u32 { annuler_les_requetes(path, "shared-qid") };
         assert_eq!(cancel_as(&req_db_path(&st, &au_b)), 0, "cancel « as B » n'annule AUCUNE requête de A (qid namespacé par tenant)");

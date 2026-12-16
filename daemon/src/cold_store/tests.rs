@@ -26,7 +26,7 @@ fn union_query_oracle(
     page_sql: &str,
     count_sql: Option<&str>,
     budget_ms: u64,
-    qid: Option<&str>,
+    qid: Option<&crate::qid_de_proprietaire::QidDeProprietaire>,
     dim_preds: &[DimEq],
 ) -> Result<(Value, Option<i64>, ColdUnionMeta), String> {
     let (answer, meta) =

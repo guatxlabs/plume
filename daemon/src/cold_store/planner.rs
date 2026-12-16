@@ -1693,7 +1693,7 @@ fn hot_partial(
     hot_base_soql: &str,
     dim_preds: &[DimEq],
     budget_ms: u64,
-    qid: Option<&str>,
+    qid: Option<&crate::qid_de_proprietaire::QidDeProprietaire>,
 ) -> Result<Value, String> {
     let masks = guatx_core::soql::FieldMaskSet::new(); // gate #3 : masques vides -> compile byte-identique
     let hot_sql = crate::soql_glue::soql_to_sql_masked_x(hot_base_soql, boundary, q_to, env_filter, &masks)?;
@@ -1725,7 +1725,7 @@ pub(crate) fn cold_vectorized_merge_try(
     soql: &str,
     masks_empty: bool,
     budget_ms: u64,
-    qid: Option<&str>,
+    qid: Option<&crate::qid_de_proprietaire::QidDeProprietaire>,
     dim_preds: &[DimEq],
 ) -> Result<Option<Value>, String> {
     let t0 = Instant::now();

@@ -3782,9 +3782,9 @@ dependencies = [
 
 [[package]]
 name = "saml-rs"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2ea6850c2fc16bd9d5dd64ebc44b87008df8c42d60a1b754187c7584c91e56c"
+checksum = "3b41f5710934ee7830ed6dc05ebc839ebe0d0563144c5a3aed9f2a0be48c5146"
 dependencies = [
  "base64 0.23.1",
  "bergshamra",

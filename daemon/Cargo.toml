@@ -115,7 +115,7 @@ ldap3 = { version = "0.12", default-features = false, features = ["sync", "tls-r
 # PURES (config, RelayState signé HMAC, mapping groupe->rôle) sont compilées/testées SANS la feature ; la
 # consommation d'assertion (finish_sso) et la garde d'algorithme (parseur DOM de saml-rs) sont feature-gated.
 # Sans la feature, les routes SAML renvoient 501 (miroir strict du précédent LDAP). Activer : `--features saml`.
-saml-rs = { version = "0.8.3", optional = true, default-features = false, features = ["crypto-rustcrypto"] }
+saml-rs = { version = "0.8.4", optional = true, default-features = false, features = ["crypto-rustcrypto"] }
 # COLD tier PARQUET (#18 Phase 1) — WRITER + AGING du tier froid colonnaire OPT-IN. DÉPENDANCE OPTIONNELLE,
 # feature `cold_tier` OFF PAR DÉFAUT : le build/test DÉFAUT (sans `--features cold_tier`) NE LINKE PAS
 # `parquet` -> budget 2 Go / mode 0 byte-identiques préservés. `default-features = false` DÉLIBÉRÉ : on ne

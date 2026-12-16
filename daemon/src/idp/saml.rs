@@ -190,16 +190,47 @@ pub(crate) fn saml_reject_weak_sig_alg(response_xml: &str) -> bool {
 #[allow(dead_code)] // méthode appelée uniquement sous `--features saml` (via l'adaptateur ReplayCache) + tests
 pub(crate) trait SamlReplayStore {
     /// true si `id` est NOUVEAU (mémorisé jusqu'à `expires_unix`) ; false = déjà vu (rejeu -> DENY).
-    fn check_and_store(&mut self, id: &str, now_unix: i64, expires_unix: i64) -> bool;
+    fn check_and_store(&mut self, id: &str, now_unix: i64, expires_unix: i64) -> bool {
+        self.check_and_store_sso(&[(id.to_string(), expires_unix)], now_unix)
+    }
+    /// Toutes les clés d'une connexion (réponse + assertions, chacune avec son expiration) EN UNE FOIS :
+    /// true = toutes neuves, toutes mémorisées ; false = refus -> DENY (motif : `enregistrer_la_connexion`), et
+    /// le cache n'a PAS bougé (aucune clé ajoutée, aucune évincée, aucune purge). Une connexion refusée ne laisse
+    /// donc jamais d'identifiant de réponse derrière elle, et ne peut pas pousser dehors l'assertion d'un autre.
+    fn check_and_store_sso(&mut self, keys: &[(String, i64)], now_unix: i64) -> bool {
+        self.enregistrer_la_connexion(keys, now_unix).is_ok()
+    }
+    /// Même transaction que `check_and_store_sso`, avec le motif du refus : une clé déjà vue (ou répétée dans la
+    /// connexion) est un REJEU ; un lot vide, une clé vide, un lot plus grand que la capacité ou un cache plein
+    /// d'assertions vivantes est une connexion INVALIDE, jamais présentée comme un rejeu.
+    fn enregistrer_la_connexion(&mut self, keys: &[(String, i64)], now_unix: i64) -> Result<(), RefusDeRejeu>;
 }
 
+/// Motif d'un refus du cache de rejeu (le cache n'a pas bougé dans les deux cas).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RefusDeRejeu {
+    /// Clé déjà présente dans le cache, ou deux fois dans la même connexion.
+    Rejeu(String),
+    /// Connexion impossible à enregistrer sans affaiblir le cache (lot vide, clé vide, capacité).
+    Invalide(String),
+}
+
+/// Famille des clés d'assertion (`ReplayKey::cache_key` de saml-rs : `assertion_id:<ID>`). Une clé d'assertion
+/// vivante n'est JAMAIS évincée : c'est elle qui refuse le rejeu de l'assertion d'un compte.
+const PREFIXE_CLE_D_ASSERTION: &str = "assertion_id:";
+
 /// Set anti-rejeu borné (anti-OOM sous 2 Gi, comme `auth_fails`) : purge d'abord les IDs expirés, puis, si
-/// toujours au plafond, évince l'entrée la PLUS PROCHE de l'expiration (jamais un ID neuf refusé — un rejeu
-/// reste attrapé par la présence de l'ID ; et un attaquant ne peut pas forger une NOUVELLE assertion valide
-/// sans la clé de l'IdP, donc l'éviction n'ouvre aucun contournement).
-#[allow(dead_code)] // champs lus uniquement sous `--features saml` (check_and_store) + tests
+/// toujours au plafond, évince les entrées vivantes les PLUS PROCHES de l'expiration, SAUF les clés d'assertion
+/// vivantes : une connexion (même refusée ensuite par plume ou par le handler, ce que le cache ne peut pas savoir)
+/// ne pousse donc jamais dehors l'assertion d'un autre compte, dont le rejeu resterait sinon possible. Les clés
+/// de réponse restent évinçables : une réponse rejouée porte la même assertion, encore refusée par la clé
+/// d'assertion. S'il n'y a pas assez de place sans évincer une assertion vivante, la connexion est REFUSÉE
+/// (fail-closed, comme `InMemoryReplayCache` de saml-rs) jusqu'à l'expiration des entrées ; une connexion de plus
+/// de clés que la capacité entière l'est aussi. Les clés d'une connexion entrent ensemble ou pas du tout :
+/// l'éviction n'a lieu que pour une connexion acceptée par le cache.
+#[allow(dead_code)] // champs lus uniquement sous `--features saml` (check_and_store_sso) + tests
 pub(crate) struct BoundedReplayStore {
-    seen: std::collections::HashMap<String, i64>, // id d'assertion -> expires_unix
+    seen: std::collections::HashMap<String, i64>, // clé de rejeu (famille:id) -> expires_unix
     cap: usize,
 }
 
@@ -207,25 +238,68 @@ impl BoundedReplayStore {
     pub(crate) fn new(cap: usize) -> Self {
         Self { seen: std::collections::HashMap::new(), cap: cap.max(1) }
     }
+
+    /// Contenu du cache, trié : sert aux témoins qui exigent qu'un refus laisse le cache inchangé.
+    #[cfg(test)]
+    pub(crate) fn instantane(&self) -> std::collections::BTreeMap<String, i64> {
+        self.seen.iter().map(|(k, &e)| (k.clone(), e)).collect()
+    }
 }
 
 impl SamlReplayStore for BoundedReplayStore {
-    fn check_and_store(&mut self, id: &str, now_unix: i64, expires_unix: i64) -> bool {
-        if id.is_empty() {
-            return false; // une assertion sans ID est un rejeu potentiel non traçable -> DENY fail-closed.
+    fn enregistrer_la_connexion(&mut self, keys: &[(String, i64)], now_unix: i64) -> Result<(), RefusDeRejeu> {
+        // 1) Tout est contrôlé AVANT la moindre écriture : un refus ne touche pas au cache.
+        if keys.is_empty() {
+            return Err(RefusDeRejeu::Invalide("cache anti-rejeu : connexion sans clé de rejeu".into()));
         }
-        if self.seen.contains_key(id) {
-            return false; // REJEU.
+        if keys.len() > self.cap {
+            // la borne mémoire passerait avant : refus, jamais un dépassement.
+            return Err(RefusDeRejeu::Invalide(format!(
+                "cache anti-rejeu : connexion de {} clés, plus que la capacité du cache ({})",
+                keys.len(),
+                self.cap
+            )));
         }
-        self.seen.retain(|_, &mut exp| exp > now_unix); // purge des expirés.
-        if self.seen.len() >= self.cap {
-            // plafond atteint : évince l'entrée la plus proche de l'expiration (min exp).
-            if let Some(k) = self.seen.iter().min_by_key(|(_, &e)| e).map(|(k, _)| k.clone()) {
-                self.seen.remove(&k);
+        let mut lot = std::collections::HashSet::with_capacity(keys.len());
+        for (id, _) in keys {
+            if id.is_empty() {
+                // une assertion sans ID est un rejeu potentiel non traçable -> DENY fail-closed.
+                return Err(RefusDeRejeu::Invalide("cache anti-rejeu : identifiant SAML vide".into()));
+            }
+            if self.seen.contains_key(id.as_str()) {
+                return Err(RefusDeRejeu::Rejeu(id.clone())); // REJEU.
+            }
+            if !lot.insert(id.as_str()) {
+                return Err(RefusDeRejeu::Rejeu(id.clone())); // même clé deux fois dans une connexion.
             }
         }
-        self.seen.insert(id.to_string(), expires_unix);
-        true
+        // 2) Place calculée SANS écrire : entrées vivantes, et parmi elles les évinçables (pas d'assertion).
+        let vivantes = self.seen.values().filter(|&&exp| exp > now_unix).count();
+        let a_evincer = (vivantes + keys.len()).saturating_sub(self.cap);
+        let mut evincables: Vec<(i64, &String)> = self
+            .seen
+            .iter()
+            .filter(|(k, &exp)| exp > now_unix && !k.starts_with(PREFIXE_CLE_D_ASSERTION))
+            .map(|(k, &exp)| (exp, k))
+            .collect();
+        if evincables.len() < a_evincer {
+            return Err(RefusDeRejeu::Invalide(format!(
+                "cache anti-rejeu plein d'assertions vivantes ({vivantes}/{}) : connexion refusée sans rien évincer",
+                self.cap
+            )));
+        }
+        // plus proches de l'expiration d'abord ; à expiration égale, ordre des clés (déterministe).
+        evincables.sort();
+        let evincees: Vec<String> = evincables.into_iter().take(a_evincer).map(|(_, k)| k.clone()).collect();
+        // 3) Connexion acceptée : purge des expirés, éviction calculée, puis TOUTES ses clés.
+        self.seen.retain(|_, &mut exp| exp > now_unix);
+        for k in &evincees {
+            self.seen.remove(k);
+        }
+        for (id, exp) in keys {
+            self.seen.insert(id.clone(), *exp);
+        }
+        Ok(())
     }
 }
 
@@ -386,19 +460,41 @@ pub(crate) fn saml_verify_and_extract(
         store: &'a mut dyn SamlReplayStore,
         now_unix: i64,
     }
-    impl<'a> saml_rs::ReplayCache for Adapter<'a> {
-        fn check_and_store(&mut self, key: saml_rs::ReplayKey, expires_at: SystemTime) -> Result<(), saml_rs::SamlError> {
-            let exp_unix = expires_at
+    impl Adapter<'_> {
+        fn exp_unix(&self, expires_at: SystemTime) -> i64 {
+            expires_at
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
-                .unwrap_or(self.now_unix);
-            // On indexe sur l'ID d'assertion (porteur des attributs) ; les autres clés (response id) passent
-            // aussi par le même set borné — la collision de namespace est inoffensive (préfixe kind dans la clé).
-            if self.store.check_and_store(&key.cache_key(), self.now_unix, exp_unix) {
-                Ok(())
-            } else {
-                Err(saml_rs::SamlError::ReplayDetected { key: key.cache_key() })
+                .unwrap_or(self.now_unix)
+        }
+        /// Transaction du cache ; le motif du refus garde son nom : un rejeu est un `ReplayDetected` qui nomme
+        /// la clé vue, une connexion impossible à enregistrer un `Invalid` (jamais présentée comme un rejeu).
+        fn enregistrer(&mut self, cles: &[(String, i64)]) -> Result<(), saml_rs::SamlError> {
+            match self.store.enregistrer_la_connexion(cles, self.now_unix) {
+                Ok(()) => Ok(()),
+                Err(RefusDeRejeu::Rejeu(key)) => Err(saml_rs::SamlError::ReplayDetected { key }),
+                Err(RefusDeRejeu::Invalide(motif)) => Err(saml_rs::SamlError::Invalid(motif)),
             }
+        }
+    }
+    impl<'a> saml_rs::ReplayCache for Adapter<'a> {
+        fn check_and_store(&mut self, key: saml_rs::ReplayKey, expires_at: SystemTime) -> Result<(), saml_rs::SamlError> {
+            // Clé isolée (flux autres que la connexion) : même set borné ; la famille préfixe la clé.
+            let exp_unix = self.exp_unix(expires_at);
+            self.enregistrer(&[(key.cache_key(), exp_unix)])
+        }
+        // Connexion : identifiant de réponse + identifiants d'assertion contrôlés et mémorisés EN UNE FOIS
+        // (saml-rs 0.8.4, GHSA-4pv5-x2qj-rcrc). Une connexion refusée ne laisse aucune clé dans le cache.
+        fn check_and_store_sso(
+            &mut self,
+            response: (saml_rs::ReplayKey, SystemTime),
+            assertions: Vec<(saml_rs::ReplayKey, SystemTime)>,
+        ) -> Result<(), saml_rs::SamlError> {
+            let mut cles = Vec::with_capacity(assertions.len() + 1);
+            for (key, expires_at) in assertions.iter().chain(std::iter::once(&response)) {
+                cles.push((key.cache_key(), self.exp_unix(*expires_at)));
+            }
+            self.enregistrer(&cles)
         }
     }
     let mut adapter = Adapter { store: replay, now_unix };

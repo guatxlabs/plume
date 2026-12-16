@@ -1076,3 +1076,6 @@ fn dsm_saml_sans_feature_non_compile() {
         assert!(e.contains("non compilé"), "{e}");
     }
 }
+
+// P10.34-y — cache de rejeu transactionnel par connexion (saml-rs 0.8.4) : témoins `dse_`, fichier dédié.
+include!("saml_rejeu_par_connexion.rs");

@@ -288,10 +288,10 @@ mod dad_qid_de_proprietaire {
             (interactif + 1, None, Consommateur::Automatique),
         ];
         for (budget, qid, attendue) in cas {
-            let _ = crate::query_exec::classe_observee_sur_ce_fil();
+            let _ = crate::index_usage::classe_recue_sur_ce_fil();
             crate::query_exec::run_on_conn(&c, ":memory:dad-classe-du-site", "SELECT 1", budget, qid).expect("la lecture doit aboutir");
             assert_eq!(
-                crate::query_exec::classe_observee_sur_ce_fil(),
+                crate::index_usage::classe_recue_sur_ce_fil(),
                 Some(attendue),
                 "classe remise par run_on_conn (budget {budget}, qid présent : {})",
                 qid.is_some()

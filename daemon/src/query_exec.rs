@@ -1452,18 +1452,6 @@ pub(crate) fn avant_la_preparation_de_ce_fil(f: Option<Box<dyn FnMut()>>) {
     AVANT_LA_PREPARATION.with(|h| *h.borrow_mut() = f);
 }
 
-// Instrument de TEST seulement (`P10.32-c`) : la classe de consommateur que `run_on_conn` a remise à
-// l'observatoire d'usage des index pour la dernière lecture réussie de CE fil. Le site d'appel est jugé
-// sans allumer l'observatoire du processus, que d'autres témoins veulent éteint.
-#[cfg(test)]
-thread_local! {
-    static CLASSE_OBSERVEE_SUR_CE_FIL: std::cell::Cell<Option<index_usage::Consommateur>> = const { std::cell::Cell::new(None) };
-}
-#[cfg(test)]
-pub(crate) fn classe_observee_sur_ce_fil() -> Option<index_usage::Consommateur> {
-    CLASSE_OBSERVEE_SUR_CE_FIL.with(|c| c.take())
-}
-
 /// Plafond DUR de lignes rendues par une lecture : ni `PLUME_QUERY_MAX` ni la borne de l'export ne le franchissent
 /// (garde-fou mémoire et transfert).
 pub(crate) const PLAFOND_DUR_DES_LIGNES_RENDUES: usize = 100_000;
@@ -1658,8 +1646,6 @@ pub(crate) fn run_on_conn(conn: &Connection, cancel_key: &str, sql: &str, budget
         // c'est alors un chargement atomique et rien d'autre. APRÈS `elapsed_ms`, délibérément — un
         // instrument de mesure ne doit pas gonfler la durée que l'analyste lit dans `stats`.
         let consommateur = consommateur_de_la_lecture(budget_ms, qid);
-        #[cfg(test)]
-        CLASSE_OBSERVEE_SUR_CE_FIL.with(|c| c.set(Some(consommateur)));
         index_usage::observatoire().observer(conn, sql, consommateur);
         Ok(json!({
             "columns": cols,

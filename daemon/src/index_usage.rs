@@ -533,6 +533,8 @@ impl Observatoire {
     /// UN ÉNONCÉ OBSERVABLE. Éteint, c'est un chargement atomique et rien d'autre — pas de
     /// préparation, pas d'allocation, aucun accès à la base.
     pub(crate) fn observer(&self, conn: &Connection, sql: &str, c: Consommateur) {
+        #[cfg(test)]
+        CLASSE_RECUE_SUR_CE_FIL.with(|r| r.set(Some(c)));
         let n = self.echantillon.load(Ordering::Relaxed);
         if n == 0 {
             return;
@@ -701,4 +703,18 @@ pub(crate) fn configurer(conf: &HashMap<String, String>) {
              à {INDEX_CAP}+1). Ce que ça ne prouve pas est écrit dans le `# HELP` de la série."
         );
     }
+}
+
+// Instrument de TEST seulement (`P10.32-c`) : la classe de consommateur que l'observatoire d'usage des index
+// a REÇUE par `observer()` lors du dernier appel fait sur CE fil, posée en tête de `observer()`, avant la porte
+// « éteint » : le site d'appel (`run_on_conn`) se juge sur ce que l'observatoire reçoit vraiment, sans allumer
+// l'observatoire du processus, que d'autres témoins veulent éteint (la CI joue tous les tests dans UN processus).
+#[cfg(test)]
+thread_local! {
+    static CLASSE_RECUE_SUR_CE_FIL: std::cell::Cell<Option<Consommateur>> = const { std::cell::Cell::new(None) };
+}
+/// Rend (et efface) la classe reçue par `observer()` sur CE fil depuis la dernière lecture de l'instrument.
+#[cfg(test)]
+pub(crate) fn classe_recue_sur_ce_fil() -> Option<Consommateur> {
+    CLASSE_RECUE_SUR_CE_FIL.with(|r| r.take())
 }

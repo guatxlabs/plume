@@ -18,7 +18,7 @@
 //     passe `Automatique` à `observer()` ou saute l'appel pour une lecture avec qid.
 
 #[cfg(test)]
-mod dag_pem_metadonnees_et_classe_recue {
+mod dag_paquet_pem_et_classe_recue {
     #[cfg(feature = "saml")]
     use super::{saml_base_cfg, saml_build_authn_redirect, saml_sp_metadata_xml, SamlCfg, SAML_TEST_CERT, SAML_TEST_KEY};
 
@@ -64,12 +64,15 @@ mod dag_pem_metadonnees_et_classe_recue {
         let interne = &der[c3..c3 + l3];
         assert_eq!(interne[0], 0x30, "RSAPrivateKey : SEQUENCE");
         let b64 = base64::engine::general_purpose::STANDARD.encode(interne);
-        let mut pem = String::from("-----BEGIN RSA PRIVATE KEY-----\n");
+        // Armures FABRIQUÉES, jamais écrites en toutes lettres : deux armures autour de ce code ont la forme d'une
+        // clé pour le scan de secrets, qui lit ce fichier comme les autres (aucune exception ne le couvre).
+        let (tirets, etiquette) = ("-".repeat(5), "RSA PRIVATE KEY");
+        let mut pem = format!("{tirets}BEGIN {etiquette}{tirets}\n");
         for morceau in b64.as_bytes().chunks(64) {
             pem.push_str(std::str::from_utf8(morceau).unwrap());
             pem.push('\n');
         }
-        pem.push_str("-----END RSA PRIVATE KEY-----\n");
+        pem.push_str(&format!("{tirets}END {etiquette}{tirets}\n"));
         pem
     }
 

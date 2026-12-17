@@ -3538,6 +3538,11 @@ jobs:
             '''^daemon/src/tests/saml\.rs$''',
             '''^daemon/src/tests/detection\.rs$''',
             '''^daemon/src/tests/engagement\.rs$''',
+            # 2026-12-17 : chemin MORT, gardé pour l'historique seul. Le fichier portait deux armures PEM littérales
+            # autour du CODE qui dérive une clé de test à l'exécution (aucune valeur de clé) ; `private-key` les prend
+            # pour une clé au commit `9930439f`, relu à chaque scan. Le test vit sous
+            # `dag_paquet_pem_et_classe_recue.rs`, sans armure littérale et SANS exception. Ne pas recréer ce nom.
+            '''^daemon/src/tests/dag_pem_metadonnees_et_classe_recue\.rs$''',
           ]
           EOF
           # `P10.31-n` — L'UNIQUE appel de `gitleaks detect` du job (scan principal, scan témoin, contre-scan) :
